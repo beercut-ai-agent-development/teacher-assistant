@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from app.api.deps import Deps, TeacherId
 from app.api.errors import ApiError
 from app.api.schemas import DraftPatch, DraftsResponse
-from app.drafts import Draft, DraftKind
+from app.drafts import Draft, DraftKind, UnknownGroup
 
 router = APIRouter()
 
@@ -28,11 +28,8 @@ def patch_draft(draft_id: str, body: DraftPatch, deps: Deps, teacher_id: Teacher
     changes: dict[str, Any] = {name: getattr(body, name) for name in body.model_fields_set}
     try:
         return deps.drafts.update(draft_id=draft_id, teacher_id=teacher_id, **changes)
-    except ValueError:
-        # DraftService rejects a group outside the draft's course with an English message,
-        # which is never passed through to the client.
-        if "group_id" not in changes:
-            raise
+    except UnknownGroup:
+        # The service's English message is never passed through to the client.
         raise ApiError(
             422,
             "validation_error",

@@ -18,7 +18,7 @@ from app.agent.deps import AgentDeps
 from app.agent.intents import has_publish_intent
 from app.audit import AuditStatus
 from app.clock import TZ, parse_local_datetime, resolve_period
-from app.drafts import UNSET, Draft, DraftKind, DraftNotFound
+from app.drafts import UNSET, Draft, DraftKind, DraftNotFound, UnknownGroup
 from app.llm.client import ToolSpec
 from app.publication import PublicationError
 from app.sources.materials import Section, SourceRef
@@ -133,6 +133,8 @@ class ToolRegistry:
             return ToolResult(status="invalid", detail_code=exc.code, data=exc.details)
         except DraftNotFound:
             return ToolResult(status="invalid", detail_code="draft_not_found")
+        except UnknownGroup:
+            return ToolResult(status="invalid", detail_code="unknown_group")
         except Exception:
             return ToolResult(status="error", detail_code="internal_error")
 
@@ -172,6 +174,23 @@ def _resolve_course(ctx: ToolContext, value: str) -> dict[str, str]:
     if len(matches) == 1:
         return matches[0]
     raise _Rejected("unknown_course", {"courses": courses})
+
+
+def _resolve_group(ctx: ToolContext, course_ids: list[str], value: str) -> str:
+    """Match a group of the given courses case-insensitively; return its canonical id."""
+    groups: list[str] = []
+    if course_ids:
+        rows = ctx.deps.conn.execute(
+            "SELECT DISTINCT group_id FROM course_groups"
+            f" WHERE course_id IN ({', '.join('?' * len(course_ids))}) ORDER BY group_id",
+            course_ids,
+        ).fetchall()
+        groups = [row["group_id"] for row in rows]
+    needle = value.strip().casefold()
+    for group in groups:
+        if group.casefold() == needle:
+            return group
+    raise _Rejected("unknown_group", {"groups": groups})
 
 
 def _format_date(value: datetime) -> str:
@@ -226,10 +245,14 @@ def _lesson_data(lesson: Lesson) -> dict[str, Any]:
 
 def _get_schedule(ctx: ToolContext, args: GetScheduleArgs) -> ToolResult:
     course_id = _resolve_course(ctx, args.course)["id"] if args.course else None
+    group = args.group
+    if group is not None:
+        scope = [course_id] if course_id else ctx.deps.access.accessible_course_ids(ctx.teacher_id)
+        group = _resolve_group(ctx, scope, group)
     schedule, now = ctx.deps.schedule, ctx.deps.clock.now()
     if args.period == "next":
         lesson = schedule.next_lesson(
-            teacher_id=ctx.teacher_id, after=now, course_id=course_id, group_id=args.group
+            teacher_id=ctx.teacher_id, after=now, course_id=course_id, group_id=group
         )
         lessons = [] if lesson is None else [lesson]
     else:
@@ -239,7 +262,7 @@ def _get_schedule(ctx: ToolContext, args: GetScheduleArgs) -> ToolResult:
             date_from=date_from,
             date_to=date_to,
             course_id=course_id,
-            group_id=args.group,
+            group_id=group,
         )
     return ToolResult(
         status="ok" if lessons else "empty",
@@ -420,6 +443,7 @@ def _current_draft_id(ctx: ToolContext, draft_id: str | None) -> str:
 def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
     deps = ctx.deps
     course = _resolve_course(ctx, args.course)
+    group = None if args.group is None else _resolve_group(ctx, [course["id"]], args.group)
     sections = _cited_sections(ctx, args.source_anchors)
     sources = [section.ref() for section in sections]
 
@@ -435,7 +459,7 @@ def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
             kind=DraftKind(args.kind),
             title=args.title,
             body=args.body,
-            group_id=args.group,
+            group_id=group,
             deadline=deadline,
             sources=sources,
         )
@@ -445,7 +469,7 @@ def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
             teacher_id=ctx.teacher_id,
             title=args.title,
             body=args.body,
-            group_id=UNSET if args.group is None else args.group,
+            group_id=UNSET if group is None else group,
             deadline=UNSET if deadline is None else deadline,
             sources=sources or None,
         )
@@ -477,6 +501,7 @@ def _update_draft(ctx: ToolContext, args: UpdateDraftArgs) -> ToolResult:
     draft = deps.drafts.get(
         draft_id=_current_draft_id(ctx, args.draft_id), teacher_id=ctx.teacher_id
     )
+    group = None if args.group is None else _resolve_group(ctx, [draft.course_id], args.group)
     if args.source_anchors is None:
         sources = None
         # The draft's own cited sections may state the deadline too.
@@ -499,7 +524,7 @@ def _update_draft(ctx: ToolContext, args: UpdateDraftArgs) -> ToolResult:
         teacher_id=ctx.teacher_id,
         title=args.title,
         body=args.body,
-        group_id=UNSET if args.group is None else args.group,
+        group_id=UNSET if group is None else group,
         deadline=UNSET if deadline is None else deadline,
         sources=sources,
     )
