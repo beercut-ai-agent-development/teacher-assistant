@@ -103,7 +103,8 @@ class Agent:
             conversation_id=conversation_id, request_id=request_id, trace_id=trace_id, text=""
         )
         decision = detect_confirmation(text)
-        preview_id = deps.conversations.get_state(conversation_id).get("last_preview_id")
+        # Only a preview the conversation is waiting on can be confirmed or cancelled here.
+        preview_id = deps.conversations.get_state(conversation_id).get("awaiting_preview_id")
         if decision is not None and preview_id is not None:
             self._resolve_preview(deps, teacher_id, reply, decision, preview_id)
         else:
@@ -245,6 +246,8 @@ class Agent:
             reply.text = STEP_LIMIT_TEXT
         if final_text is not None:
             reply.text = final_text or DONE_TEXT
+        # A turn without a new preview withdraws the pending confirmation question.
+        deps.conversations.update_state(reply.conversation_id, awaiting_preview_id=preview_id)
         if preview_id is not None:
             reply.preview = deps.publication.get_preview(
                 preview_id=preview_id, teacher_id=teacher_id

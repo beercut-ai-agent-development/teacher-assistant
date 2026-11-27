@@ -76,8 +76,11 @@ def _draft_id_from_last_tool_message(messages):
     return json.loads(messages[-1].content.split("\n")[1])["data"]["draft_id"]
 
 
-def publish_flow(deps):
-    """Turn 1 creates a draft with the teacher's deadline and a pending preview."""
+def publish_flow(deps, later_replies=()):
+    """Turn 1 creates a draft with the teacher's deadline and a pending preview.
+
+    `later_replies` are appended to the model script for the test's later turns.
+    """
     agent, llm = make_agent(
         [
             call("save_draft", **draft_args(deadline="06.12.2026 18:00")),
@@ -85,6 +88,7 @@ def publish_flow(deps):
                 "prepare_publication", draft_id=_draft_id_from_last_tool_message(messages)
             ),
             final("Проверьте предпросмотр."),
+            *later_replies,
         ]
     )
     cid = deps.conversations.create("teacher-demo")
@@ -180,3 +184,39 @@ def test_empty_final_text_becomes_done(deps):
     agent, _ = make_agent([final("")])
     reply = ask(agent, deps, deps.conversations.create("teacher-demo"), "Привет")
     assert reply.text == "Готово."
+
+
+def test_stale_pending_preview_is_not_confirmed_by_a_later_yes(deps):  # F1
+    agent, llm, cid, _ = publish_flow(
+        deps, [final("Добавить критерии оценивания?"), final("Хорошо, добавлю.")]
+    )
+    assert deps.conversations.get_state(cid)["awaiting_preview_id"]
+    ask(agent, deps, cid, "Расскажи про критерии")
+    assert "awaiting_preview_id" not in deps.conversations.get_state(cid)
+    calls_before = len(llm.calls)
+    reply = ask(agent, deps, cid, "Да")
+    assert len(llm.calls) == calls_before + 1 and reply.publication is None
+    assert deps.publication.count_publications() == 0
+    assert "awaiting_preview_id" not in deps.conversations.get_state(cid)
+
+
+def test_negated_publish_request_cannot_prepare_preview(deps):  # F1
+    agent, _ = make_agent(
+        [
+            call("save_draft", **draft_args()),
+            call("prepare_publication", draft_id="any"),
+            final("Черновик сохранён."),
+        ]
+    )
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create("teacher-demo"),
+        "Пока не публикуй, просто сохрани черновик",
+    )
+    assert (reply.trace[-1].tool, reply.trace[-1].status, reply.trace[-1].detail_code) == (
+        "prepare_publication",
+        "denied",
+        "publish_intent_required",
+    )
+    assert deps.conn.execute("SELECT COUNT(*) FROM publication_previews").fetchone()[0] == 0
