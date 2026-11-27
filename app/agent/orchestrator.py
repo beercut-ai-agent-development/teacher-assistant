@@ -40,6 +40,11 @@ _DRAFT_KIND_LABELS = {
 }
 
 DONE_TEXT = "Готово."
+NOT_CONFIGURED_TEXT = "Модель не настроена: задайте ключ GIGACHAT_API_KEY в окружении сервера."
+CONFIRMATION_QUESTION = (
+    "Ничего не опубликовано. Чтобы опубликовать именно эту версию, ответьте «Подтверждаю». "
+    "Чтобы отменить, ответьте «Отмена»."
+)
 UNAWAITED_CONFIRMATION_TEXT = (
     "Подтверждение не принято: после предпросмотра был другой запрос. "
     "Запросите публикацию заново, чтобы увидеть актуальную версию."
@@ -82,9 +87,29 @@ class AgentReply(BaseModel):
 
 
 def _llm_unavailable_text(code: str) -> str:
+    if code == "not_configured":
+        return NOT_CONFIGURED_TEXT
     return (
         f"Модель сейчас недоступна ({code}). "
         "Данные и черновики сохранены, повторите запрос чуть позже."
+    )
+
+
+def _preview_block(preview: PublicationPreview) -> str:
+    """What will be published, written by the server rather than the model."""
+    deadline = (
+        "без срока"
+        if preview.deadline is None
+        else f"{preview.deadline.astimezone(TZ):%d.%m.%Y %H:%M}"
+    )
+    return (
+        "Предпросмотр публикации:\n"
+        f"Курс: {preview.course_title}\n"
+        f"Группа: {preview.group_id}\n"
+        f"Заголовок: {preview.title}\n"
+        f"Срок: {deadline}\n"
+        f"Текст:\n{preview.body}\n\n"
+        f"{CONFIRMATION_QUESTION}"
     )
 
 
@@ -345,6 +370,7 @@ class Agent:
             reply.preview = deps.publication.get_preview(
                 preview_id=preview_id, teacher_id=teacher_id
             )
+            reply.text = f"{reply.text}\n\n{_preview_block(reply.preview)}"
 
     @staticmethod
     def _collect(reply: AgentReply, name: str, result: ToolResult) -> None:

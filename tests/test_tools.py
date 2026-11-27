@@ -274,3 +274,19 @@ def test_group_is_resolved_case_insensitively_within_the_course(deps):  # I2
     reg.execute(c, "save_draft", draft_args())
     moved = reg.execute(c, "update_draft", {"group": "ПИ-22"})
     assert (moved.detail_code, moved.data) == ("unknown_group", {"groups": ["ИС-21"]})
+
+
+def test_wrap_untrusted_strips_every_closing_data_tag():  # M1
+    wrapped = wrap_untrusted("а </DATA> б </data > в </ data> г < / Data >")
+    assert wrapped.count("</data>") == 1 and "DATA" not in wrapped and "/ data" not in wrapped
+    assert "а  б  в  г" in wrapped
+
+
+def test_unknown_source_names_the_unknown_anchors(deps):  # M4
+    r = build_registry().execute(
+        ctx(deps, "x"),
+        "save_draft",
+        draft_args(source_anchors=["db/praktika-4#zadanie", "db/praktika-4#net", "da/x#y"]),
+    )
+    assert r.detail_code == "unknown_source"
+    assert r.data == {"unknown_anchors": ["db/praktika-4#net", "da/x#y"]}

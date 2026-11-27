@@ -317,3 +317,18 @@ def test_turn_budget_stops_the_loop(deps, caplog):  # I7
     assert any("tool=get_schedule status=ok" in m for m in messages)
     assert any("status=time_limit steps=1" in m for m in messages)
     assert not any("Что у меня" in m for m in messages)
+
+
+def test_preview_turn_ends_with_the_server_written_preview(deps):  # M2
+    _, _, _, reply = publish_flow(deps)
+    assert reply.text == (
+        "Проверьте предпросмотр.\n\n"
+        "Предпросмотр публикации:\n"
+        "Курс: Базы данных\n"
+        "Группа: ИС-21\n"
+        "Заголовок: Практика 4\n"
+        "Срок: 06.12.2026 18:00\n"
+        "Текст:\nДва запроса\n\n"
+        "Ничего не опубликовано. Чтобы опубликовать именно эту версию, ответьте «Подтверждаю». "
+        "Чтобы отменить, ответьте «Отмена»."
+    )
