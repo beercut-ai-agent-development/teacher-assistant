@@ -60,13 +60,23 @@ class DraftNotFound(Exception):
     pass
 
 
+class TransactionAlreadyOpen(RuntimeError):
+    """The connection already has an open transaction, so `BEGIN IMMEDIATE` cannot start."""
+
+
 @contextmanager
 def immediate_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     """Run the block in one `BEGIN IMMEDIATE` transaction and always leave no transaction open.
 
     The write lock is taken up front, so concurrent writers on other connections serialize
     (waiting up to the connection's busy timeout) instead of interleaving their checks.
+    The caller's open transaction is never committed or rolled back here: it is reported
+    with `TransactionAlreadyOpen` instead.
     """
+    if conn.in_transaction:
+        raise TransactionAlreadyOpen(
+            "connection already has an open transaction; commit or roll it back first"
+        )
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield
