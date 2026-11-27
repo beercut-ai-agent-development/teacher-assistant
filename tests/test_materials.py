@@ -1,0 +1,78 @@
+import pytest
+
+from app.demo.flags import set_demo_flag
+from app.sources.materials import MaterialsStore
+from app.sources.schedule import SourceUnavailable
+
+
+def test_seed_ingests_documents(conn, clock):
+    store = MaterialsStore(conn, clock)
+    assert {(d.course_id, d.slug) for d in store.list_documents(["db", "da"])} == {
+        ("db", "praktika-4"),
+        ("db", "lekciya-4"),
+        ("db", "metodichka"),
+        ("da", "praktikum"),
+    }
+    assert store.list_documents(["da"])[0].slug == "praktikum"
+
+
+def test_join_question_hits_both_courses(conn, clock):  # S2, first half
+    hits = MaterialsStore(conn, clock).search(
+        course_ids=["db", "da"], query="Что сдавать по JOIN?", limit=10
+    )
+    assert {h.course_id for h in hits} == {"db", "da"}
+
+
+def test_join_submission_in_data_analysis_is_csv(conn, clock):  # S2, second half
+    top = MaterialsStore(conn, clock).search(course_ids=["da"], query="Что сдавать по JOIN?")[0]
+    assert top.anchor == "da/praktikum#tema-4-sql-join" and "CSV" in top.text
+    assert top.ref().title == "Практикум по курсу «Анализ данных» — Тема 4. SQL JOIN"
+
+
+def test_criteria_section_is_found(conn, clock):  # S3, S10
+    hits = MaterialsStore(conn, clock).search(
+        course_ids=["db"], query="критерии и шкала практики по JOIN"
+    )
+    assert "db/praktika-4#kriterii-i-shkala" in [h.anchor for h in hits[:3]]
+    section = MaterialsStore(conn, clock).get_section("db/praktika-4#kriterii-i-shkala")
+    assert "шкала 6 + 4" in section.text and section.section_title == "Критерии и шкала"
+
+
+def test_search_respects_course_scope_and_empty_inputs(conn, clock):
+    store = MaterialsStore(conn, clock)
+    assert all(h.course_id == "da" for h in store.search(course_ids=["da"], query="JOIN"))
+    assert store.search(course_ids=[], query="JOIN") == []
+    assert store.search(course_ids=["db"], query="?!") == []
+    assert store.search(course_ids=["db"], query="квантовая хромодинамика") == []
+
+
+def test_code_fences_are_not_headings(conn, clock):
+    section = MaterialsStore(conn, clock).get_section("db/lekciya-4#inner-join")
+    assert "INNER JOIN customers" in section.text
+
+
+def test_upsert_replaces_sections_and_keeps_stable_anchors(conn, clock):
+    store = MaterialsStore(conn, clock)
+    md = store.get_markdown("db", "metodichka") + "\n\n## Новое правило\n\nСдавать отчёт в PDF.\n"
+    anchors = store.upsert_document(
+        course_id="db", slug="metodichka", title="Методичка", kind="guide", markdown=md
+    )
+    assert "db/metodichka#sroki" in anchors and "db/metodichka#novoe-pravilo" in anchors
+    assert store.search(course_ids=["db"], query="отчёт PDF")[0].anchor == (
+        "db/metodichka#novoe-pravilo"
+    )
+    store.upsert_document(
+        course_id="db",
+        slug="metodichka",
+        title="Методичка",
+        kind="guide",
+        markdown="# Методичка\n\n## Сроки\n\nТекст.\n",
+    )
+    assert store.get_section("db/metodichka#novoe-pravilo") is None
+    assert store.search(course_ids=["db"], query="отчёт PDF") == []
+
+
+def test_materials_down_raises(conn, clock):
+    set_demo_flag(conn, "materials_down", True)
+    with pytest.raises(SourceUnavailable):
+        MaterialsStore(conn, clock).search(course_ids=["db"], query="JOIN")
