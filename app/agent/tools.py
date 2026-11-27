@@ -5,16 +5,16 @@ when the teacher's own message asks to publish. Publishing happens in the orches
 deterministic confirmation path.
 """
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from app.access import AccessDenied
 from app.agent.deps import AgentDeps
+from app.agent.grounding import ground_deadline
 from app.agent.intents import has_publish_intent
 from app.audit import AuditStatus
 from app.clock import TZ, parse_local_datetime, resolve_period
@@ -40,7 +40,6 @@ AUDIT_STATUS: dict[str, AuditStatus] = {
 
 HIT_TEXT_LIMIT = 1200
 SEARCH_LIMIT = 5
-END_OF_DAY = (23, 59)
 
 
 class ToolResult(BaseModel):
@@ -339,51 +338,6 @@ class SaveDraftArgs(_ToolArgs):
     )
 
 
-def _no_digit_around(pattern: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<!\d){pattern}(?!\d)")
-
-
-def _short_date_year(day: date, today: date) -> int | None:
-    """Year of the nearest occurrence of `day`'s day and month not earlier than `today`."""
-    for year in range(today.year, today.year + 8):
-        try:
-            candidate = day.replace(year=year)
-        except ValueError:  # 29 February in a non-leap year
-            continue
-        if candidate >= today:
-            return candidate.year
-    return None
-
-
-def _date_grounded(day: date, text: str, today: date) -> bool:
-    """The date is written in full (ДД.ММ.ГГГГ / ГГГГ-ММ-ДД), or as ДД.ММ of its nearest year."""
-    full = (re.escape(f"{day:%d.%m.%Y}"), re.escape(day.isoformat()))
-    if any(_no_digit_around(pattern).search(text) for pattern in full):
-        return True
-    short = re.compile(rf"(?<!\d){re.escape(f'{day:%d.%m}')}(?!\d)(?!\.\d)")
-    return bool(short.search(text)) and _short_date_year(day, today) == day.year
-
-
-def _ground_deadline(
-    deadline: datetime, texts: list[str], today: date
-) -> tuple[datetime | None, str | None]:
-    """Keep a deadline only if a teacher message or cited source states it.
-
-    The date must be stated; the time must be stated in a text that states the date,
-    otherwise it defaults to 23:59. Returns the deadline to save and a detail code.
-    """
-    local = deadline.astimezone(TZ)
-    day = local.date()
-    time_pattern = _no_digit_around(f"{local:%H:%M}")
-    dated = [text for text in texts if _date_grounded(day, text, today)]
-    if not dated:
-        return None, "deadline_ignored"
-    if (local.hour, local.minute) == END_OF_DAY or any(time_pattern.search(t) for t in dated):
-        return local, None
-    end_of_day = local.replace(hour=END_OF_DAY[0], minute=END_OF_DAY[1], second=0, microsecond=0)
-    return end_of_day, "deadline_time_defaulted"
-
-
 def _cited_sections(ctx: ToolContext, anchors: list[str]) -> list[Section]:
     """The sections behind `anchors`; every one must exist in an accessible course."""
     accessible = {c["id"] for c in accessible_courses(ctx.deps, ctx.teacher_id)}
@@ -409,7 +363,7 @@ def _grounded_deadline(
         ctx.user_text,
         *(section.text for section in sections),
     ]
-    return _ground_deadline(deadline, texts, ctx.deps.clock.now().astimezone(TZ).date())
+    return ground_deadline(deadline, texts, ctx.deps.clock.now().astimezone(TZ).date())
 
 
 def _draft_result(

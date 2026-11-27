@@ -39,6 +39,13 @@ UNAWAITED_CONFIRMATION_TEXT = (
     "Подтверждение не принято: после предпросмотра был другой запрос. "
     "Запросите публикацию заново, чтобы увидеть актуальную версию."
 )
+# Appended by the server, so the teacher sees what happened to a deadline the model sent.
+DEADLINE_NOTICES = {
+    "deadline_time_defaulted": "Время срока в вашем сообщении не найдено, поэтому поставлено "
+    "23:59. Проверьте срок.",
+    "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
+    "Укажите его явно, например: 06.12.2026 18:00.",
+}
 STEP_LIMIT_TEXT = (
     "Не удалось завершить запрос за отведённое число шагов. "
     "Уточните запрос или разбейте его на части."
@@ -300,6 +307,10 @@ class Agent:
             reply.text = STEP_LIMIT_TEXT
         if final_text is not None:
             reply.text = final_text or DONE_TEXT
+        codes = {step.detail_code for step in reply.trace}
+        notices = [text for code, text in DEADLINE_NOTICES.items() if code in codes]
+        if notices:
+            reply.text = "\n\n".join([reply.text, *notices])
         # A turn without a new preview withdraws the pending confirmation question.
         deps.conversations.update_state(reply.conversation_id, awaiting_preview_id=preview_id)
         if preview_id is not None:
