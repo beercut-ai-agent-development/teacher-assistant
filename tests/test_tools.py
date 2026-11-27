@@ -260,3 +260,17 @@ def test_blank_optional_arguments_count_as_not_given(deps):  # I1
     assert (preview.status, preview.detail_code) == ("invalid", "deadline_required")
     search = reg.execute(ctx(deps, "x"), "search_course", {"query": "JOIN", "course": ""})
     assert (search.status, search.detail_code) == ("needs_clarification", "course_ambiguous")
+
+
+def test_group_is_resolved_case_insensitively_within_the_course(deps):  # I2
+    reg = build_registry()
+    lower = reg.execute(ctx(deps, "x"), "save_draft", draft_args(group="ис-21"))
+    d = deps.drafts.get(draft_id=lower.draft_id, teacher_id="teacher-demo")
+    assert lower.status == "ok" and d.current.group_id == "ИС-21"
+    wrong = reg.execute(ctx(deps, "x"), "save_draft", draft_args(course="da", source_anchors=[]))
+    assert (wrong.status, wrong.detail_code) == ("invalid", "unknown_group")
+    assert wrong.data == {"groups": ["ПИ-22"]}
+    c = ctx(deps, "x")
+    reg.execute(c, "save_draft", draft_args())
+    moved = reg.execute(c, "update_draft", {"group": "ПИ-22"})
+    assert (moved.detail_code, moved.data) == ("unknown_group", {"groups": ["ИС-21"]})

@@ -60,6 +60,15 @@ class DraftNotFound(Exception):
     pass
 
 
+class UnknownGroup(ValueError):
+    """The group does not belong to the draft's course."""
+
+    def __init__(self, course_id: str, group_id: str) -> None:
+        super().__init__(f"group {group_id!r} does not belong to course {course_id!r}")
+        self.course_id = course_id
+        self.group_id = group_id
+
+
 class TransactionAlreadyOpen(RuntimeError):
     """The connection already has an open transaction, so `BEGIN IMMEDIATE` cannot start."""
 
@@ -282,7 +291,7 @@ class DraftService:
             (course_id, group_id),
         ).fetchone()
         if row is None:
-            raise ValueError(f"group {group_id!r} does not belong to course {course_id!r}")
+            raise UnknownGroup(course_id, group_id)
 
     def _insert_version(
         self,

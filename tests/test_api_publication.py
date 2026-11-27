@@ -155,3 +155,12 @@ def test_publication_routes_are_audited_without_texts(api):
     assert "save_draft" in full.text and BODY not in full.text and "Практика 4" not in full.text
     r = client.get("/api/audit", params={"limit": 501}, headers=headers)
     assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error"
+
+
+def test_patch_with_a_group_outside_the_course_is_422(api):  # I2
+    client, headers, draft_id = setup_draft(api)
+    r = client.patch(f"/api/drafts/{draft_id}", json={"group_id": "ПИ-22"}, headers=headers)
+    assert r.status_code == 422
+    error = r.json()["error"]
+    assert error["code"] == "validation_error" and error["details"] == {"field": "group_id"}
+    assert "course" not in error["message"]
