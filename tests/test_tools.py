@@ -246,3 +246,17 @@ def test_tools_need_a_current_draft_in_a_fresh_conversation(deps):  # C1
     for name, args in (("update_draft", {"body": "Новый текст"}), ("prepare_publication", {})):
         r = reg.execute(ctx(deps, "Опубликуй задание"), name, args)
         assert (r.status, r.detail_code) == ("invalid", "draft_required")
+
+
+def test_blank_optional_arguments_count_as_not_given(deps):  # I1
+    reg = build_registry()
+    schedule = reg.execute(ctx(deps, "x"), "get_schedule", {"period": "today", "group": " "})
+    assert schedule.status == "ok" and len(schedule.data["lessons"]) == 2
+    c = ctx(deps, "Подготовь практику по JOIN для ИС-21")
+    saved = reg.execute(c, "save_draft", draft_args(deadline="", draft_id=""))
+    assert (saved.status, saved.detail_code, saved.data["version"]) == ("ok", None, 1)
+    c2 = ctx(deps, "Опубликуй задание", c.conversation_id)
+    preview = reg.execute(c2, "prepare_publication", {"draft_id": ""})
+    assert (preview.status, preview.detail_code) == ("invalid", "deadline_required")
+    search = reg.execute(ctx(deps, "x"), "search_course", {"query": "JOIN", "course": ""})
+    assert (search.status, search.detail_code) == ("needs_clarification", "course_ambiguous")

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from app.access import AccessDenied
 from app.agent.deps import AgentDeps
@@ -182,10 +182,24 @@ def _format_datetime(value: datetime | None) -> str | None:
     return None if value is None else value.astimezone(TZ).strftime("%d.%m.%Y %H:%M")
 
 
+class _ToolArgs(BaseModel):
+    """Base of every argument model: a blank string means the argument was not given."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_to_none(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        return {
+            key: None if isinstance(value, str) and not value.strip() else value
+            for key, value in data.items()
+        }
+
+
 # --- get_schedule -----------------------------------------------------------------------------
 
 
-class GetScheduleArgs(BaseModel):
+class GetScheduleArgs(_ToolArgs):
     period: Literal["today", "tomorrow", "week", "next"] = Field(
         description="Период: today — сегодня, tomorrow — завтра, week — ближайшие 7 дней, "
         "next — ближайшее занятие"
@@ -236,7 +250,7 @@ def _get_schedule(ctx: ToolContext, args: GetScheduleArgs) -> ToolResult:
 # --- search_course ----------------------------------------------------------------------------
 
 
-class SearchCourseArgs(BaseModel):
+class SearchCourseArgs(_ToolArgs):
     query: str = Field(description="Поисковый запрос по материалам курса")
     course: str | None = Field(
         None, description="Идентификатор или название курса; если не указан — поиск по всем"
@@ -280,7 +294,7 @@ def _search_course(ctx: ToolContext, args: SearchCourseArgs) -> ToolResult:
 # --- save_draft -------------------------------------------------------------------------------
 
 
-class SaveDraftArgs(BaseModel):
+class SaveDraftArgs(_ToolArgs):
     kind: Literal["assignment", "announcement", "lesson_plan", "feedback"] = Field(
         description="Тип черновика: assignment — задание, announcement — объявление, "
         "lesson_plan — план занятия, feedback — отзыв"
@@ -441,7 +455,7 @@ def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
 # --- update_draft -----------------------------------------------------------------------------
 
 
-class UpdateDraftArgs(BaseModel):
+class UpdateDraftArgs(_ToolArgs):
     draft_id: str | None = Field(
         None, description="Идентификатор черновика; если не указан — текущий черновик диалога"
     )
@@ -495,7 +509,7 @@ def _update_draft(ctx: ToolContext, args: UpdateDraftArgs) -> ToolResult:
 # --- prepare_publication ----------------------------------------------------------------------
 
 
-class PreparePublicationArgs(BaseModel):
+class PreparePublicationArgs(_ToolArgs):
     draft_id: str | None = Field(
         None,
         description="Идентификатор черновика для предпросмотра; если не указан — текущий "
