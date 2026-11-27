@@ -1,11 +1,7 @@
 """FastAPI application factory."""
 
-from pathlib import Path
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.agent.orchestrator import Agent
 from app.agent.tools import build_registry
@@ -59,13 +55,4 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
         return {"status": "ok", "now": app.state.clock.now().isoformat()}
 
     app.include_router(api_router)
-
-    frontend = Path(__file__).resolve().parents[2] / "web" / "dist"
-    if (frontend / "index.html").is_file():
-
-        @app.get("/", include_in_schema=False)
-        def index() -> FileResponse:
-            return FileResponse(frontend / "index.html")
-
-        app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="frontend-assets")
     return app
