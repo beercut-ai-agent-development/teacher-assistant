@@ -104,7 +104,10 @@ def test_chat_without_api_key_reports_model_not_configured(tmp_path):
     r = client.post("/api/chat", json={"text": "Что у меня сегодня?"}, headers=headers)
     assert r.status_code == 200
     reply = r.json()
-    assert reply["status"] == "llm_unavailable" and "not_configured" in reply["text"]
+    assert reply["status"] == "llm_unavailable"
+    assert reply["text"] == (
+        "Модель не настроена: задайте ключ GIGACHAT_API_KEY в окружении сервера."
+    )
     assert client.get("/api/schedule", headers=headers).status_code == 200
 
 

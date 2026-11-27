@@ -190,7 +190,7 @@ def test_concurrent_confirms_create_one_record(tmp_path, clock):  # Review Focus
     )
 
     threads_count = 8
-    barrier = threading.Barrier(threads_count)
+    barrier = threading.Barrier(threads_count, timeout=10)
     results = []
     errors = []
     lock = threading.Lock()
