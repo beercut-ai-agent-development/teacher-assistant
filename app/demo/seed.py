@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 from app.clock import Clock
+from app.sources.materials import MaterialsStore
 
 DATA_DIR = Path(__file__).with_name("data")
 
@@ -55,3 +56,12 @@ def reset_demo(conn: sqlite3.Connection, clock: Clock) -> None:
             " VALUES (:id, :course_id, :group_id, :starts_at, :ends_at, :kind, :topic, :room)",
             data["lessons"],
         )
+        store = MaterialsStore(conn, clock)
+        for doc in data["documents"]:
+            store.upsert_document(
+                course_id=doc["course_id"],
+                slug=doc["slug"],
+                title=doc["title"],
+                kind=doc["kind"],
+                markdown=(DATA_DIR / doc["file"]).read_text(encoding="utf-8"),
+            )
