@@ -32,3 +32,21 @@ def test_publish_intent():
     assert has_publish_intent("Опубликуй это задание для ИС-21")
     assert has_publish_intent("Размести объявление")
     assert not has_publish_intent("Подготовь практику по JOIN для ИС-21")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "не публикуй",
+        "Пока не публикуй",
+        "не надо публиковать",
+        "не размещай объявление",
+        "Пока не публикуй, просто сохрани черновик",
+    ],
+)
+def test_negated_requests_are_not_publish_intent(text):
+    assert not has_publish_intent(text)
+
+
+def test_publish_intent_with_negation_elsewhere():
+    assert has_publish_intent("Опубликуй, не откладывая")

@@ -8,7 +8,7 @@ from app.clock import Clock
 from app.ids import new_id
 from app.llm.client import ChatMessage
 
-STATE_KEYS = frozenset({"last_draft_id", "last_preview_id"})
+STATE_KEYS = frozenset({"last_draft_id", "last_preview_id", "awaiting_preview_id"})
 
 
 class ConversationStore:
@@ -66,11 +66,13 @@ class ConversationStore:
         return {} if row is None else json.loads(row["state_json"])
 
     def update_state(self, conversation_id: str, **values: Any) -> None:
+        """Merge `values` into the state; a value of None removes that key."""
         unknown = set(values) - STATE_KEYS
         if unknown:
             raise ValueError(f"unknown conversation state keys: {sorted(unknown)}")
         with self._conn:
             state = {**self.get_state(conversation_id), **values}
+            state = {key: value for key, value in state.items() if value is not None}
             self._conn.execute(
                 "UPDATE conversations SET state_json = ? WHERE id = ?",
                 (json.dumps(state, ensure_ascii=False), conversation_id),

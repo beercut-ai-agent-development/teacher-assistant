@@ -10,6 +10,9 @@ _CANCEL = frozenset({"отмена", "отмени", "отменить", "отм
 _PUBLISH_STEMS = ("опублик", "публику", "размест", "выложи")
 _EDGE_PUNCTUATION = re.compile(r"^[\W_]+|[\W_]+$")
 _SPACES = re.compile(r"\s+")
+_WORD = re.compile(r"\w+")
+_NEGATION = "не"
+_NEGATION_WINDOW = 2
 
 
 def _normalize(text: str) -> str:
@@ -29,5 +32,10 @@ def detect_confirmation(text: str) -> Literal["confirm", "cancel"] | None:
 
 
 def has_publish_intent(text: str) -> bool:
-    normalized = _normalize(text)
-    return any(stem in normalized for stem in _PUBLISH_STEMS)
+    """True if a word carries a publishing stem and neither of the two words before it is «не»."""
+    words = _WORD.findall(_normalize(text))
+    for index, word in enumerate(words):
+        if any(stem in word for stem in _PUBLISH_STEMS):
+            if _NEGATION not in words[max(0, index - _NEGATION_WINDOW) : index]:
+                return True
+    return False
