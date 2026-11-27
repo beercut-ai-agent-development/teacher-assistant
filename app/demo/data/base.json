@@ -1,0 +1,82 @@
+{
+  "teachers": [
+    {"id": "teacher-demo", "name": "Демо-преподаватель"},
+    {"id": "teacher-guest", "name": "Гость (Анализ данных, без права публикации)"}
+  ],
+  "courses": [
+    {"id": "db", "title": "Базы данных"},
+    {"id": "da", "title": "Анализ данных"}
+  ],
+  "groups": ["ИС-21", "ПИ-22"],
+  "course_groups": [
+    {"course_id": "db", "group_id": "ИС-21"},
+    {"course_id": "da", "group_id": "ПИ-22"}
+  ],
+  "teacher_courses": [
+    {"teacher_id": "teacher-demo", "course_id": "db", "can_publish": true},
+    {"teacher_id": "teacher-demo", "course_id": "da", "can_publish": true},
+    {"teacher_id": "teacher-guest", "course_id": "da", "can_publish": false}
+  ],
+  "lessons": [
+    {
+      "id": "lesson-1",
+      "course_id": "db",
+      "group_id": "ИС-21",
+      "starts_at": "2026-12-02T09:00:00+09:00",
+      "ends_at": "2026-12-02T10:30:00+09:00",
+      "kind": "практика",
+      "topic": "SQL JOIN",
+      "room": "А-305"
+    },
+    {
+      "id": "lesson-2",
+      "course_id": "da",
+      "group_id": "ПИ-22",
+      "starts_at": "2026-12-02T11:00:00+09:00",
+      "ends_at": "2026-12-02T12:30:00+09:00",
+      "kind": "практика",
+      "topic": "SQL JOIN",
+      "room": "Б-204"
+    },
+    {
+      "id": "lesson-3",
+      "course_id": "db",
+      "group_id": "ИС-21",
+      "starts_at": "2026-12-04T14:00:00+09:00",
+      "ends_at": "2026-12-04T15:30:00+09:00",
+      "kind": "практика",
+      "topic": "Агрегация",
+      "room": "А-305"
+    }
+  ],
+  "documents": [
+    {
+      "course_id": "db",
+      "slug": "praktika-4",
+      "title": "Практика 4. Соединения таблиц (JOIN)",
+      "kind": "practice",
+      "file": "courses/db/praktika-4.md"
+    },
+    {
+      "course_id": "db",
+      "slug": "lekciya-4",
+      "title": "Лекция 4. Соединения таблиц",
+      "kind": "lecture",
+      "file": "courses/db/lekciya-4.md"
+    },
+    {
+      "course_id": "db",
+      "slug": "metodichka",
+      "title": "Методические указания по курсу «Базы данных»",
+      "kind": "guide",
+      "file": "courses/db/metodichka.md"
+    },
+    {
+      "course_id": "da",
+      "slug": "praktikum",
+      "title": "Практикум по курсу «Анализ данных»",
+      "kind": "practice",
+      "file": "courses/da/praktikum.md"
+    }
+  ]
+}
