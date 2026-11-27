@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -133,3 +134,62 @@ def test_full_cycle_over_http(api):  # S5, S7
     assert "уже опубликована" in confirmed["text"]
     assert confirmed["publication"]["id"] == first["publication"]["id"]
     assert total(client, headers) == 1
+
+
+def jcall(name, **arguments):
+    return final(json.dumps({"tool": name, "arguments": arguments}, ensure_ascii=False))
+
+
+def jfinal(text):
+    return final(json.dumps({"final": text}, ensure_ascii=False))
+
+
+def test_multi_turn_publication_in_json_mode(api):  # I3, I4, C1: S3, S5, S6, S7
+    client, llm = api(
+        [
+            jcall("get_schedule", period="next", course="db", group="ИС-21"),
+            jcall("search_course", query="практика JOIN задание", course="db"),
+            jcall("save_draft", **draft_args()),
+            jfinal("План и задание готовы."),
+            jcall("update_draft", deadline="06.12.2026 18:00"),
+            jcall("prepare_publication"),
+            jfinal("Проверьте предпросмотр."),
+            jcall("update_draft", body="Два запроса и пояснение к каждому"),
+            jfinal("Текст обновлён."),
+            jcall("prepare_publication"),
+            jfinal("Проверьте актуальную версию."),
+        ],
+        llm_tool_mode="json",
+    )
+    headers = login(client)
+    plan = chat(client, headers, "Подготовь практику по JOIN для ИС-21")
+    cid, draft_id = plan["conversation_id"], plan["draft_id"]
+    assert [s["tool"] for s in plan["trace"]] == ["get_schedule", "search_course", "save_draft"]
+    assert plan["text"] == "План и задание готовы." and llm.calls[0][1] is None
+
+    ready = chat(client, headers, "Срок 06.12.2026 в 18:00, опубликуй задание", cid)
+    assert draft_id in llm.calls[4][0][0].content
+    assert [(s["tool"], s["status"], s["detail_code"]) for s in ready["trace"]] == [
+        ("update_draft", "ok", None),
+        ("prepare_publication", "ok", None),
+    ]
+    assert ready["preview"]["status"] == "pending" and ready["preview"]["draft_id"] == draft_id
+    assert ready["preview"]["deadline"] == "2026-12-06T18:00:00+09:00"
+    assert ready["preview"]["version"] == 2 and total(client, headers) == 0
+
+    assert "отменена" in chat(client, headers, "Отмена", cid)["text"]
+    edited = chat(client, headers, "Добавь пояснение к каждому запросу", cid)
+    assert edited["trace"][0]["tool"] == "update_draft" and edited["preview"] is None
+
+    calls = len(llm.calls)
+    stale = chat(client, headers, "Подтверждаю", cid)
+    assert len(llm.calls) == calls and stale["publication"] is None
+    assert "актуальную версию (версия 3)" in stale["text"] and total(client, headers) == 0
+
+    fresh = chat(client, headers, "Опубликуй актуальную версию", cid)
+    assert fresh["preview"]["version"] == 3
+    published = chat(client, headers, "Подтверждаю", cid)
+    assert published["publication"]["version"] == 3 and total(client, headers) == 1
+    again = chat(client, headers, "Подтверждаю", cid)
+    assert "уже опубликована" in again["text"] and total(client, headers) == 1
+    assert len(llm.calls) == calls + 2

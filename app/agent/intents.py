@@ -6,6 +6,8 @@ from typing import Literal
 _CONFIRM = frozenset(
     {"подтверждаю", "подтверждаю публикацию", "подтвердить", "да", "да публикуй", "публикуй"}
 )
+# Phrases that can only mean «publish the preview»; bare «да» or «публикуй» are not among them.
+_EXPLICIT_CONFIRM = frozenset({"подтверждаю", "подтверждаю публикацию", "подтвердить"})
 _CANCEL = frozenset({"отмена", "отмени", "отменить", "отмени публикацию", "не публикуй", "нет"})
 _PUBLISH_STEMS = ("опублик", "публику", "размест", "выложи")
 _EDGE_PUNCTUATION = re.compile(r"^[\W_]+|[\W_]+$")
@@ -29,6 +31,10 @@ def detect_confirmation(text: str) -> Literal["confirm", "cancel"] | None:
     if normalized in _CANCEL:
         return "cancel"
     return None
+
+
+def is_explicit_confirmation(text: str) -> bool:
+    return _normalize(text) in _EXPLICIT_CONFIRM
 
 
 def has_publish_intent(text: str) -> bool:
