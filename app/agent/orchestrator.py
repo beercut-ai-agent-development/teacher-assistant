@@ -1,0 +1,279 @@
+"""The agent: a deterministic confirmation path plus a bounded tool-calling loop."""
+
+import json
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from app.access import AccessDenied
+from app.agent.deps import AgentDeps
+from app.agent.intents import detect_confirmation, has_publish_intent
+from app.agent.prompts import build_system_prompt
+from app.agent.tools import (
+    AUDIT_STATUS,
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+    accessible_courses,
+    wrap_untrusted,
+)
+from app.clock import TZ
+from app.drafts import DraftKind
+from app.ids import new_id
+from app.llm.client import ChatMessage, LLMClient, LLMError
+from app.llm.toolcalling import ToolCallingStrategy
+from app.publication import Publication, PublicationError, PublicationPreview
+from app.sources.materials import SourceRef
+
+_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+_KIND_LABELS = {DraftKind.ASSIGNMENT: "задание", DraftKind.ANNOUNCEMENT: "объявление"}
+
+DONE_TEXT = "Готово."
+STEP_LIMIT_TEXT = (
+    "Не удалось завершить запрос за отведённое число шагов. "
+    "Уточните запрос или разбейте его на части."
+)
+
+
+class TraceStep(BaseModel):
+    tool: str
+    status: str
+    detail_code: str | None = None
+    sources: list[SourceRef] = []
+
+
+class AgentReply(BaseModel):
+    conversation_id: str
+    request_id: str
+    trace_id: str
+    status: Literal["ok", "llm_unavailable", "step_limit"] = "ok"
+    text: str
+    trace: list[TraceStep] = []
+    sources: list[SourceRef] = []  # de-duplicated by anchor, first-seen order
+    draft_id: str | None = None
+    preview: PublicationPreview | None = None
+    publication: Publication | None = None
+
+
+def _llm_unavailable_text(code: str) -> str:
+    return (
+        f"Модель сейчас недоступна ({code}). "
+        "Данные и черновики сохранены, повторите запрос чуть позже."
+    )
+
+
+def _published_text(publication: Publication, course_title: str) -> str:
+    kind = _KIND_LABELS.get(publication.kind, str(publication.kind))
+    text = (
+        f"Опубликовано. Запись {publication.id}: {kind} для группы {publication.group_id}, "
+        f"курс «{course_title}»."
+    )
+    if publication.deadline is not None:
+        text += f" Срок: {publication.deadline.astimezone(TZ):%d.%m.%Y %H:%M}."
+    return text
+
+
+class Agent:
+    def __init__(
+        self,
+        *,
+        llm: LLMClient,
+        strategy: ToolCallingStrategy,
+        registry: ToolRegistry,
+        max_steps: int = 6,
+    ) -> None:
+        self._llm = llm
+        self._strategy = strategy
+        self._registry = registry
+        self._max_steps = max_steps
+
+    def handle(
+        self,
+        *,
+        deps: AgentDeps,
+        teacher_id: str,
+        conversation_id: str,
+        text: str,
+        request_id: str,
+    ) -> AgentReply:
+        trace_id = new_id("trc")
+        deps.conversations.append(conversation_id, "user", text)
+        reply = AgentReply(
+            conversation_id=conversation_id, request_id=request_id, trace_id=trace_id, text=""
+        )
+        decision = detect_confirmation(text)
+        preview_id = deps.conversations.get_state(conversation_id).get("last_preview_id")
+        if decision is not None and preview_id is not None:
+            self._resolve_preview(deps, teacher_id, reply, decision, preview_id)
+        else:
+            self._run_loop(deps, teacher_id, reply, text)
+        deps.conversations.append(conversation_id, "assistant", reply.text)
+        return reply
+
+    # --- deterministic confirmation path: the model is never consulted -----------------------
+
+    def _resolve_preview(
+        self,
+        deps: AgentDeps,
+        teacher_id: str,
+        reply: AgentReply,
+        decision: Literal["confirm", "cancel"],
+        preview_id: str,
+    ) -> None:
+        if decision == "confirm":
+            tool = "confirm_publication"
+            status, detail_code = self._confirm(deps, teacher_id, reply, preview_id)
+        else:
+            tool = "cancel_publication"
+            status, detail_code = self._cancel(deps, teacher_id, reply, preview_id)
+        deps.audit.record(
+            request_id=reply.request_id,
+            trace_id=reply.trace_id,
+            teacher_id=teacher_id,
+            tool=tool,
+            status=AUDIT_STATUS[status],
+            detail_code=detail_code,
+        )
+        reply.trace.append(TraceStep(tool=tool, status=status, detail_code=detail_code))
+
+    @staticmethod
+    def _confirm(
+        deps: AgentDeps, teacher_id: str, reply: AgentReply, preview_id: str
+    ) -> tuple[str, str | None]:
+        try:
+            result = deps.publication.confirm(preview_id=preview_id, teacher_id=teacher_id)
+        except PublicationError as exc:
+            if exc.code == "stale_confirmation":
+                reply.draft_id = exc.details.get("draft_id")
+                reply.text = (
+                    "Ничего не опубликовано: подтверждение относится к устаревшей версии. "
+                    "Текст менялся или публикация была отменена. Проверьте актуальную версию "
+                    f"(версия {exc.details.get('current_version')}) и запросите публикацию "
+                    "заново."
+                )
+            else:
+                reply.text = f"Ничего не опубликовано: публикация невозможна ({exc.code})."
+            return "invalid", exc.code
+        except AccessDenied as exc:
+            reply.text = f"Ничего не опубликовано: нет прав на публикацию ({exc.code})."
+            return "denied", exc.code
+        publication = result.publication
+        reply.publication = publication
+        reply.draft_id = publication.draft_id
+        if not result.created:
+            reply.text = (
+                f"Эта версия уже опубликована, дубликат не создан. Запись {publication.id}."
+            )
+            return "ok", "already_published"
+        preview = deps.publication.get_preview(preview_id=preview_id, teacher_id=teacher_id)
+        reply.text = _published_text(publication, preview.course_title)
+        return "ok", None
+
+    @staticmethod
+    def _cancel(
+        deps: AgentDeps, teacher_id: str, reply: AgentReply, preview_id: str
+    ) -> tuple[str, str | None]:
+        try:
+            preview = deps.publication.cancel(preview_id=preview_id, teacher_id=teacher_id)
+        except PublicationError as exc:
+            if exc.code == "already_published":
+                reply.text = (
+                    "Эта версия уже опубликована, отменить публикацию нельзя. "
+                    f"Запись {exc.details.get('publication_id')}."
+                )
+            else:
+                reply.text = f"Не удалось отменить публикацию ({exc.code})."
+            return "invalid", exc.code
+        reply.draft_id = preview.draft_id
+        reply.text = "Публикация отменена. Черновик сохранён, в журнал ничего не добавлено."
+        return "ok", None
+
+    # --- model loop ---------------------------------------------------------------------------
+
+    def _run_loop(self, deps: AgentDeps, teacher_id: str, reply: AgentReply, text: str) -> None:
+        courses = [(c["id"], c["title"]) for c in accessible_courses(deps, teacher_id)]
+        messages = [
+            ChatMessage(role="system", content=build_system_prompt(deps.clock.now(), courses)),
+            *deps.conversations.history(reply.conversation_id),
+        ]
+        tools = self._registry.specs(publish_intent=has_publish_intent(text))
+        ctx = ToolContext(
+            deps=deps,
+            teacher_id=teacher_id,
+            conversation_id=reply.conversation_id,
+            request_id=reply.request_id,
+            trace_id=reply.trace_id,
+            user_text=text,
+        )
+        preview_id: str | None = None
+        previous_call: tuple[str, str] | None = None
+        final_text: str | None = None
+        for _ in range(self._max_steps):
+            try:
+                response = self._strategy.step(self._llm, messages, tools)
+            except LLMError as exc:
+                reply.status = "llm_unavailable"
+                reply.text = _llm_unavailable_text(exc.code)
+                break
+            if not response.tool_calls:
+                final_text = response.content or ""
+                break
+            call = response.tool_calls[0]
+            signature = (call.name, json.dumps(call.arguments, sort_keys=True, ensure_ascii=False))
+            if signature == previous_call:
+                reply.status = "step_limit"
+                reply.text = STEP_LIMIT_TEXT
+                break
+            previous_call = signature
+            result = self._registry.execute(ctx, call.name, call.arguments)
+            messages.append(
+                ChatMessage(role="assistant", content=response.content or "", tool_calls=[call])
+            )
+            messages.append(
+                ChatMessage(
+                    role="tool",
+                    tool_call_id=call.id,
+                    name=call.name,
+                    content=wrap_untrusted(_tool_payload(result)),
+                )
+            )
+            self._collect(reply, call.name, result)
+            preview_id = result.preview_id or preview_id
+        else:
+            reply.status = "step_limit"
+            reply.text = STEP_LIMIT_TEXT
+        if final_text is not None:
+            reply.text = final_text or DONE_TEXT
+        if preview_id is not None:
+            reply.preview = deps.publication.get_preview(
+                preview_id=preview_id, teacher_id=teacher_id
+            )
+
+    @staticmethod
+    def _collect(reply: AgentReply, name: str, result: ToolResult) -> None:
+        tool = name if _TOOL_NAME_RE.fullmatch(name) else "unknown"
+        reply.trace.append(
+            TraceStep(
+                tool=tool,
+                status=result.status,
+                detail_code=result.detail_code,
+                sources=result.sources,
+            )
+        )
+        seen = {source.anchor for source in reply.sources}
+        for source in result.sources:
+            if source.anchor not in seen:
+                seen.add(source.anchor)
+                reply.sources.append(source)
+        if result.draft_id is not None:
+            reply.draft_id = result.draft_id
+
+
+def _tool_payload(result: ToolResult) -> str:
+    payload: dict[str, Any] = {
+        "status": result.status,
+        "detail_code": result.detail_code,
+        "data": result.data,
+    }
+    return json.dumps(payload, ensure_ascii=False)

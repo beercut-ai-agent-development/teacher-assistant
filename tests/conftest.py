@@ -2,6 +2,7 @@ from datetime import datetime
 
 import pytest
 
+from app.agent.deps import build_deps
 from app.clock import TZ, FixedClock
 from app.db.connection import connect, init_schema
 from app.demo.seed import reset_demo
@@ -21,3 +22,8 @@ def conn(tmp_path, clock):
     reset_demo(c, clock)
     yield c
     c.close()
+
+
+@pytest.fixture
+def deps(conn, clock):
+    return build_deps(conn, clock)
