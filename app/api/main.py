@@ -37,6 +37,7 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
         llm=llm or GatewayLLM(settings),
         strategy=make_strategy(settings),
         registry=build_registry(),
+        turn_budget_seconds=settings.agent_turn_budget_seconds,
     )
 
     install_error_handlers(app)

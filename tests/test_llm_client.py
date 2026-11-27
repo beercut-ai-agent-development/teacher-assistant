@@ -326,3 +326,20 @@ def test_length_finish_reason_marks_the_reply_truncated():  # I3
     result = llm.complete(USER)
 
     assert result.truncated is True and result.content == "Сегодня у вас две па"
+
+
+def test_failed_attempts_are_logged_without_exception_text(caplog):  # I7
+    marker = "MARKER-upstream-echo"
+    request = httpx.Request("POST", URL)
+    error = openai.InternalServerError(
+        marker, response=httpx.Response(503, request=request), body=None
+    )
+    llm, _, _ = make_llm([error, error, error])
+
+    with caplog.at_level("WARNING", logger="app.llm"), pytest.raises(LLMError):
+        llm.complete(USER)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert "llm attempt 1 failed: InternalServerError status=503" in messages
+    assert "llm request failed: code=unavailable attempts=3" in messages
+    assert all(marker not in m and KEY not in m for m in messages)
