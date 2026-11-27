@@ -290,3 +290,11 @@ def test_unknown_source_names_the_unknown_anchors(deps):  # M4
     )
     assert r.detail_code == "unknown_source"
     assert r.data == {"unknown_anchors": ["db/praktika-4#net", "da/x#y"]}
+
+
+def test_update_draft_text_works_while_materials_are_down(deps):  # C1
+    reg, c = build_registry(), ctx(deps, "Подготовь практику по JOIN для ИС-21")
+    reg.execute(c, "save_draft", draft_args())
+    set_demo_flag(deps.conn, "materials_down", True)
+    r = reg.execute(c, "update_draft", {"body": "Два запроса и пояснение"})
+    assert (r.status, r.data["version"]) == ("ok", 2)
