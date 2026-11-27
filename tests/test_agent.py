@@ -273,3 +273,27 @@ def test_explicit_confirmation_of_a_published_preview_names_the_record(deps):  #
     again = ask(agent, deps, cid, "подтвердить")
     assert len(llm.calls) == calls_before and published.publication.id in again.text
     assert "уже опубликована" in again.text and deps.publication.count_publications() == 1
+
+
+def test_reply_tells_the_teacher_what_happened_to_the_deadline(deps):  # I5
+    agent, _ = make_agent(
+        [
+            call("save_draft", **draft_args(deadline="06.12.2026 18:00")),
+            final("Черновик сохранён."),
+            call("update_draft", deadline="10.12.2026 18:00"),
+            final("Срок обновлён."),
+        ]
+    )
+    cid = deps.conversations.create("teacher-demo")
+    defaulted = ask(agent, deps, cid, "Подготовь задание, срок 06.12.2026")
+    assert defaulted.text == (
+        "Черновик сохранён.\n\nВремя срока в вашем сообщении не найдено, поэтому поставлено "
+        "23:59. Проверьте срок."
+    )
+    ignored = ask(agent, deps, cid, "Перенеси срок")
+    assert ignored.text == (
+        "Срок обновлён.\n\nСрок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
+        "Укажите его явно, например: 06.12.2026 18:00."
+    )
+    draft = deps.drafts.get(draft_id=defaulted.draft_id, teacher_id="teacher-demo")
+    assert draft.current.deadline.isoformat() == "2026-12-06T23:59:00+09:00"
