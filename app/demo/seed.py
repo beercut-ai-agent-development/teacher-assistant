@@ -1,0 +1,57 @@
+"""Reset the database to the base demo data set."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+from app.clock import Clock
+
+DATA_DIR = Path(__file__).with_name("data")
+
+# Children before parents, so the wipe works with foreign keys enabled.
+_TABLES_TO_WIPE = (
+    "audit_log",
+    "messages",
+    "conversations",
+    "publications",
+    "publication_previews",
+    "draft_versions",
+    "drafts",
+    "sections_fts",
+    "sections",
+    "documents",
+    "lessons",
+    "teacher_courses",
+    "course_groups",
+    "sessions",
+    "groups",
+    "courses",
+    "teachers",
+    "demo_flags",
+)
+
+
+def reset_demo(conn: sqlite3.Connection, clock: Clock) -> None:
+    data = json.loads((DATA_DIR / "base.json").read_text(encoding="utf-8"))
+    with conn:
+        for table in _TABLES_TO_WIPE:
+            conn.execute(f"DELETE FROM {table}")
+        conn.executemany("INSERT INTO teachers (id, name) VALUES (:id, :name)", data["teachers"])
+        conn.executemany("INSERT INTO courses (id, title) VALUES (:id, :title)", data["courses"])
+        conn.executemany("INSERT INTO groups (id) VALUES (?)", [(g,) for g in data["groups"]])
+        conn.executemany(
+            "INSERT INTO course_groups (course_id, group_id) VALUES (:course_id, :group_id)",
+            data["course_groups"],
+        )
+        conn.executemany(
+            "INSERT INTO teacher_courses (teacher_id, course_id, can_publish) VALUES (?, ?, ?)",
+            [
+                (tc["teacher_id"], tc["course_id"], int(tc["can_publish"]))
+                for tc in data["teacher_courses"]
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO lessons (id, course_id, group_id, starts_at, ends_at, kind, topic, room)"
+            " VALUES (:id, :course_id, :group_id, :starts_at, :ends_at, :kind, :topic, :room)",
+            data["lessons"],
+        )
