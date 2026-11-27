@@ -158,3 +158,44 @@ def test_demo_reset_clears_state_and_sessions(api):
     }
     assert client.get("/api/drafts", headers=fresh).json() == {"drafts": []}
     assert client.get("/api/schedule", headers=fresh).status_code == 200
+
+
+def test_unhandled_error_is_an_envelope_with_request_id_and_cors(api):  # I6
+    client, _ = api()
+
+    @client.app.get("/api/boom")
+    def boom():
+        raise RuntimeError("секретный текст исключения")
+
+    r = client.get(
+        "/api/boom", headers={"Origin": "http://localhost:5173", "X-Request-ID": "req-boom"}
+    )
+    assert r.status_code == 500
+    assert r.json() == {
+        "error": {"code": "internal_error", "message": "Внутренняя ошибка сервера.", "details": {}}
+    }
+    assert r.headers["X-Request-ID"] == "req-boom"
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "секретный" not in r.text
+
+
+def test_document_with_intro_and_intro_heading_gets_unique_anchors(api):  # I6
+    client, _ = api()
+    headers = login(client)
+    markdown = (
+        "# Памятка\n\nВводный текст.\n\n## Intro\n\nА.\n\n## A\n\nБ.\n\n## A\n\nВ.\n\n## A-2\n\nГ."
+    )
+    r = client.put(
+        "/api/materials/db/pamyatka",
+        json={"markdown": markdown, "title": "Памятка"},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    anchors = r.json()["anchors"]
+    assert anchors == [
+        "db/pamyatka#intro",
+        "db/pamyatka#intro-2",
+        "db/pamyatka#a",
+        "db/pamyatka#a-2",
+        "db/pamyatka#a-2-2",
+    ]

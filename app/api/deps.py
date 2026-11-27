@@ -1,5 +1,6 @@
 """Per-request dependencies: request id, one SQLite connection, services and the teacher."""
 
+import logging
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -10,11 +11,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agent.deps import AgentDeps, build_deps
-from app.api.errors import ApiError
+from app.api.errors import ApiError, error_response
 from app.db.connection import connect
 from app.ids import new_id
 
 REQUEST_ID_HEADER = "X-Request-ID"
+logger = logging.getLogger("app.api")
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 
 
@@ -39,14 +41,26 @@ class RequestIdMiddleware:
         request_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else new_id("req")
         scope.setdefault("state", {})["request_id"] = request_id
 
+        started = False
+
         async def send_with_id(message: Message) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 headers = list(message.get("headers", []))
                 headers.append((REQUEST_ID_HEADER.encode("latin-1"), request_id.encode("latin-1")))
                 message = {**message, "headers": headers}
             await send(message)
 
-        await self._app(scope, receive, send_with_id)
+        try:
+            await self._app(scope, receive, send_with_id)
+        except Exception as exc:
+            # Handled here, inside CORS, so a 500 still carries CORS and request-id headers.
+            # Only the class name is logged: exception text may contain user data.
+            logger.error("unhandled %s request_id=%s", type(exc).__name__, request_id)
+            if started:
+                raise
+            await error_response(500, "internal_error")(scope, receive, send_with_id)
 
 
 def get_request_id(request: Request) -> str:

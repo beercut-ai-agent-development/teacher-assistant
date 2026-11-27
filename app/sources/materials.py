@@ -16,6 +16,7 @@ _HEADING_RE = re.compile(r"^#{2,3}\s+(.*\S)\s*$")
 _TITLE_RE = re.compile(r"^#\s+")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INTRO_SLUG = "intro"
+_SECTION_SLUG = "section"  # for a heading with no letters or digits
 
 
 class SourceRef(BaseModel):
@@ -81,15 +82,22 @@ def _split_sections(markdown: str, document_title: str) -> list[_ParsedSection]:
                 continue
         (sections[-1][1] if sections else intro).append(line)
 
+    used: set[str] = set()
+
+    def unique(base: str) -> str:
+        """`base`, else `base-2`, `base-3`, …: the first one no earlier section uses."""
+        slug, number = base, 2
+        while slug in used:
+            slug, number = f"{base}-{number}", number + 1
+        used.add(slug)
+        return slug
+
     parsed: list[_ParsedSection] = []
     intro_text = "\n".join(intro).strip()
     if intro_text:
-        parsed.append(_ParsedSection(_INTRO_SLUG, document_title, intro_text))
-    used: dict[str, int] = {}
+        parsed.append(_ParsedSection(unique(_INTRO_SLUG), document_title, intro_text))
     for title, lines in sections:
-        base = slugify(title)
-        used[base] = used.get(base, 0) + 1
-        slug = base if used[base] == 1 else f"{base}-{used[base]}"
+        slug = unique(slugify(title) or _SECTION_SLUG)
         parsed.append(_ParsedSection(slug, title, "\n".join(lines).strip()))
     return parsed
 
