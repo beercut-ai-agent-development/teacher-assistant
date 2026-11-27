@@ -20,8 +20,9 @@ class Settings(BaseSettings):
     gigachat_api_key: SecretStr | None = None
     gigachat_model: str = "ai-sage/GigaChat3-10B-A1.8B"
     llm_tool_mode: Literal["native", "json"] = "json"
-    llm_timeout_seconds: float = 60.0
+    llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
+    agent_turn_budget_seconds: float = 90.0
     demo_access_code: SecretStr | None = None
     cors_origins: list[str] = ["http://localhost:5173"]
 

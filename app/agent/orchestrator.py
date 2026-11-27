@@ -1,7 +1,10 @@
 """The agent: a deterministic confirmation path plus a bounded tool-calling loop."""
 
 import json
+import logging
 import re
+import time
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -26,6 +29,8 @@ from app.llm.toolcalling import ToolCallingStrategy
 from app.publication import PreviewStatus, Publication, PublicationError, PublicationPreview
 from app.sources.materials import SourceRef
 
+logger = logging.getLogger("app.agent")
+
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 _KIND_LABELS = {DraftKind.ASSIGNMENT: "задание", DraftKind.ANNOUNCEMENT: "объявление"}
 _DRAFT_KIND_LABELS = {
@@ -46,6 +51,10 @@ DEADLINE_NOTICES = {
     "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
     "Укажите его явно, например: 06.12.2026 18:00.",
 }
+TIME_LIMIT_TEXT = (
+    "Запрос занял слишком много времени и остановлен. "
+    "Сохранённые черновики на месте, повторите запрос."
+)
 STEP_LIMIT_TEXT = (
     "Не удалось завершить запрос за отведённое число шагов. "
     "Уточните запрос или разбейте его на части."
@@ -63,7 +72,7 @@ class AgentReply(BaseModel):
     conversation_id: str
     request_id: str
     trace_id: str
-    status: Literal["ok", "llm_unavailable", "step_limit"] = "ok"
+    status: Literal["ok", "llm_unavailable", "step_limit", "time_limit"] = "ok"
     text: str
     trace: list[TraceStep] = []
     sources: list[SourceRef] = []  # de-duplicated by anchor, first-seen order
@@ -98,11 +107,16 @@ class Agent:
         strategy: ToolCallingStrategy,
         registry: ToolRegistry,
         max_steps: int = 6,
+        turn_budget_seconds: float = 90.0,
+        timer: Callable[[], float] = time.monotonic,
     ) -> None:
         self._llm = llm
         self._strategy = strategy
         self._registry = registry
         self._max_steps = max_steps
+        self._turn_budget_seconds = turn_budget_seconds
+        # A monotonic timer measures how long the turn runs; it is not wall-clock time.
+        self._timer = timer
 
     def handle(
         self,
@@ -113,6 +127,7 @@ class Agent:
         text: str,
         request_id: str,
     ) -> AgentReply:
+        started = self._timer()
         trace_id = new_id("trc")
         deps.conversations.append(conversation_id, "user", text)
         reply = AgentReply(
@@ -130,8 +145,15 @@ class Agent:
                 deps, teacher_id, reply, state.get("last_preview_id")
             )
         ):
-            self._run_loop(deps, teacher_id, reply, text)
+            self._run_loop(deps, teacher_id, reply, text, started)
         deps.conversations.append(conversation_id, "assistant", reply.text)
+        logger.info(
+            "turn request_id=%s status=%s steps=%d elapsed=%.2fs",
+            request_id,
+            reply.status,
+            len(reply.trace),
+            self._timer() - started,
+        )
         return reply
 
     # --- deterministic confirmation path: the model is never consulted -----------------------
@@ -194,7 +216,7 @@ class Agent:
             status=AUDIT_STATUS[status],
             detail_code=detail_code,
         )
-        reply.trace.append(TraceStep(tool=tool, status=status, detail_code=detail_code))
+        _append_step(reply, TraceStep(tool=tool, status=status, detail_code=detail_code))
 
     @staticmethod
     def _confirm(
@@ -250,7 +272,9 @@ class Agent:
 
     # --- model loop ---------------------------------------------------------------------------
 
-    def _run_loop(self, deps: AgentDeps, teacher_id: str, reply: AgentReply, text: str) -> None:
+    def _run_loop(
+        self, deps: AgentDeps, teacher_id: str, reply: AgentReply, text: str, started: float
+    ) -> None:
         courses = [(c["id"], c["title"]) for c in accessible_courses(deps, teacher_id)]
         context = _working_context(deps, teacher_id, reply.conversation_id, dict(courses))
         messages = [
@@ -272,6 +296,10 @@ class Agent:
         previous_call: tuple[str, str] | None = None
         final_text: str | None = None
         for _ in range(self._max_steps):
+            if self._timer() - started >= self._turn_budget_seconds:
+                reply.status = "time_limit"
+                reply.text = TIME_LIMIT_TEXT
+                break
             try:
                 response = self._strategy.step(self._llm, messages, tools)
             except LLMError as exc:
@@ -321,13 +349,14 @@ class Agent:
     @staticmethod
     def _collect(reply: AgentReply, name: str, result: ToolResult) -> None:
         tool = name if _TOOL_NAME_RE.fullmatch(name) else "unknown"
-        reply.trace.append(
+        _append_step(
+            reply,
             TraceStep(
                 tool=tool,
                 status=result.status,
                 detail_code=result.detail_code,
                 sources=result.sources,
-            )
+            ),
         )
         seen = {source.anchor for source in reply.sources}
         for source in result.sources:
@@ -336,6 +365,18 @@ class Agent:
                 reply.sources.append(source)
         if result.draft_id is not None:
             reply.draft_id = result.draft_id
+
+
+def _append_step(reply: AgentReply, step: TraceStep) -> None:
+    """Add a step to the trace and log it: identifiers and codes only, never texts."""
+    reply.trace.append(step)
+    logger.info(
+        "tool request_id=%s tool=%s status=%s detail=%s",
+        reply.request_id,
+        step.tool,
+        step.status,
+        step.detail_code,
+    )
 
 
 def _working_context(

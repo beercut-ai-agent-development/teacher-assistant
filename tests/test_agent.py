@@ -297,3 +297,23 @@ def test_reply_tells_the_teacher_what_happened_to_the_deadline(deps):  # I5
     )
     draft = deps.drafts.get(draft_id=defaulted.draft_id, teacher_id="teacher-demo")
     assert draft.current.deadline.isoformat() == "2026-12-06T23:59:00+09:00"
+
+
+def test_turn_budget_stops_the_loop(deps, caplog):  # I7
+    ticks = iter([0.0, 0.0, 95.0])
+    agent, llm = make_agent(
+        [call("get_schedule", period="today"), final("Не дойдём.")],
+        turn_budget_seconds=90.0,
+        timer=lambda: next(ticks, 95.0),
+    )
+    with caplog.at_level("INFO", logger="app.agent"):
+        reply = ask(agent, deps, deps.conversations.create("teacher-demo"), "Что у меня сегодня?")
+    assert reply.status == "time_limit" and len(llm.calls) == 1
+    assert reply.text == (
+        "Запрос занял слишком много времени и остановлен. "
+        "Сохранённые черновики на месте, повторите запрос."
+    )
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("tool=get_schedule status=ok" in m for m in messages)
+    assert any("status=time_limit steps=1" in m for m in messages)
+    assert not any("Что у меня" in m for m in messages)

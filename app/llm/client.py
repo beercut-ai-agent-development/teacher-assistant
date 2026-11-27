@@ -1,6 +1,7 @@
 """Chat model client for the OpenAI-compatible gateway, plus a scripted test double."""
 
 import json
+import logging
 import time
 from collections.abc import Callable, Sequence
 from typing import Any, Literal, Protocol
@@ -61,6 +62,7 @@ class LLMClient(Protocol):
 
 
 MAX_RETRY_WAIT_SECONDS = 10.0
+logger = logging.getLogger("app.llm")
 
 
 def _retryable_code(exc: openai.APIError) -> LLMErrorCode | None:
@@ -189,10 +191,17 @@ class GatewayLLM:
                 return self._client.chat.completions.create(**kwargs)
             except openai.APIError as exc:
                 code = _retryable_code(exc)
-                if code is None:
-                    raise LLMError("unavailable") from None
-                if retry >= self._max_retries:
-                    raise LLMError(code) from None
+                # Class name and status only: the message or body may echo the request.
+                logger.warning(
+                    "llm attempt %d failed: %s status=%s",
+                    retry + 1,
+                    type(exc).__name__,
+                    getattr(exc, "status_code", None),
+                )
+                if code is None or retry >= self._max_retries:
+                    final = code or "unavailable"
+                    logger.error("llm request failed: code=%s attempts=%d", final, retry + 1)
+                    raise LLMError(final) from None
                 retry += 1
                 wait = max(float(2 ** (retry - 1)), _retry_after_seconds(exc))
                 self._sleep(min(MAX_RETRY_WAIT_SECONDS, wait))
