@@ -11,6 +11,8 @@ DATA_DIR = Path(__file__).with_name("data")
 
 # Children before parents, so the wipe works with foreign keys enabled.
 _TABLES_TO_WIPE = (
+    "exported_files",
+    "submissions",
     "audit_log",
     "messages",
     "conversations",
@@ -32,8 +34,18 @@ _TABLES_TO_WIPE = (
 )
 
 
-def reset_demo(conn: sqlite3.Connection, clock: Clock) -> None:
+def reset_demo(conn: sqlite3.Connection, clock: Clock, *, pdf_conflict: bool = False) -> None:
     data = json.loads((DATA_DIR / "base.json").read_text(encoding="utf-8"))
+    if pdf_conflict:
+        data["documents"].append(
+            {
+                "course_id": "db",
+                "slug": "praktika-4-format-pdf",
+                "title": "Дополнение к практике 4",
+                "kind": "note",
+                "file": "fixtures/praktika-4-format-pdf.md",
+            }
+        )
     with conn:
         for table in _TABLES_TO_WIPE:
             conn.execute(f"DELETE FROM {table}")
