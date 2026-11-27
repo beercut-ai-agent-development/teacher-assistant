@@ -108,7 +108,7 @@ def test_passes_model_messages_tools_and_temperature_zero():
     kwargs = fake.calls[0]
     assert kwargs["model"] == "ai-sage/GigaChat3-10B-A1.8B"
     assert kwargs["temperature"] == 0.0
-    assert kwargs["max_tokens"] == 1024
+    assert kwargs["max_tokens"] == 2048
     assert kwargs["tools"] == [
         {
             "type": "function",
@@ -343,3 +343,12 @@ def test_failed_attempts_are_logged_without_exception_text(caplog):  # I7
     assert "llm attempt 1 failed: InternalServerError status=503" in messages
     assert "llm request failed: code=unavailable attempts=3" in messages
     assert all(marker not in m and KEY not in m for m in messages)
+
+
+def test_max_tokens_comes_from_settings_unless_the_caller_passes_it():  # I3
+    llm, fake, _ = make_llm([completion("a"), completion("b")], llm_max_tokens=512)
+
+    llm.complete(USER)
+    llm.complete(USER, max_tokens=64)
+
+    assert [call["max_tokens"] for call in fake.calls] == [512, 64]

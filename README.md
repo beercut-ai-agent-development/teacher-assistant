@@ -113,3 +113,4 @@ docker compose up --build
 - Сброс из консоли: `uv run python -m app.demo reset`.
 - На общем стенде обязательно задайте `DEMO_ACCESS_CODE`: это единственная защита `POST /api/demo/reset`, ведь сбросить стенд может любой вошедший.
 - `CORS_ORIGINS` — JSON-список адресов фронтенда, например `["http://localhost:5173"]`.
+- `LLM_MAX_TOKENS` (2048), `LLM_TIMEOUT_SECONDS` (30) и `AGENT_TURN_BUDGET_SECONDS` (90) ограничивают длину ответа модели, ожидание одного запроса к шлюзу и весь ход агента.
