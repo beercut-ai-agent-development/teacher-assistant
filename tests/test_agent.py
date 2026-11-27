@@ -234,3 +234,42 @@ def test_next_turn_sees_the_current_draft_in_the_system_prompt(deps):  # C1
     system = llm.calls[-1][0][0]
     assert system.role == "system" and first.draft_id in system.content
     assert "версия 1" in system.content and "срок не задан" in system.content
+
+
+def test_explicit_confirmation_after_another_turn_is_not_sent_to_the_model(deps):  # I4
+    agent, llm, cid, reply = publish_flow(deps, [final("Критерии в разделе 3.")])
+    ask(agent, deps, cid, "Расскажи про критерии")
+    calls_before = len(llm.calls)
+    answered = ask(agent, deps, cid, "Подтверждаю")
+    assert len(llm.calls) == calls_before and answered.publication is None
+    assert answered.text == (
+        "Подтверждение не принято: после предпросмотра был другой запрос. "
+        "Запросите публикацию заново, чтобы увидеть актуальную версию."
+    )
+    assert [(s.tool, s.status, s.detail_code) for s in answered.trace] == [
+        ("confirm_publication", "invalid", "confirmation_not_awaited")
+    ]
+    assert deps.audit.list()[0].detail_code == "confirmation_not_awaited"
+    assert deps.publication.count_publications() == 0
+
+
+def test_explicit_confirmation_of_a_cancelled_preview_points_to_current_version(deps):  # I4
+    agent, llm, cid, reply = publish_flow(deps, [final("Добавила пояснение.")])
+    ask(agent, deps, cid, "Отмена")
+    ask(agent, deps, cid, "Добавь пояснение")
+    deps.drafts.update(draft_id=reply.draft_id, teacher_id="teacher-demo", body="Новый текст")
+    calls_before = len(llm.calls)
+    stale = ask(agent, deps, cid, "Подтверждаю публикацию")
+    assert len(llm.calls) == calls_before and "актуальную версию (версия 2)" in stale.text
+    assert [s.tool for s in stale.trace] == ["confirm_publication"]
+    assert deps.publication.count_publications() == 0
+
+
+def test_explicit_confirmation_of_a_published_preview_names_the_record(deps):  # I4
+    agent, llm, cid, _ = publish_flow(deps, [final("Пожалуйста.")])
+    published = ask(agent, deps, cid, "Подтверждаю")
+    ask(agent, deps, cid, "Спасибо")
+    calls_before = len(llm.calls)
+    again = ask(agent, deps, cid, "подтвердить")
+    assert len(llm.calls) == calls_before and published.publication.id in again.text
+    assert "уже опубликована" in again.text and deps.publication.count_publications() == 1

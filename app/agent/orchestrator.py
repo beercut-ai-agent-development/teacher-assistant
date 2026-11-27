@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.access import AccessDenied
 from app.agent.deps import AgentDeps
-from app.agent.intents import detect_confirmation, has_publish_intent
+from app.agent.intents import detect_confirmation, has_publish_intent, is_explicit_confirmation
 from app.agent.prompts import AwaitedPreview, CurrentDraft, WorkingContext, build_system_prompt
 from app.agent.tools import (
     AUDIT_STATUS,
@@ -23,7 +23,7 @@ from app.drafts import DraftKind, DraftNotFound
 from app.ids import new_id
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.llm.toolcalling import ToolCallingStrategy
-from app.publication import Publication, PublicationError, PublicationPreview
+from app.publication import PreviewStatus, Publication, PublicationError, PublicationPreview
 from app.sources.materials import SourceRef
 
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
@@ -35,6 +35,10 @@ _DRAFT_KIND_LABELS = {
 }
 
 DONE_TEXT = "Готово."
+UNAWAITED_CONFIRMATION_TEXT = (
+    "Подтверждение не принято: после предпросмотра был другой запрос. "
+    "Запросите публикацию заново, чтобы увидеть актуальную версию."
+)
 STEP_LIMIT_TEXT = (
     "Не удалось завершить запрос за отведённое число шагов. "
     "Уточните запрос или разбейте его на части."
@@ -108,11 +112,17 @@ class Agent:
             conversation_id=conversation_id, request_id=request_id, trace_id=trace_id, text=""
         )
         decision = detect_confirmation(text)
+        state = deps.conversations.get_state(conversation_id)
         # Only a preview the conversation is waiting on can be confirmed or cancelled here.
-        preview_id = deps.conversations.get_state(conversation_id).get("awaiting_preview_id")
+        preview_id = state.get("awaiting_preview_id")
         if decision is not None and preview_id is not None:
             self._resolve_preview(deps, teacher_id, reply, decision, preview_id)
-        else:
+        elif not (
+            is_explicit_confirmation(text)
+            and self._answer_unawaited_confirmation(
+                deps, teacher_id, reply, state.get("last_preview_id")
+            )
+        ):
             self._run_loop(deps, teacher_id, reply, text)
         deps.conversations.append(conversation_id, "assistant", reply.text)
         return reply
@@ -133,6 +143,42 @@ class Agent:
         else:
             tool = "cancel_publication"
             status, detail_code = self._cancel(deps, teacher_id, reply, preview_id)
+        self._record(deps, teacher_id, reply, tool, status, detail_code)
+
+    def _answer_unawaited_confirmation(
+        self, deps: AgentDeps, teacher_id: str, reply: AgentReply, preview_id: str | None
+    ) -> bool:
+        """Answer an explicit confirmation of an earlier, no longer awaited preview.
+
+        Returns False if the conversation has no such preview, so the message goes to the model.
+        """
+        if preview_id is None:
+            return False
+        try:
+            preview = deps.publication.get_preview(preview_id=preview_id, teacher_id=teacher_id)
+        except PublicationError:
+            return False
+        if preview.status == PreviewStatus.PENDING:
+            # Another request came after the preview: it is not confirmed blindly.
+            reply.draft_id = preview.draft_id
+            reply.text = UNAWAITED_CONFIRMATION_TEXT
+            status, detail_code = "invalid", "confirmation_not_awaited"
+        else:
+            # A confirmed, cancelled or stale preview: `confirm` publishes nothing for it and
+            # reports the existing record or the stale version.
+            status, detail_code = self._confirm(deps, teacher_id, reply, preview_id)
+        self._record(deps, teacher_id, reply, "confirm_publication", status, detail_code)
+        return True
+
+    @staticmethod
+    def _record(
+        deps: AgentDeps,
+        teacher_id: str,
+        reply: AgentReply,
+        tool: str,
+        status: str,
+        detail_code: str | None,
+    ) -> None:
         deps.audit.record(
             request_id=reply.request_id,
             trace_id=reply.trace_id,
