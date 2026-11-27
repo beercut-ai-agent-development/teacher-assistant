@@ -1,3 +1,5 @@
+import pytest
+
 from tests.helpers import call, chat, draft_args, final, login
 
 BODY = "Уникальный текст задания про JOIN"
@@ -164,3 +166,32 @@ def test_patch_with_a_group_outside_the_course_is_422(api):  # I2
     error = r.json()["error"]
     assert error["code"] == "validation_error" and error["details"] == {"field": "group_id"}
     assert "course" not in error["message"]
+
+
+GUEST_REQUESTS = [
+    ("patch", "/api/drafts/{draft}", {"json": {"title": "Чужой заголовок"}}),
+    ("post", "/api/drafts/{draft}/preview", {}),
+    ("get", "/api/previews/{preview}", {}),
+    ("post", "/api/previews/{preview}/confirm", {}),
+    ("post", "/api/previews/{preview}/cancel", {}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "extra"), GUEST_REQUESTS)
+def test_guest_cannot_touch_the_demo_teachers_draft_or_preview(api, method, path, extra):  # T7
+    client, headers, draft_id = setup_draft(api)
+    preview = ready_preview(client, headers, draft_id)
+    guest = login(client, "teacher-guest")
+    url = path.format(draft=draft_id, preview=preview["id"])
+    r = getattr(client, method)(url, headers=guest, **extra)
+    assert r.status_code == 404
+    assert client.get(f"/api/previews/{preview['id']}", headers=headers).json() == preview
+    current = client.get(f"/api/drafts/{draft_id}", headers=headers).json()["current"]
+    assert (current["version"], current["title"]) == (2, "Практика 4")
+    r = client.get("/api/schedule", params={"period": "week", "course_id": "db"}, headers=guest)
+    assert r.status_code == 200 and all(
+        lesson["course_id"] != "db" for lesson in r.json()["lessons"]
+    )
+    r = client.get("/api/publications", params={"course_id": "db"}, headers=guest)
+    assert r.json() == {"publications": [], "total": 0}
+    assert total(client, headers) == 0
