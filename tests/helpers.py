@@ -1,4 +1,6 @@
-"""Helpers shared by the tool and agent tests."""
+"""Helpers shared by the tool, agent and API tests."""
+
+import json
 
 from app.agent.orchestrator import Agent
 from app.agent.tools import ToolContext, build_registry
@@ -53,3 +55,24 @@ def draft_args(**over):
         "source_anchors": ["db/praktika-4#zadanie"],
     }
     return {**base, **over}
+
+
+def draft_id_from_last_tool_message(messages):
+    return json.loads(messages[-1].content.split("\n")[1])["data"]["draft_id"]
+
+
+def login(client, teacher_id="teacher-demo", **body):
+    r = client.post("/api/auth/demo-login", json={"teacher_id": teacher_id, **body})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def chat(client, headers, text, conversation_id=None):
+    body = (
+        {"text": text}
+        if conversation_id is None
+        else {"text": text, "conversation_id": conversation_id}
+    )
+    r = client.post("/api/chat", json=body, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()

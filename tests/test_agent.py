@@ -1,7 +1,12 @@
-import json
-
 from app.llm.client import LLMError
-from tests.helpers import ask, call, draft_args, final, make_agent
+from tests.helpers import (
+    ask,
+    call,
+    draft_args,
+    draft_id_from_last_tool_message,
+    final,
+    make_agent,
+)
 
 
 def test_schedule_turn_feeds_tool_result_to_model(deps):  # S1
@@ -72,10 +77,6 @@ def test_unknown_tool_name_is_sanitised_in_trace_and_audit(deps):
     assert [r.tool for r in deps.audit.list()] == ["unknown"]
 
 
-def _draft_id_from_last_tool_message(messages):
-    return json.loads(messages[-1].content.split("\n")[1])["data"]["draft_id"]
-
-
 def publish_flow(deps, later_replies=()):
     """Turn 1 creates a draft with the teacher's deadline and a pending preview.
 
@@ -85,7 +86,7 @@ def publish_flow(deps, later_replies=()):
         [
             call("save_draft", **draft_args(deadline="06.12.2026 18:00")),
             lambda messages, tools: call(
-                "prepare_publication", draft_id=_draft_id_from_last_tool_message(messages)
+                "prepare_publication", draft_id=draft_id_from_last_tool_message(messages)
             ),
             final("Проверьте предпросмотр."),
             *later_replies,
