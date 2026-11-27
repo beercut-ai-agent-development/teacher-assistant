@@ -35,6 +35,7 @@ class ToolSpec(BaseModel):
 class LLMResponse(BaseModel):
     content: str | None = None
     tool_calls: list[ToolCall] = []
+    truncated: bool = False  # the reply was cut off by `max_tokens`
 
 
 LLMErrorCode = Literal["timeout", "rate_limited", "unavailable", "bad_response", "not_configured"]
@@ -116,7 +117,8 @@ def _tool_to_wire(spec: ToolSpec) -> dict[str, Any]:
 def _parse_completion(completion: Any) -> LLMResponse:
     if not completion.choices:
         raise LLMError("bad_response")
-    message = completion.choices[0].message
+    choice = completion.choices[0]
+    message = choice.message
     calls: list[ToolCall] = []
     for raw in message.tool_calls or []:
         try:
@@ -128,7 +130,9 @@ def _parse_completion(completion: Any) -> LLMResponse:
         calls.append(
             ToolCall(id=raw.id or new_id("call"), name=raw.function.name, arguments=arguments)
         )
-    return LLMResponse(content=message.content, tool_calls=calls)
+    return LLMResponse(
+        content=message.content, tool_calls=calls, truncated=choice.finish_reason == "length"
+    )
 
 
 class GatewayLLM:
