@@ -56,7 +56,7 @@ class LLMClient(Protocol):
         messages: list[ChatMessage],
         *,
         tools: list[ToolSpec] | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int | None = None,
         temperature: float = 0.0,
     ) -> LLMResponse: ...
 
@@ -151,6 +151,7 @@ class GatewayLLM:
         self._base_url = settings.gigachat_base_url
         self._configured = settings.gigachat_api_key is not None
         self._max_retries = settings.llm_max_retries
+        self._max_tokens = settings.llm_max_tokens
         self._sleep = sleep
         if client is None and self._configured:
             client = openai.OpenAI(
@@ -169,7 +170,7 @@ class GatewayLLM:
         messages: list[ChatMessage],
         *,
         tools: list[ToolSpec] | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int | None = None,
         temperature: float = 0.0,
     ) -> LLMResponse:
         if not self._configured or self._client is None:
@@ -177,7 +178,7 @@ class GatewayLLM:
         kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": [_to_wire(m) for m in messages],
-            "max_tokens": max_tokens,
+            "max_tokens": self._max_tokens if max_tokens is None else max_tokens,
             "temperature": temperature,
         }
         if tools:
@@ -226,7 +227,7 @@ class ScriptedLLM:
         messages: list[ChatMessage],
         *,
         tools: list[ToolSpec] | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int | None = None,
         temperature: float = 0.0,
     ) -> LLMResponse:
         self.calls.append((list(messages), list(tools) if tools is not None else None))

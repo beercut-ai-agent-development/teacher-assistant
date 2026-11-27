@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     llm_tool_mode: Literal["native", "json"] = "json"
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
+    llm_max_tokens: int = 2048
     agent_turn_budget_seconds: float = 90.0
     demo_access_code: SecretStr | None = None
     cors_origins: list[str] = ["http://localhost:5173"]
