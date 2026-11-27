@@ -221,3 +221,16 @@ def test_negated_publish_request_cannot_prepare_preview(deps):  # F1
         "publish_intent_required",
     )
     assert deps.conn.execute("SELECT COUNT(*) FROM publication_previews").fetchone()[0] == 0
+
+
+def test_next_turn_sees_the_current_draft_in_the_system_prompt(deps):  # C1
+    agent, llm = make_agent(
+        [call("save_draft", **draft_args()), final("Черновик готов."), final("Хорошо.")]
+    )
+    cid = deps.conversations.create("teacher-demo")
+    first = ask(agent, deps, cid, "Подготовь практику по JOIN для ИС-21")
+    assert "Текущего черновика нет." in llm.calls[0][0][0].content
+    ask(agent, deps, cid, "Поставь срок")
+    system = llm.calls[-1][0][0]
+    assert system.role == "system" and first.draft_id in system.content
+    assert "версия 1" in system.content and "срок не задан" in system.content

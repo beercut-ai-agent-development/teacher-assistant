@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from app.access import AccessDenied
 from app.agent.deps import AgentDeps
 from app.agent.intents import detect_confirmation, has_publish_intent
-from app.agent.prompts import build_system_prompt
+from app.agent.prompts import AwaitedPreview, CurrentDraft, WorkingContext, build_system_prompt
 from app.agent.tools import (
     AUDIT_STATUS,
     ToolContext,
@@ -19,7 +19,7 @@ from app.agent.tools import (
     wrap_untrusted,
 )
 from app.clock import TZ
-from app.drafts import DraftKind
+from app.drafts import DraftKind, DraftNotFound
 from app.ids import new_id
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.llm.toolcalling import ToolCallingStrategy
@@ -28,6 +28,11 @@ from app.sources.materials import SourceRef
 
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 _KIND_LABELS = {DraftKind.ASSIGNMENT: "задание", DraftKind.ANNOUNCEMENT: "объявление"}
+_DRAFT_KIND_LABELS = {
+    **_KIND_LABELS,
+    DraftKind.LESSON_PLAN: "план занятия",
+    DraftKind.FEEDBACK: "отзыв",
+}
 
 DONE_TEXT = "Готово."
 STEP_LIMIT_TEXT = (
@@ -194,8 +199,11 @@ class Agent:
 
     def _run_loop(self, deps: AgentDeps, teacher_id: str, reply: AgentReply, text: str) -> None:
         courses = [(c["id"], c["title"]) for c in accessible_courses(deps, teacher_id)]
+        context = _working_context(deps, teacher_id, reply.conversation_id, dict(courses))
         messages = [
-            ChatMessage(role="system", content=build_system_prompt(deps.clock.now(), courses)),
+            ChatMessage(
+                role="system", content=build_system_prompt(deps.clock.now(), courses, context)
+            ),
             *deps.conversations.history(reply.conversation_id),
         ]
         tools = self._registry.specs(publish_intent=has_publish_intent(text))
@@ -271,6 +279,39 @@ class Agent:
                 reply.sources.append(source)
         if result.draft_id is not None:
             reply.draft_id = result.draft_id
+
+
+def _working_context(
+    deps: AgentDeps, teacher_id: str, conversation_id: str, course_titles: dict[str, str]
+) -> WorkingContext:
+    """The conversation's current draft and awaited preview, if they still exist."""
+    state = deps.conversations.get_state(conversation_id)
+    draft: CurrentDraft | None = None
+    if (draft_id := state.get("last_draft_id")) is not None:
+        try:
+            found = deps.drafts.get(draft_id=draft_id, teacher_id=teacher_id)
+        except DraftNotFound:
+            found = None
+        if found is not None:
+            current = found.current
+            draft = CurrentDraft(
+                id=found.id,
+                kind=_DRAFT_KIND_LABELS[found.kind],
+                course=course_titles.get(found.course_id, found.course_id),
+                group=current.group_id,
+                version=current.version,
+                title=current.title,
+                deadline=None if current.deadline is None else current.deadline.astimezone(TZ),
+            )
+    preview: AwaitedPreview | None = None
+    if (preview_id := state.get("awaiting_preview_id")) is not None:
+        try:
+            awaited = deps.publication.get_preview(preview_id=preview_id, teacher_id=teacher_id)
+        except PublicationError:
+            awaited = None
+        if awaited is not None:
+            preview = AwaitedPreview(id=awaited.id, version=awaited.version)
+    return WorkingContext(draft=draft, preview=preview)
 
 
 def _tool_payload(result: ToolResult) -> str:

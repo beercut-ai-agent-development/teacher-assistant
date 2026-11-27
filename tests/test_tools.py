@@ -10,6 +10,7 @@ def test_registry_exposes_no_publishing_tool():
         "prepare_publication",
         "save_draft",
         "search_course",
+        "update_draft",
     ]
     assert "prepare_publication" not in [s.name for s in reg.specs(publish_intent=False)]
     assert "prepare_publication" in [s.name for s in reg.specs(publish_intent=True)]
@@ -217,3 +218,31 @@ def test_cited_section_grounds_deadline(deps):  # F2
         deps, "Подготовь задание", "10.12.2026 18:00", source_anchors=[anchors[-1]]
     )
     assert r.detail_code is None and _saved_deadline(deps, r) == "2026-12-10T18:00:00+09:00"
+
+
+def test_update_draft_changes_only_the_deadline_of_the_current_draft(deps):  # C1
+    reg, c = build_registry(), ctx(deps, "Подготовь практику по JOIN для ИС-21")
+    created = reg.execute(c, "save_draft", draft_args())
+    c2 = ctx(deps, "Срок 06.12.2026 в 18:00", c.conversation_id)
+    updated = reg.execute(c2, "update_draft", {"deadline": "06.12.2026 18:00"})
+    assert updated.status == "ok" and updated.draft_id == created.draft_id
+    assert updated.data["version"] == 2 and updated.data["has_deadline"] is True
+    d = deps.drafts.get(draft_id=created.draft_id, teacher_id="teacher-demo").current
+    assert d.deadline.isoformat() == "2026-12-06T18:00:00+09:00"
+    assert (d.title, d.body, d.group_id) == ("Практика 4", "Два запроса", "ИС-21")
+    assert [s.anchor for s in d.sources] == ["db/praktika-4#zadanie"]
+
+
+def test_prepare_publication_without_arguments_previews_the_current_draft(deps):  # C1
+    reg = build_registry()
+    c = ctx(deps, "Срок 06.12.2026 в 18:00, подготовь задание")
+    d = reg.execute(c, "save_draft", draft_args(deadline="06.12.2026 18:00"))
+    ok = reg.execute(ctx(deps, "Опубликуй задание", c.conversation_id), "prepare_publication", {})
+    assert ok.status == "ok" and ok.draft_id == d.draft_id and ok.preview_id
+
+
+def test_tools_need_a_current_draft_in_a_fresh_conversation(deps):  # C1
+    reg = build_registry()
+    for name, args in (("update_draft", {"body": "Новый текст"}), ("prepare_publication", {})):
+        r = reg.execute(ctx(deps, "Опубликуй задание"), name, args)
+        assert (r.status, r.detail_code) == ("invalid", "draft_required")
