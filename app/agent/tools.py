@@ -18,10 +18,10 @@ from app.agent.deps import AgentDeps
 from app.agent.intents import has_publish_intent
 from app.audit import AuditStatus
 from app.clock import TZ, parse_local_datetime, resolve_period
-from app.drafts import UNSET, DraftKind, DraftNotFound
+from app.drafts import UNSET, Draft, DraftKind, DraftNotFound
 from app.llm.client import ToolSpec
 from app.publication import PublicationError
-from app.sources.materials import SourceRef
+from app.sources.materials import Section, SourceRef
 from app.sources.schedule import Lesson, SourceUnavailable
 
 ToolStatus = Literal[
@@ -347,33 +347,72 @@ def _ground_deadline(
     return end_of_day, "deadline_time_defaulted"
 
 
-def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
-    deps = ctx.deps
-    course = _resolve_course(ctx, args.course)
-    accessible = {c["id"] for c in accessible_courses(deps, ctx.teacher_id)}
+def _cited_sections(ctx: ToolContext, anchors: list[str]) -> list[Section]:
+    """The sections behind `anchors`; every one must exist in an accessible course."""
+    accessible = {c["id"] for c in accessible_courses(ctx.deps, ctx.teacher_id)}
     sections = []
-    for anchor in args.source_anchors:
-        section = deps.materials.get_section(anchor)
+    for anchor in anchors:
+        section = ctx.deps.materials.get_section(anchor)
         if section is None or section.course_id not in accessible:
             raise _Rejected("unknown_source")
         sections.append(section)
+    return sections
+
+
+def _grounded_deadline(
+    ctx: ToolContext, value: str, sections: list[Section]
+) -> tuple[datetime | None, str | None]:
+    """Parse a deadline and keep it only if the teacher or a cited section states it."""
+    try:
+        deadline = parse_local_datetime(value)
+    except ValueError:
+        raise _Rejected("bad_deadline") from None
+    texts = [
+        *ctx.deps.conversations.user_texts(ctx.conversation_id),
+        ctx.user_text,
+        *(section.text for section in sections),
+    ]
+    return _ground_deadline(deadline, texts, ctx.deps.clock.now().astimezone(TZ).date())
+
+
+def _draft_result(
+    ctx: ToolContext, draft: Draft, sources: list[SourceRef], detail_code: str | None
+) -> ToolResult:
+    ctx.deps.conversations.update_state(ctx.conversation_id, last_draft_id=draft.id)
+    return ToolResult(
+        status="ok",
+        detail_code=detail_code,
+        data={
+            "draft_id": draft.id,
+            "version": draft.current.version,
+            "kind": str(draft.kind),
+            "has_deadline": draft.current.deadline is not None,
+        },
+        sources=sources,
+        draft_id=draft.id,
+    )
+
+
+def _current_draft_id(ctx: ToolContext, draft_id: str | None) -> str:
+    """The given draft id, else the conversation's current draft."""
+    if draft_id is not None:
+        return draft_id
+    current = ctx.deps.conversations.get_state(ctx.conversation_id).get("last_draft_id")
+    if current is None:
+        raise _Rejected("draft_required")
+    return current
+
+
+def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
+    deps = ctx.deps
+    course = _resolve_course(ctx, args.course)
+    sections = _cited_sections(ctx, args.source_anchors)
     sources = [section.ref() for section in sections]
 
     deadline: datetime | None = None
     detail_code: str | None = None
     if args.deadline is not None:
-        try:
-            deadline = parse_local_datetime(args.deadline)
-        except ValueError:
-            raise _Rejected("bad_deadline") from None
-        texts = [
-            *deps.conversations.user_texts(ctx.conversation_id),
-            ctx.user_text,
-            *(section.text for section in sections),
-        ]
-        deadline, detail_code = _ground_deadline(
-            deadline, texts, deps.clock.now().astimezone(TZ).date()
-        )
+        deadline, detail_code = _grounded_deadline(ctx, args.deadline, sections)
 
     if args.draft_id is None:
         draft = deps.drafts.create(
@@ -396,30 +435,78 @@ def _save_draft(ctx: ToolContext, args: SaveDraftArgs) -> ToolResult:
             deadline=UNSET if deadline is None else deadline,
             sources=sources or None,
         )
-    deps.conversations.update_state(ctx.conversation_id, last_draft_id=draft.id)
-    return ToolResult(
-        status="ok",
-        detail_code=detail_code,
-        data={
-            "draft_id": draft.id,
-            "version": draft.current.version,
-            "kind": str(draft.kind),
-            "has_deadline": draft.current.deadline is not None,
-        },
-        sources=sources,
-        draft_id=draft.id,
+    return _draft_result(ctx, draft, sources, detail_code)
+
+
+# --- update_draft -----------------------------------------------------------------------------
+
+
+class UpdateDraftArgs(BaseModel):
+    draft_id: str | None = Field(
+        None, description="Идентификатор черновика; если не указан — текущий черновик диалога"
     )
+    title: str | None = Field(None, description="Новый заголовок")
+    body: str | None = Field(None, description="Новый текст черновика")
+    group: str | None = Field(None, description="Новая учебная группа, например ИС-21")
+    deadline: str | None = Field(
+        None,
+        description="Новый срок сдачи в формате ДД.ММ.ГГГГ ЧЧ:ММ — только если его назвал "
+        "преподаватель или он есть в материалах",
+    )
+    source_anchors: list[str] | None = Field(
+        None, description="Новые якоря разделов материалов, на которых основан черновик"
+    )
+
+
+def _update_draft(ctx: ToolContext, args: UpdateDraftArgs) -> ToolResult:
+    deps = ctx.deps
+    draft = deps.drafts.get(
+        draft_id=_current_draft_id(ctx, args.draft_id), teacher_id=ctx.teacher_id
+    )
+    if args.source_anchors is None:
+        sources = None
+        # The draft's own cited sections may state the deadline too.
+        sections = [
+            section
+            for ref in draft.current.sources
+            if (section := deps.materials.get_section(ref.anchor)) is not None
+        ]
+    else:
+        sections = _cited_sections(ctx, args.source_anchors)
+        sources = [section.ref() for section in sections]
+
+    deadline: datetime | None = None
+    detail_code: str | None = None
+    if args.deadline is not None:
+        deadline, detail_code = _grounded_deadline(ctx, args.deadline, sections)
+
+    draft = deps.drafts.update(
+        draft_id=draft.id,
+        teacher_id=ctx.teacher_id,
+        title=args.title,
+        body=args.body,
+        group_id=UNSET if args.group is None else args.group,
+        deadline=UNSET if deadline is None else deadline,
+        sources=sources,
+    )
+    return _draft_result(ctx, draft, draft.current.sources, detail_code)
 
 
 # --- prepare_publication ----------------------------------------------------------------------
 
 
 class PreparePublicationArgs(BaseModel):
-    draft_id: str = Field(description="Идентификатор черновика для предпросмотра публикации")
+    draft_id: str | None = Field(
+        None,
+        description="Идентификатор черновика для предпросмотра; если не указан — текущий "
+        "черновик диалога",
+    )
 
 
 def _prepare_publication(ctx: ToolContext, args: PreparePublicationArgs) -> ToolResult:
-    preview = ctx.deps.publication.prepare(draft_id=args.draft_id, teacher_id=ctx.teacher_id)
+    preview = ctx.deps.publication.prepare(
+        draft_id=_current_draft_id(ctx, args.draft_id), teacher_id=ctx.teacher_id
+    )
     ctx.deps.conversations.update_state(ctx.conversation_id, last_preview_id=preview.id)
     return ToolResult(
         status="ok",
@@ -473,17 +560,26 @@ def build_registry() -> ToolRegistry:
     registry.register(
         _tool(
             "save_draft",
-            "Сохраняет черновик (задание, объявление, план занятия или отзыв) или его новую "
-            "версию. Ничего не публикует.",
+            "Создаёт новый черновик (задание, объявление, план занятия или отзыв). Чтобы "
+            "изменить текущий черновик, используй update_draft. Ничего не публикует.",
             SaveDraftArgs,
             _save_draft,
         )
     )
     registry.register(
         _tool(
+            "update_draft",
+            "Изменяет текущий черновик: срок, текст, заголовок или группу. Меняются только "
+            "переданные поля, сохраняется новая версия. Ничего не публикует.",
+            UpdateDraftArgs,
+            _update_draft,
+        )
+    )
+    registry.register(
+        _tool(
             "prepare_publication",
-            "Готовит предпросмотр публикации черновика. Публикует только сам преподаватель "
-            "своим подтверждением.",
+            "Готовит предпросмотр публикации черновика (по умолчанию текущего). Публикует "
+            "только сам преподаватель своим подтверждением.",
             PreparePublicationArgs,
             _prepare_publication,
             requires_publish_intent=True,
