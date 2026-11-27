@@ -51,21 +51,22 @@ class AuditLog:
         _check("tool", tool, _IDENT_RE)
         if detail_code is not None:
             _check("detail_code", detail_code, _DETAIL_CODE_RE)
-        self._conn.execute(
-            "INSERT INTO audit_log"
-            " (ts, request_id, trace_id, teacher_id, tool, status, detail_code)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                self._clock.now().isoformat(),
-                request_id,
-                trace_id,
-                teacher_id,
-                tool,
-                status,
-                detail_code,
-            ),
-        )
-        self._conn.commit()
+        # `with conn` commits on success and rolls back on failure: no transaction is left open.
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO audit_log"
+                " (ts, request_id, trace_id, teacher_id, tool, status, detail_code)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    self._clock.now().isoformat(),
+                    request_id,
+                    trace_id,
+                    teacher_id,
+                    tool,
+                    status,
+                    detail_code,
+                ),
+            )
 
     def list(self, limit: int = 100) -> list[AuditRecord]:
         rows = self._conn.execute(

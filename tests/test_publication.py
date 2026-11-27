@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from datetime import datetime
 
@@ -7,7 +8,7 @@ from app.access import AccessDenied, AccessService
 from app.clock import TZ
 from app.db.connection import connect, init_schema
 from app.demo.seed import reset_demo
-from app.drafts import DraftKind, DraftService
+from app.drafts import DraftKind, DraftService, TransactionAlreadyOpen
 from app.publication import PublicationError, PublicationService
 
 DEADLINE = datetime(2026, 12, 6, 18, 0, tzinfo=TZ)
@@ -223,3 +224,47 @@ def test_concurrent_confirms_create_one_record(tmp_path, clock):  # Review Focus
     assert sum(r.created for r in results) == 1
     assert PublicationService(setup, clock, access, drafts).count_publications() == 1
     setup.close()
+
+
+def test_open_caller_transaction_is_reported_not_swallowed(svc, conn):
+    drafts, pub = svc
+    d = make_assignment(drafts)
+    conn.execute("INSERT INTO demo_flags (key, value) VALUES ('caller_work', 'true')")
+    assert conn.in_transaction
+    with pytest.raises(TransactionAlreadyOpen):
+        pub.prepare(draft_id=d.id, teacher_id="teacher-demo")
+    # The caller's transaction is neither committed nor rolled back by the helper.
+    assert conn.in_transaction
+    assert conn.execute("SELECT 1 FROM demo_flags WHERE key = 'caller_work'").fetchone()
+    conn.rollback()
+    assert pub.prepare(draft_id=d.id, teacher_id="teacher-demo").status == "pending"
+
+
+def test_non_unique_integrity_error_propagates(svc, conn):
+    drafts, pub = svc
+    p = pub.prepare(draft_id=make_assignment(drafts).id, teacher_id="teacher-demo")
+    # Remove the teacher row behind the foreign key, so the publication insert hits a
+    # FOREIGN KEY failure (not a UNIQUE one) while every earlier check still passes.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("DELETE FROM teachers WHERE id = 'teacher-demo'")
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = ON")
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        pub.confirm(preview_id=p.id, teacher_id="teacher-demo")
+    assert not conn.in_transaction
+    assert pub.count_publications() == 0
+
+
+def test_unique_hit_from_another_preview_returns_it_and_stales_this_one(svc, conn):
+    drafts, pub = svc
+    d = make_assignment(drafts)
+    old = pub.prepare(draft_id=d.id, teacher_id="teacher-demo")
+    new = pub.prepare(draft_id=d.id, teacher_id="teacher-demo")
+    done = pub.confirm(preview_id=new.id, teacher_id="teacher-demo")
+    # Simulate a superseded preview that was never marked stale.
+    conn.execute("UPDATE publication_previews SET status = 'pending' WHERE id = ?", (old.id,))
+    conn.commit()
+    result = pub.confirm(preview_id=old.id, teacher_id="teacher-demo")
+    assert result.created is False and result.publication.id == done.publication.id
+    assert pub.get_preview(preview_id=old.id, teacher_id="teacher-demo").status == "stale"
+    assert pub.count_publications() == 1 and not conn.in_transaction

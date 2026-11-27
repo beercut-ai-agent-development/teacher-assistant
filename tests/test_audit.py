@@ -1,6 +1,9 @@
+import sqlite3
+
 import pytest
 
 from app.audit import AuditLog
+from app.db.connection import connect
 
 
 def test_record_and_list_newest_first(conn, clock):
@@ -46,3 +49,19 @@ def test_audit_table_has_no_text_columns(conn):
         "status",
         "detail_code",
     }
+
+
+def test_failed_write_leaves_no_open_transaction(conn, clock):
+    db_path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    other = connect(db_path)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        conn.execute("PRAGMA busy_timeout = 50")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            AuditLog(conn, clock).record(
+                request_id="r", trace_id="t", teacher_id=None, tool="x", status="ok"
+            )
+        assert not conn.in_transaction
+    finally:
+        other.rollback()
+        other.close()

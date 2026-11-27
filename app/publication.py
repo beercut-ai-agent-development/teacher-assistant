@@ -237,6 +237,10 @@ class PublicationService:
             )
         except sqlite3.IntegrityError:
             existing = self._publication_for(preview)
+            if existing is None:
+                raise
+            if existing.preview_id != preview["id"]:
+                self._set_status(preview["id"], PreviewStatus.STALE)
             return ConfirmResult(publication=existing, created=False)
         self._set_status(preview["id"], PreviewStatus.CONFIRMED)
         return ConfirmResult(publication=self._publication_by_id(publication_id), created=True)
@@ -256,14 +260,14 @@ class PublicationService:
             (str(status), self._clock.now().isoformat(), preview_id),
         )
 
-    def _publication_for(self, preview: sqlite3.Row) -> Publication:
+    def _publication_for(self, preview: sqlite3.Row) -> Publication | None:
         """The publication of this preview, or of its (draft, version) pair."""
         row = self._conn.execute(
             "SELECT * FROM publications WHERE preview_id = ? OR (draft_id = ? AND version = ?)"
             " ORDER BY preview_id = ? DESC LIMIT 1",
             (preview["id"], preview["draft_id"], preview["version"], preview["id"]),
         ).fetchone()
-        return Publication(**dict(row))
+        return None if row is None else Publication(**dict(row))
 
     def _publication_by_id(self, publication_id: str) -> Publication:
         row = self._conn.execute(
