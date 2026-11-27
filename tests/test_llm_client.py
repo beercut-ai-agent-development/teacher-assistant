@@ -24,7 +24,7 @@ def make_settings(**overrides) -> Settings:
     return Settings(_env_file=None, **values)
 
 
-def completion(content=None, tool_calls=None) -> ChatCompletion:
+def completion(content=None, tool_calls=None, finish_reason="stop") -> ChatCompletion:
     message = {"role": "assistant", "content": content}
     if tool_calls is not None:
         message["tool_calls"] = [
@@ -37,7 +37,7 @@ def completion(content=None, tool_calls=None) -> ChatCompletion:
             "object": "chat.completion",
             "created": 0,
             "model": "ai-sage/GigaChat3-10B-A1.8B",
-            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+            "choices": [{"index": 0, "finish_reason": finish_reason, "message": message}],
         }
     )
 
@@ -318,3 +318,11 @@ def test_scripted_llm_records_a_snapshot_of_messages():
     messages.append(ChatMessage(role="assistant", content="ok"))
 
     assert scripted.calls[0][0] == USER
+
+
+def test_length_finish_reason_marks_the_reply_truncated():  # I3
+    llm, _, _ = make_llm([completion("Сегодня у вас две па", finish_reason="length")])
+
+    result = llm.complete(USER)
+
+    assert result.truncated is True and result.content == "Сегодня у вас две па"

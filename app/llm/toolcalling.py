@@ -9,6 +9,7 @@ from app.ids import new_id
 from app.llm.client import ChatMessage, LLMClient, LLMError, LLMResponse, ToolCall, ToolSpec
 
 RAW_CALL_MARKER = re.compile(r"function call(?:<\|role_sep\|>)?")
+_CODE_FENCE = re.compile(r"```[A-Za-z]*")
 
 JSON_PROTOCOL = (
     "Протокол ответа: верни ровно один JSON-объект без текста вокруг.\n"
@@ -41,6 +42,12 @@ def _first_json_object(text: str, start: int = 0) -> dict[str, Any] | None:
             return value
         index = text.find("{", index + 1)
     return None
+
+
+def _looks_like_json(text: str) -> bool:
+    """A reply that tried to be the JSON protocol, e.g. an object cut off by `max_tokens`."""
+    stripped = _CODE_FENCE.sub("", text).strip()
+    return stripped.startswith("{") or '"tool"' in text or '"arguments"' in text
 
 
 def _parse_raw_call(content: str) -> ToolCall | None:
@@ -134,17 +141,18 @@ class JsonToolCalling:
 
     @staticmethod
     def _parse(reply: str) -> LLMResponse | None:
-        """Parse a reply; None means a JSON object of the wrong shape."""
+        """Parse a reply; None means a JSON attempt that is broken or of the wrong shape."""
         obj = _first_json_object(reply)
         if obj is None:
-            return LLMResponse(content=reply.strip())
-        tool, arguments = obj.get("tool"), obj.get("arguments")
+            return None if _looks_like_json(reply) else LLMResponse(content=reply.strip())
+        tool = obj.get("tool", obj.get("name"))
+        arguments = obj.get("arguments", {})
         if isinstance(tool, str) and tool and isinstance(arguments, dict):
             return LLMResponse(
                 tool_calls=[ToolCall(id=new_id("call"), name=tool, arguments=arguments)]
             )
         final = obj.get("final")
-        if "tool" not in obj and isinstance(final, str):
+        if tool is None and isinstance(final, str):
             return LLMResponse(content=final)
         return None
 

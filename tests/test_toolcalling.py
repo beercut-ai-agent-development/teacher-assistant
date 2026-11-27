@@ -212,3 +212,56 @@ def test_make_strategy_follows_settings():
 
     assert isinstance(native, NativeToolCalling)
     assert isinstance(json_mode, JsonToolCalling)
+
+
+def test_json_mode_cut_off_object_goes_to_repair_not_to_the_teacher():  # I3
+    fragment = '```json\n{"final": "Сегодня у вас две па'
+    scripted = ScriptedLLM(
+        [LLMResponse(content=fragment, truncated=True), LLMResponse(content='{"final": "Две."}')]
+    )
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert result == LLMResponse(content="Две.")
+    assert scripted.calls[1][0][-1] == ChatMessage(role="user", content=REPAIR)
+
+
+def test_json_mode_two_cut_off_replies_raise_bad_response():  # I3
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content='{"tool": "get_schedule", "argu', truncated=True),
+            LLMResponse(content='Вызов "tool": get_schedule', truncated=True),
+        ]
+    )
+
+    with pytest.raises(LLMError) as info:
+        JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert info.value.code == "bad_response"
+
+
+def test_json_mode_truncated_prose_stays_final_text():  # I3
+    scripted = ScriptedLLM([LLMResponse(content="Сегодня у вас две па", truncated=True)])
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert result.content == "Сегодня у вас две па" and len(scripted.calls) == 1
+
+
+def test_json_mode_accepts_name_alias_and_missing_arguments():  # I3
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content='{"name": "search_course", "arguments": {"query": "JOIN"}}'),
+            LLMResponse(content='{"tool": "get_schedule"}'),
+        ]
+    )
+    strategy = JsonToolCalling()
+
+    first = strategy.step(scripted, MESSAGES, TOOLS)
+    second = strategy.step(scripted, MESSAGES, TOOLS)
+
+    assert [(c.name, c.arguments) for c in first.tool_calls] == [
+        ("search_course", {"query": "JOIN"})
+    ]
+    assert [(c.name, c.arguments) for c in second.tool_calls] == [("get_schedule", {})]
+    assert len(scripted.calls) == 2
