@@ -465,12 +465,17 @@ def _update_draft(ctx: ToolContext, args: UpdateDraftArgs) -> ToolResult:
     group = None if args.group is None else _resolve_group(ctx, [draft.course_id], args.group)
     if args.source_anchors is None:
         sources = None
-        # The draft's own cited sections may state the deadline too.
-        sections = [
-            section
-            for ref in draft.current.sources
-            if (section := deps.materials.get_section(ref.anchor)) is not None
-        ]
+        # The draft's own cited sections may state the deadline too; they are read only for a
+        # deadline, so editing the text works while materials are unavailable.
+        sections = (
+            []
+            if args.deadline is None
+            else [
+                section
+                for ref in draft.current.sources
+                if (section := deps.materials.get_section(ref.anchor)) is not None
+            ]
+        )
     else:
         sections = _cited_sections(ctx, args.source_anchors)
         sources = [section.ref() for section in sections]
