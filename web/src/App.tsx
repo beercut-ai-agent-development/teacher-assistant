@@ -1,3 +1,16 @@
+import { ArrowDownToLine, ArrowRight, ArrowUp, BookOpen, CalendarDays, ChevronDown, ClipboardList, Clock3, FilePenLine, GraduationCap, LoaderCircle, LogOut, MessageSquare, Plus, Settings2, Sparkles } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import Markdown from "react-markdown";
@@ -8,6 +21,13 @@ import { Drafts, Materials, Coursework } from "./Workspace";
 type Page = "chat" | "drafts" | "materials" | "journal";
 type Message = { text: string; reply?: Reply };
 const pages: Record<Page, string> = { chat: "Диалог", drafts: "Черновики", materials: "Материалы", journal: "Журнал публикаций" };
+const pageIcons = { chat: MessageSquare, drafts: FilePenLine, materials: BookOpen, journal: ClipboardList };
+const prompts = [
+  { icon: CalendarDays, title: "Моё расписание", detail: "Занятия и аудитории", text: "Что у меня сегодня?", send: true },
+  { icon: BookOpen, title: "Найти в материалах", detail: "Ответ со ссылками", text: "Что сдавать по JOIN?", send: true },
+  { icon: FilePenLine, title: "Подготовить занятие", detail: "План и задание", text: "Подготовь план занятия и домашнее задание по теме ", send: false },
+  { icon: MessageSquare, title: "Написать объявление", detail: "Черновик для группы", text: "Подготовь объявление для группы ", send: false },
+];
 const flagsOff = { schedule_down: false, materials_down: false };
 
 export function App() {
@@ -35,20 +55,29 @@ function Login({ onLogin, reset }: { onLogin: (session: Session) => void; reset:
   return <main className="login">
     <div className="login-intro"><Brand /><h1>Помощник<br />преподавателя</h1>
       <p>Расписание, материалы курсов и подготовка занятий в одном рабочем пространстве.</p></div>
-    <form className="panel login-form" onSubmit={submit}>
-      <h2>Вход на демо-стенд</h2>
-      {reset && <p role="status">Демо-данные сброшены. Войдите снова.</p>}
-      <label>Демо-роль<select value={role} onChange={event => setRole(event.target.value)}>
-        <option value="teacher-demo">Преподаватель</option><option value="teacher-guest">Гость без права публикации</option>
-      </select></label>
-      <label>Код доступа<input type="password" value={code} onChange={event => setCode(event.target.value)} /></label>
-      {error && <p role="alert" className="error">{error}</p>}
-      <button className="primary" disabled={busy}>{busy ? "Вход…" : "Войти"}</button>
-    </form>
+    <Card className="login-card">
+      <form className="login-form" onSubmit={submit}>
+        <div><h2>Вход на стенд</h2><p className="muted">Выберите роль, чтобы начать работу.</p></div>
+        {reset && <Alert><AlertDescription role="status">Демо-данные сброшены. Войдите снова.</AlertDescription></Alert>}
+        <Label>Демо-роль<NativeSelect className="w-full" value={role} onChange={event => setRole(event.target.value)}>
+          <NativeSelectOption value="teacher-demo">Преподаватель</NativeSelectOption>
+          <NativeSelectOption value="teacher-guest">Гость без права публикации</NativeSelectOption>
+        </NativeSelect></Label>
+        <Label>Код доступа<Input type="password" value={code} onChange={event => setCode(event.target.value)} placeholder="Если задан для стенда" /></Label>
+        {error && <Feedback error>{error}</Feedback>}
+        <Button disabled={busy}>{busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}{busy ? "Вход…" : "Войти"}</Button>
+      </form>
+    </Card>
   </main>;
 }
 
-function Brand() { return <span className="brand" aria-hidden="true">✳</span>; }
+function Brand() { return <span className="brand" aria-hidden="true"><GraduationCap /></span>; }
+
+function Feedback({ children, error = false }: { children: ReactNode; error?: boolean }) {
+  return <Alert className={error ? "feedback feedback-error" : "feedback"} role={error ? "alert" : "status"}>
+    <AlertDescription>{children}</AlertDescription>
+  </Alert>;
+}
 
 function Workspace({ session, signOut }: { session: Session; signOut: (reset?: boolean) => void }) {
   const [page, setPage] = useState<Page>("chat");
@@ -67,6 +96,12 @@ function Workspace({ session, signOut }: { session: Session; signOut: (reset?: b
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const lock = useRef(false);
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+  const messageEnd = useRef<HTMLDivElement>(null);
+  const [sending, setSending] = useState("");
+  useEffect(() => {
+    if (page === "chat" && (messages.length || sending)) messageEnd.current?.scrollIntoView({ block: "end" });
+  }, [page, messages.length, sending]);
   const token = session.token;
 
   async function loadSchedule() {
@@ -119,7 +154,13 @@ function Workspace({ session, signOut }: { session: Session; signOut: (reset?: b
   function send(text: string) {
     if (!text.trim()) return;
     void run("Готовим ответ…", async () => {
-      const reply = await request<Reply>("/chat", token, "POST", { conversation_id: conversation, text });
+      setSending(text);
+      let reply: Reply;
+      try {
+        reply = await request<Reply>("/chat", token, "POST", { conversation_id: conversation, text });
+      } finally {
+        setSending("");
+      }
       setPrompt("");
       setConversation(reply.conversation_id);
       setMessages(previous => [...previous, { text }, { text: reply.text, reply }]);
@@ -163,100 +204,141 @@ function Workspace({ session, signOut }: { session: Session; signOut: (reset?: b
   }
 
   return <div className="shell">
-    <header className="topbar">
-      <div className="identity"><Brand /><strong>Помощник преподавателя</strong></div>
-      <div className="account"><span>{session.teacher.name}</span><button onClick={() => signOut()} disabled={!!busy}>Выйти</button></div>
-    </header>
-    <div className="layout">
-      <aside className="sidebar">
-        <nav aria-label="Разделы">{(Object.keys(pages) as Page[]).map(key =>
-          <button key={key} aria-current={page === key ? "page" : undefined} onClick={() => go(key)} disabled={!!busy}>{pages[key]}</button>)}</nav>
-        <section className="schedule">
-          <h2>Сегодня</h2>
-          {now && <p className="muted">{dateTime.format(new Date(now))} · Якутск</p>}
-          {scheduleError ? <p role="alert" className="error">Расписание недоступно. {scheduleError}</p>
-            : !lessons ? <p>Загрузка расписания…</p>
-            : lessons.length === 0 ? <p>Занятий нет.</p>
-            : lessons.map(lesson => <article className="lesson" key={lesson.id}>
-              <time>{clock.format(new Date(lesson.starts_at))}–{clock.format(new Date(lesson.ends_at))}</time>
-              <strong>{lesson.course_title}</strong><span>{lesson.topic}</span>
-              <small>{lesson.group_id} · {lesson.room}</small></article>)}
-        </section>
-        <details className="demo"><summary>Управление демо</summary>
-          <button aria-pressed={flags.schedule_down} onClick={() => setFlag("schedule_down")} disabled={!!busy}>Сбой расписания: {flags.schedule_down ? "вкл." : "выкл."}</button>
-          <button aria-pressed={flags.materials_down} onClick={() => setFlag("materials_down")} disabled={!!busy}>Сбой материалов: {flags.materials_down ? "вкл." : "выкл."}</button>
-          <button disabled={!!busy} onClick={() => {
-            if (window.confirm("Сбросить демо-данные? Черновики, публикации и все сеансы стенда будут удалены.")) {
-              void run("Сбрасываем демо…", async () => { await request("/demo/reset", token, "POST"); signOut(true); });
-            }
-          }}>Сбросить демо</button>
-        </details>
-      </aside>
-      <main className="workspace">
-        <div className="page-heading"><h1>{pages[page]}</h1>
-          {page === "chat" && messages.length > 0 && <button disabled={!!busy} onClick={() => { setConversation(undefined); setMessages([]); setPrompt(""); }}>Новый диалог</button>}
+    <aside className="sidebar">
+      <div className="identity"><Brand /><div><strong>Преподаватель</strong><span>Рабочее пространство</span></div></div>
+      <nav aria-label="Разделы">{(Object.keys(pages) as Page[]).map(key => {
+        const Icon = pageIcons[key];
+        return <Button variant="ghost" className="nav-button" key={key} aria-current={page === key ? "page" : undefined}
+          onClick={() => go(key)} disabled={!!busy}><Icon />{pages[key]}</Button>;
+      })}</nav>
+      <div className="sidebar-bottom">
+        <Collapsible className="demo">
+          <CollapsibleTrigger asChild><Button variant="ghost" className="nav-button"><Settings2 />Управление демо<ChevronDown className="disclosure" /></Button></CollapsibleTrigger>
+          <CollapsibleContent className="demo-options">
+            <Button variant="outline" aria-pressed={flags.schedule_down} onClick={() => setFlag("schedule_down")} disabled={!!busy}>Сбой расписания: {flags.schedule_down ? "вкл." : "выкл."}</Button>
+            <Button variant="outline" aria-pressed={flags.materials_down} onClick={() => setFlag("materials_down")} disabled={!!busy}>Сбой материалов: {flags.materials_down ? "вкл." : "выкл."}</Button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild><Button variant="outline" disabled={!!busy}>Сбросить демо</Button></AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader><AlertDialogTitle>Сбросить демо-данные?</AlertDialogTitle>
+                  <AlertDialogDescription>Черновики, публикации и все сеансы стенда будут удалены.</AlertDialogDescription></AlertDialogHeader>
+                <AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => void run("Сбрасываем демо…", async () => { await request("/demo/reset", token, "POST"); signOut(true); })}>Сбросить</AlertDialogAction></AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </CollapsibleContent>
+        </Collapsible>
+        <div className="account">
+          <span className="account-avatar" aria-hidden="true">{session.teacher.name.slice(0, 1)}</span>
+          <span className="account-name">{session.teacher.name}</span>
+          <Button variant="ghost" size="icon-sm" aria-label="Выйти" title="Выйти" onClick={() => signOut()} disabled={!!busy}><LogOut /></Button>
         </div>
-        {error && <p role="alert" className="error banner">{error}</p>}
-        {notice && <p role="status" className="banner">{notice}</p>}
-        {busy && <p role="status" className="muted">{busy}</p>}
+      </div>
+    </aside>
+    <header className="topbar">
+      <h1>{pages[page]}</h1>
+      {page === "chat" && <Button variant="outline" size="sm" disabled={!!busy || (!messages.length && !prompt)}
+        onClick={() => { setConversation(undefined); setMessages([]); setPrompt(""); promptInput.current?.focus(); }}><Plus />Новый диалог</Button>}
+    </header>
+    <main className={"workspace" + (page === "chat" ? " workspace-chat" : "")}>
+        {error && <Feedback error>{error}</Feedback>}
+        {notice && <Feedback>{notice}</Feedback>}
+        {busy && !sending && <p role="status" className="busy"><LoaderCircle className="animate-spin" />{busy}</p>}
         {page === "chat" && <>
           <div className="messages">
-            {!messages.length && <section className="panel welcome"><h2>С чего начнём?</h2>
-              <p>Спросите о расписании, материалах курса или попросите подготовить занятие.</p>
-              <div className="actions">{["Что у меня сегодня?", "Что сдавать по JOIN?"].map(text =>
-                <button key={text} disabled={!!busy} onClick={() => send(text)}>{text}</button>)}</div>
+            {!messages.length && !sending && <section className="welcome">
+              <div className="welcome-icon"><Sparkles aria-hidden="true" /></div>
+              <h2>Чем помочь сегодня?</h2>
+              <p>Найдите материалы, проверьте расписание или подготовьте занятие.</p>
+              <div className="suggestions">{prompts.map(({ icon: Icon, ...item }) =>
+                <Button variant="outline" className="suggestion" key={item.title} disabled={!!busy} onClick={() => {
+                  if (item.send) send(item.text);
+                  else { setPrompt(item.text); promptInput.current?.focus(); }
+                }}><span className="suggestion-icon"><Icon /></span><span><strong>{item.title}</strong><small>{item.detail}</small></span><ArrowRight className="suggestion-arrow" /></Button>
+              )}</div>
             </section>}
-            {messages.map(({ text, reply }, index) => <article key={index} className={reply ? "panel message" : "user-message"}>
+            {messages.map(({ text, reply }, index) => <article key={index} className={reply ? "message" : "user-message"}>
               <strong>{reply ? "Помощник" : "Вы"}</strong>
               {reply ? <ReplyText reply={reply} openSource={openSource} /> : <p className="plain">{text}</p>}
-              {reply?.draft_id && <button disabled={!!busy} onClick={() => void run("Открываем черновик…", async () => {
+              {reply?.draft_id && <Button variant="outline" disabled={!!busy} onClick={() => void run("Открываем черновик…", async () => {
                 await loadDraft(reply.draft_id!); setPage("drafts");
-              })}>Открыть черновик</button>}
-              {reply?.preview && <button disabled={!!busy} onClick={() => void run("Открываем предпросмотр…", async () => {
+              })}>Открыть черновик</Button>}
+              {reply?.preview && <Button variant="outline" disabled={!!busy} onClick={() => void run("Открываем предпросмотр…", async () => {
                 setPreview(await request<Preview>("/previews/" + reply.preview!.id, token));
-              })}>Открыть предпросмотр v{reply.preview.version}</button>}
-              {reply?.file && <button disabled={!!busy} onClick={() => void run("Скачиваем презентацию…", () => downloadPptx(reply.file!.file_id, token))}>Скачать PPTX</button>}
+              })}>Открыть предпросмотр v{reply.preview.version}</Button>}
+              {reply?.file && <Button variant="outline" disabled={!!busy} onClick={() => void run("Скачиваем презентацию…", () => downloadPptx(reply.file!.file_id, token))}><ArrowDownToLine />Скачать PPTX</Button>}
             </article>)}
+            {sending && <><article className="user-message"><strong>Вы</strong><p className="plain">{sending}</p></article>
+              <p role="status" className="busy"><LoaderCircle className="animate-spin" />Готовим ответ…</p></>}
+            <div ref={messageEnd} />
           </div>
-          <form className="panel composer" onSubmit={event => { event.preventDefault(); send(prompt); }}>
-            <label htmlFor="prompt">Сообщение помощнику</label>
-            <textarea id="prompt" rows={3} maxLength={4000} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Например, подготовь занятие по JOIN для ИС-21" />
-            <button className="primary" disabled={!!busy || !prompt.trim()}>Отправить</button>
-          </form>
-          <Coursework token={token} courses={session.courses} run={run} busy={!!busy} openDraft={async id => { await loadDraft(id); setPage("drafts"); }} />
+          <div className="composer-dock">
+            <Card className="composer">
+              <form onSubmit={event => { event.preventDefault(); send(prompt); }}>
+                <Label className="sr-only" htmlFor="prompt">Сообщение помощнику</Label>
+                <Textarea id="prompt" ref={promptInput} rows={2} maxLength={4000} value={prompt} disabled={!!busy}
+                  onChange={event => setPrompt(event.target.value)} placeholder="Сообщение помощнику…"
+                  onKeyDown={event => {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault(); send(prompt);
+                    }
+                  }} />
+                <div className="composer-footer"><span>Shift + Enter для новой строки</span>
+                  <Button type="submit" size="icon" aria-label="Отправить сообщение" title="Отправить сообщение" disabled={!!busy || !prompt.trim()}><ArrowUp /></Button>
+                </div>
+              </form>
+            </Card>
+          </div>
         </>}
         {page === "drafts" && <Drafts token={token} courses={session.courses} selected={draft} setSelected={setDraft}
           loadDraft={loadDraft} run={run} busy={!!busy} setPreview={setPreview} openSource={openSource} />}
         {page === "materials" && <Materials token={token} courses={session.courses} run={run} busy={!!busy} setNotice={setNotice} />}
-        {page === "journal" && <section className="panel">
+        {page === "journal" && <Card className="panel journal">
           <h2>Записей: {journal?.total ?? "—"}</h2>
-          <button disabled={!!busy} onClick={() => void run("Обновляем журнал…", loadJournal)}>Обновить</button>
+          <Button variant="outline" disabled={!!busy} onClick={() => void run("Обновляем журнал…", loadJournal)}>Обновить</Button>
           {journal?.total === 0 && <p>Публикаций пока нет.</p>}
-          {journal?.publications.map(item => <details key={item.id} className="publication"><summary>{item.title}</summary>
+          {journal?.publications.map(item => <Collapsible key={item.id} className="publication">
+            <CollapsibleTrigger asChild><Button variant="ghost" className="publication-trigger">{item.title}<ChevronDown /></Button></CollapsibleTrigger><CollapsibleContent className="publication-body">
             <p>{session.courses.find(course => course.id === item.course_id)?.title ?? item.course_id} · {item.group_id} · версия {item.version}</p>
             <p>Опубликовано {dateTime.format(new Date(item.published_at))}. Срок: {item.deadline ? dateTime.format(new Date(item.deadline)) : "без срока"}</p>
             <div className="plain">{item.body}</div><small>{item.id}</small>
-          </details>)}
-        </section>}
-      </main>
-    </div>
+          </CollapsibleContent></Collapsible>)}
+        </Card>}
+    </main>
+    <aside className="context" aria-label="Рабочий контекст">
+      <section className="schedule">
+        <div className="context-heading"><CalendarDays /><h2>Расписание</h2></div>
+        <p className="context-date">{now ? "Сегодня · " + dateTime.format(new Date(now)) + " · Якутск" : "Сегодня"}</p>
+        {scheduleError ? <Feedback error>{scheduleError}</Feedback>
+          : !lessons ? <p className="muted" role="status">Загрузка расписания…</p>
+          : lessons.length === 0 ? <p className="muted">Занятий нет.</p>
+          : lessons.map(lesson => <Card className="lesson" key={lesson.id}>
+            <time><Clock3 />{clock.format(new Date(lesson.starts_at))}–{clock.format(new Date(lesson.ends_at))}</time>
+            <strong>{lesson.course_title}</strong><span>{lesson.topic}</span>
+            <small>{lesson.group_id} · {lesson.room}</small>
+          </Card>)}
+      </section>
+      {page === "chat" && <Separator className="my-4" />}
+      {page === "chat" && <Coursework token={token} courses={session.courses} run={run} busy={!!busy}
+        openDraft={async id => { await loadDraft(id); setPage("drafts"); }} />}
+    </aside>
     {preview && <Panel title="Предпросмотр публикации" close={() => setPreview(undefined)}>
-      <p className="tag">Версия {preview.version} · {previewStatus[preview.status]}</p>
+      <Badge variant="secondary">Версия {preview.version} · {previewStatus[preview.status]}</Badge>
       <h3>{preview.title}</h3><p>{preview.course_title} · {preview.group_id}</p>
       <p>Срок: {preview.deadline ? dateTime.format(new Date(preview.deadline)) + " (Якутск)" : "без срока"}</p>
       <div className="preview-body plain">{preview.body}</div>
       {preview.status === "pending" && <div className="actions">
-        <button className="primary" disabled={!!busy} onClick={() => decide("confirm")}>Подтвердить</button>
-        <button disabled={!!busy} onClick={() => decide("cancel")}>Отменить</button>
+        <Button className="primary" disabled={!!busy} onClick={() => decide("confirm")}>Подтвердить</Button>
+        <Button variant="outline" disabled={!!busy} onClick={() => decide("cancel")}>Отменить</Button>
       </div>}
       {preview.status === "confirmed" && <div className="actions">
-        <button disabled={!!busy} onClick={() => decide("confirm")}>Подтвердить повторно</button>
-        <button disabled={!!busy} onClick={() => { setPreview(undefined); go("journal"); }}>Открыть журнал</button>
+        <Button variant="outline" disabled={!!busy} onClick={() => decide("confirm")}>Подтвердить повторно</Button>
+        <Button variant="outline" disabled={!!busy} onClick={() => { setPreview(undefined); go("journal"); }}>Открыть журнал</Button>
       </div>}
       {(preview.status === "stale" || preview.status === "cancelled") && <div className="actions">
-        <button disabled={!!busy} onClick={() => void run("Открываем актуальную версию…", async () => {
+        <Button variant="outline" disabled={!!busy} onClick={() => void run("Открываем актуальную версию…", async () => {
           await loadDraft(preview.draft_id); setPreview(undefined); setPage("drafts");
-        })}>Открыть актуальную версию</button>
+        })}>Открыть актуальную версию</Button>
       </div>}
       {error && <p role="alert" className="error">{error}</p>}
     </Panel>}
@@ -284,23 +366,24 @@ function ReplyText({ reply, openSource }: { reply: Reply; openSource: (source: S
     <Markdown components={{ ...safeMarkdown, a: ({ href, children }) => {
       const index = /^#source-(\d+)$/.exec(href ?? "")?.[1];
       const ref = index ? sources[Number(index) - 1] : sources.find(source => source.anchor === href);
-      return ref ? <button className="inline" onClick={() => openSource(ref)}>{children}</button> : <span>{children}</span>;
+      return ref ? <Button variant="outline" className="inline" onClick={() => openSource(ref)}>{children}</Button> : <span>{children}</span>;
     } }}>{content}</Markdown>
     {sources.length > 0 && <div className="source-list">{sources.map((source, index) =>
-      <button key={source.anchor} onClick={() => openSource(source)}>[{index + 1}] {source.title}</button>)}</div>}
-    {!!reply.trace?.length && <details className="trace"><summary>Трасса инструментов · {reply.trace.length}</summary>
-      <ol>{reply.trace.map((step, index) => <li key={index}><code>{step.tool}</code> · {step.status}{step.detail_code ? " · " + step.detail_code : ""}</li>)}</ol>
-    </details>}
+      <Button variant="outline" key={source.anchor} onClick={() => openSource(source)}>[{index + 1}] {source.title}</Button>)}</div>}
+    {!!reply.trace?.length && <Collapsible className="trace">
+      <CollapsibleTrigger asChild><Button variant="ghost" size="sm">Трасса инструментов · {reply.trace.length}<ChevronDown /></Button></CollapsibleTrigger>
+      <CollapsibleContent><ol>{reply.trace.map((step, index) => <li key={index}><code>{step.tool}</code> · {step.status}{step.detail_code ? " · " + step.detail_code : ""}</li>)}</ol></CollapsibleContent>
+    </Collapsible>}
   </>;
 }
 
 function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} className="drawer" aria-label={title} onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="drawer-title"><h2>{title}</h2><button onClick={close}>Закрыть</button></div>
-    {children}
-  </dialog>;
+  return <Sheet open onOpenChange={open => { if (!open) close(); }}>
+    <SheetContent className="drawer" aria-describedby={undefined}>
+      <SheetHeader><SheetTitle>{title}</SheetTitle></SheetHeader>
+      <div className="drawer-body">{children}</div>
+    </SheetContent>
+  </Sheet>;
 }
 
 async function downloadPptx(fileId: string, token: string) {
