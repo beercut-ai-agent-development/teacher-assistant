@@ -155,3 +155,24 @@ CREATE TABLE IF NOT EXISTS demo_flags (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id         TEXT PRIMARY KEY,
+    teacher_id TEXT NOT NULL REFERENCES teachers(id),
+    course_id  TEXT NOT NULL REFERENCES courses(id),
+    sql_text   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exported_files (
+    id         TEXT PRIMARY KEY,
+    teacher_id TEXT NOT NULL REFERENCES teachers(id),
+    course_id  TEXT NOT NULL REFERENCES courses(id),
+    content    BLOB NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS feedback_cannot_be_published
+BEFORE INSERT ON publications
+WHEN EXISTS (SELECT 1 FROM drafts WHERE id = NEW.draft_id AND kind = 'feedback')
+BEGIN
+    SELECT RAISE(ABORT, 'feedback is not publishable');
+END;
