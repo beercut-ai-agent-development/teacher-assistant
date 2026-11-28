@@ -1725,6 +1725,14 @@ CONFLICT_TEXT = (
     "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу."
 )
 PDF_ANSWER = "Работа сдаётся одним PDF-файлом [2]."
+CONFLICT_TEXT_PDF_FIRST = (
+    "В материалах курса два разных требования к формату сдачи:\n"
+    "[1] Дополнение к практике 4 — Дополнение к практике 4. Формат сдачи:"
+    " Сдайте практику 4 одним PDF-файлом practice4.pdf.\n"
+    "[2] Практика 4. Соединения таблиц (JOIN) — Формат сдачи:"
+    " Один SQL-файл practice4.sql с двумя запросами.\n"
+    "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу."
+)
 
 
 @pytest.fixture
@@ -1911,9 +1919,37 @@ def test_a_choice_holds_only_for_its_pair(deps, pdf_conflict):  # E3
     agent, llm = make_agent([assignment_plan()])
     reply = ask(agent, deps, cid, E3_ASSIGNMENT)
     assert reply.text.startswith("В материалах курса два разных требования к формату сдачи:")
-    assert "ZIP" in reply.text and drafts_of(deps) == []
+    assert drafts_of(deps) == []
+    # The rejected SQL section is never shown again: the new ZIP one is compared with PDF.
+    assert "ZIP" in reply.text and "PDF-файлом" in reply.text and SQL_TEXT not in reply.text
     pending = deps.conversations.get_state(cid)["pending_plan"]
-    assert any("praktika-4-zip" in anchor for anchor in pending["conflict"])
+    assert pending["conflict"][0] == PDF_FORMAT and "praktika-4-zip" in pending["conflict"][1]
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+
+
+ADDENDUM_QUERY = "дополнение"
+
+
+@pytest.mark.parametrize(
+    ("make", "trace"),
+    [
+        (["assignment"], ["search_course"]),
+        (["lesson_plan"], ["get_schedule", "search_course"]),
+        (["slides"], ["get_schedule", "search_course"]),
+        (["lesson_plan", "assignment"], ["get_schedule", "search_course"]),
+    ],
+)
+def test_a_hit_without_a_task_document_is_settled_too(deps, pdf_conflict, make, trace):
+    hits = deps.materials.search(course_ids=["db"], query=ADDENDUM_QUERY)
+    assert [hit.anchor for hit in hits] == [PDF_FORMAT]  # no task document among the hits
+    agent, llm = make_agent([plan(search=ADDENDUM_QUERY, group="ИС-21", make=make)])
+    reply = ask(
+        agent, deps, deps.conversations.create(TEACHER), "Подготовь по дополнению для ИС-21"
+    )
+    assert reply.text == CONFLICT_TEXT_PDF_FIRST
+    assert sorted(s.anchor for s in reply.sources) == sorted([SQL_FORMAT, PDF_FORMAT])
+    assert len(llm.calls) == 1 and drafts_of(deps) == [] and reply.files == []
+    assert [s.tool for s in reply.trace] == trace
 
 
 def test_a_course_question_then_a_conflict_question(deps, pdf_conflict):  # S2 then E3
