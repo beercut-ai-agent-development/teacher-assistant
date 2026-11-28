@@ -1,0 +1,245 @@
+from dataclasses import replace
+from datetime import datetime
+
+import pytest
+
+from app.agent.plan import (
+    PLAN_REPAIR_PROMPT,
+    PLAN_RESPONSE_FORMAT,
+    PLAN_RULES,
+    PlannerContext,
+    TurnPlan,
+    build_planner_messages,
+    ground_plan,
+    make_plan,
+    match_course,
+)
+from app.agent.prompts import CurrentDraft
+from app.clock import TZ
+from app.llm.client import LLMError, LLMResponse, ScriptedLLM
+
+NOW = datetime(2026, 12, 2, 8, 0, tzinfo=TZ)
+COURSES = [("Базы данных", ["ИС-21"]), ("Анализ данных", ["ПИ-22"])]
+EMPTY = (
+    '{"schedule":"none","search":"","course":"","group":"","make":[],'
+    '"edit":false,"deadline":"","publish":false}'
+)
+FIELDS = ["schedule", "search", "course", "group", "make", "edit", "deadline", "publish"]
+DRAFT = CurrentDraft(
+    id="d1",
+    kind="задание",
+    course="Базы данных",
+    group="ИС-21",
+    version=1,
+    title="Секретный заголовок",
+    deadline=None,
+)
+
+
+def context(*, courses=COURSES, draft=None, previous=()):
+    return PlannerContext(now=NOW, courses=courses, draft=draft, previous=previous)
+
+
+def scripted(*replies):
+    return ScriptedLLM([r if isinstance(r, Exception) else LLMResponse(content=r) for r in replies])
+
+
+def system_text(ctx):
+    return build_planner_messages(ctx, "Привет")[0].content
+
+
+def test_request_carries_rules_context_and_schema():
+    llm = scripted(EMPTY)
+    make_plan(llm, context(), "Что у меня сегодня?")
+    messages, tools = llm.calls[0]
+    assert tools is None
+    assert len(messages) == 2
+    system, user = messages
+    assert system.role == "system"
+    assert system.content.startswith(PLAN_RULES)
+    assert "Сейчас 02.12.2026 08:00, среда." in system.content
+    assert (
+        "Курсы преподавателя: «Базы данных» (группы: ИС-21); «Анализ данных» (группы: ПИ-22)."
+        in system.content
+    )
+    assert "Текущий черновик: нет." in system.content
+    assert user.role == "user"
+    assert user.content == "Сообщение: Что у меня сегодня?"
+    assert llm.response_formats == [PLAN_RESPONSE_FORMAT]
+
+
+def test_unconstrained_request_sends_no_schema():
+    llm = scripted(EMPTY)
+    make_plan(llm, context(), "Что у меня сегодня?", constrained=False)
+    assert llm.response_formats == [None]
+
+
+def test_schema_is_strict_and_requires_every_field():
+    assert PLAN_RESPONSE_FORMAT["type"] == "json_schema"
+    assert PLAN_RESPONSE_FORMAT["json_schema"]["strict"] is True
+    schema = PLAN_RESPONSE_FORMAT["json_schema"]["schema"]
+    assert set(schema["required"]) == set(FIELDS)
+    assert set(schema["properties"]) == set(FIELDS)
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["schedule"]["enum"] == ["none", "today", "tomorrow", "week", "next"]
+    assert schema["properties"]["make"]["items"]["enum"] == [
+        "lesson_plan",
+        "assignment",
+        "announcement",
+    ]
+
+
+def test_rules_list_every_field_and_end_with_the_empty_example():
+    for name in FIELDS:
+        assert f"- {name}:" in PLAN_RULES
+    assert PLAN_RULES.endswith(EMPTY)
+
+
+def test_context_describes_the_draft_without_its_title():
+    text = system_text(context(draft=DRAFT))
+    assert "Текущий черновик: задание для группы ИС-21, курс «Базы данных», срок не задан." in text
+    assert "Секретный заголовок" not in text
+
+    dated = replace(DRAFT, deadline=datetime(2026, 12, 6, 18, 0, tzinfo=TZ))
+    line = next(
+        row for row in system_text(context(draft=dated)).splitlines() if "Текущий черновик" in row
+    )
+    assert line.endswith("срок 06.12.2026 18:00.")
+
+    no_group = replace(DRAFT, group=None)
+    assert (
+        "Текущий черновик: задание без группы, курс «Базы данных», срок не задан."
+        in system_text(context(draft=no_group))
+    )
+
+
+def test_context_without_courses_and_groups():
+    assert "Курсы преподавателя: нет доступных курсов." in system_text(context(courses=[]))
+    text = system_text(context(courses=[("Базы данных", [])]))
+    assert "Курсы преподавателя: «Базы данных»." in text
+
+
+def test_previous_messages_are_the_last_four_trimmed_to_300():
+    text = system_text(context(previous=["m1", "m2", "m3", "m4", "x" * 400]))
+    lines = text.splitlines()
+    start = lines.index("Предыдущие сообщения преподавателя:")
+    assert lines[start + 1 :] == ["- m2", "- m3", "- m4", "- " + "x" * 300]
+    assert "- m1" not in lines
+
+    assert "Предыдущие сообщения преподавателя:" not in system_text(context(previous=[]))
+
+
+def test_plan_is_read_from_json_with_text_around():
+    reply = '{"schedule":"today","search":" JOIN ","make":["assignment","assignment"]}'
+    llm = scripted(f"Вот план: {reply} спасибо")
+    plan = make_plan(llm, context(), "Что сдавать по JOIN сегодня?")
+    assert plan.schedule == "today"
+    assert plan.search == "JOIN"
+    assert plan.make == ["assignment"]
+    assert plan.course == ""
+    assert plan.group == ""
+    assert plan.edit is False
+    assert plan.deadline == ""
+    assert plan.publish is False
+
+
+def test_null_strings_become_empty():
+    llm = scripted('{"schedule":"none","course":null,"deadline":null}')
+    plan = make_plan(llm, context(), "Спасибо")
+    assert plan.course == ""
+    assert plan.deadline == ""
+
+
+def test_bad_reply_is_repaired_once():
+    llm = scripted("не знаю", EMPTY)
+    plan = make_plan(llm, context(), "Спасибо")
+    assert plan == TurnPlan()
+    assert len(llm.calls) == 2
+    second, _ = llm.calls[1]
+    assert second[-2].role == "assistant"
+    assert second[-2].content == "не знаю"
+    assert second[-1].role == "user"
+    assert second[-1].content == PLAN_REPAIR_PROMPT
+
+
+def test_invalid_field_value_is_repaired():
+    llm = scripted(EMPTY.replace('"none"', '"yesterday"'), EMPTY)
+    assert make_plan(llm, context(), "Спасибо") == TurnPlan()
+    assert len(llm.calls) == 2
+
+
+def test_two_bad_replies_raise_bad_response():
+    llm = scripted("не знаю", "всё ещё не знаю")
+    with pytest.raises(LLMError) as error:
+        make_plan(llm, context(), "Спасибо")
+    assert error.value.code == "bad_response"
+    assert len(llm.calls) == 2
+
+
+def test_llm_error_propagates():
+    failure = LLMError("timeout")
+    llm = scripted(failure)
+    with pytest.raises(LLMError) as error:
+        make_plan(llm, context(), "Спасибо")
+    assert error.value is failure
+    assert len(llm.calls) == 1
+
+
+def test_guessed_course_is_dropped():
+    plan = TurnPlan(search="JOIN", course="Базы данных")
+    assert ground_plan(plan, ["Что сдавать по JOIN?"]).course == ""
+
+
+def test_named_course_is_kept():
+    plan = TurnPlan(search="JOIN", course="Базы данных")
+    assert ground_plan(plan, ["Что сдавать по JOIN в курсе Базы данных?"]).course == "Базы данных"
+    plan = TurnPlan(search="что сдавать", course="Анализ данных")
+    assert ground_plan(plan, ["Что сдавать по анализу данных?"]).course == "Анализ данных"
+
+
+def test_course_named_in_an_earlier_message_is_kept():
+    plan = TurnPlan(search="критерии", course="Анализ данных")
+    assert ground_plan(plan, ["А критерии какие?", "Анализ данных"]).course == "Анализ данных"
+
+
+def test_group_is_kept_only_when_the_teacher_wrote_it():
+    plan = TurnPlan(make=["lesson_plan"], group="ИС-21")
+    assert ground_plan(plan, ["план для ис-21"]).group == "ИС-21"
+    assert ground_plan(plan, ["Опубликуй"]).group == ""
+
+
+def test_grounding_leaves_other_fields_alone():
+    plan = TurnPlan(
+        schedule="next",
+        search="транзакции",
+        course="Базы данных",
+        group="ИС-21",
+        make=["lesson_plan", "assignment"],
+        edit=True,
+        deadline="10.12.2026 20:00",
+        publish=True,
+    )
+    grounded = ground_plan(plan, ["Спасибо"])
+    assert grounded == plan.model_copy(update={"course": "", "group": ""})
+
+
+OFFERED = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "title": "Базы данных"}]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Анализ данных", "da"),
+        (" анализ данных. ", "da"),
+        ("по анализу данных", "da"),
+        ("анализ", "da"),
+        ("db", "db"),
+        ("данных", None),
+        ("Что у меня завтра по анализу данных?", None),
+        ("", None),
+        ("физика", None),
+    ],
+)
+def test_match_course(text, expected):
+    course = match_course(text, OFFERED)
+    assert (course["id"] if course is not None else None) == expected

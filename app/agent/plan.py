@@ -1,0 +1,241 @@
+"""Turn plan: one flat JSON object the model fills per turn from the teacher's words."""
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
+
+from app.agent.prompts import _WEEKDAYS, CurrentDraft
+from app.llm.client import ChatMessage, LLMClient, LLMError
+from app.sources.text import stem_tokens
+
+_STRING_FIELDS = ("schedule", "search", "course", "group", "deadline")
+
+
+class TurnPlan(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schedule: Literal["none", "today", "tomorrow", "week", "next"] = "none"
+    search: str = ""
+    course: str = ""
+    group: str = ""
+    make: list[Literal["lesson_plan", "assignment", "announcement"]] = []
+    edit: bool = False
+    deadline: str = ""
+    publish: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalise_strings(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for name in _STRING_FIELDS:
+            value = data.get(name)
+            if value is None and name in data:
+                data[name] = ""
+            elif isinstance(value, str):
+                data[name] = value.strip()
+        return data
+
+    @field_validator("make")
+    @classmethod
+    def _deduplicate(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
+
+PLAN_RULES = """Ты планируешь работу ассистента преподавателя вуза. По сообщению преподавателя заполни план хода: один JSON-объект без текста вокруг. Отвечать преподавателю не нужно, данные найдёт сервер.
+
+Поля плана:
+- schedule: нужно ли расписание. none, today (сегодня), tomorrow (завтра), week (ближайшие 7 дней), next (ближайшее занятие).
+- search: запрос к материалам курса, 2–5 ключевых слов. Заполняй всегда, когда вопрос или новая задача касаются содержания курса: что сдавать, задание, критерии, срок сдачи, формат, тема. Пустая строка, если материалы не нужны: вопрос о расписании, срок, публикация или правка текущего черновика.
+- course: название курса, только если оно есть в сообщении преподавателя. Иначе пустая строка, не угадывай.
+- group: группа, только если она есть в сообщении преподавателя. Иначе пустая строка.
+- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление). Пустой список, если создавать ничего не нужно или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
+- edit: true, если преподаватель просит изменить текст текущего черновика.
+- deadline: срок сдачи, который назвал преподаватель, в виде ДД.ММ.ГГГГ ЧЧ:ММ. Иначе пустая строка, не придумывай срок.
+- publish: true, только если преподаватель прямо просит опубликовать.
+
+Примеры:
+Сообщение: Какие у меня пары завтра?
+{"schedule":"tomorrow","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Какие критерии оценки лабораторной по индексам?
+{"schedule":"none","search":"критерии оценки лабораторная индексы","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Когда сдавать практику по нормализации в группе ЭК-11?
+{"schedule":"none","search":"срок сдачи практика нормализация","course":"","group":"ЭК-11","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Подготовь план занятия и домашнее задание по транзакциям для ЭК-11
+{"schedule":"next","search":"транзакции практика задание критерии","course":"","group":"ЭК-11","make":["lesson_plan","assignment"],"edit":false,"deadline":"","publish":false}
+Сообщение: Напиши объявление для ЭК-11: в пятницу принести ноутбуки
+{"schedule":"none","search":"","course":"","group":"ЭК-11","make":["announcement"],"edit":false,"deadline":"","publish":false}
+Сообщение: Поставь срок 10.12.2026 в 20:00 и опубликуй задание
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"10.12.2026 20:00","publish":true}
+Сообщение: Добавь в задание пункт про оформление кода
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":true,"deadline":"","publish":false}
+Сообщение: Спасибо!
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}"""  # noqa: E501
+
+PLAN_REPAIR_PROMPT = (
+    "Ответ не соответствует формату. Верни один JSON-объект плана"
+    " с полями schedule, search, course, group, make, edit, deadline, publish."
+)
+
+_SCHEDULES = ["none", "today", "tomorrow", "week", "next"]
+_MAKES = ["lesson_plan", "assignment", "announcement"]
+
+PLAN_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "turn_plan",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "schedule": {"type": "string", "enum": _SCHEDULES},
+                "search": {"type": "string"},
+                "course": {"type": "string"},
+                "group": {"type": "string"},
+                "make": {"type": "array", "items": {"type": "string", "enum": _MAKES}},
+                "edit": {"type": "boolean"},
+                "deadline": {"type": "string"},
+                "publish": {"type": "boolean"},
+            },
+            "required": [
+                "schedule",
+                "search",
+                "course",
+                "group",
+                "make",
+                "edit",
+                "deadline",
+                "publish",
+            ],
+            "additionalProperties": False,
+        },
+    },
+}
+
+_PREVIOUS_LIMIT = 4
+_PREVIOUS_CHARS = 300
+
+
+@dataclass(frozen=True)
+class PlannerContext:
+    now: datetime  # local stand time
+    courses: Sequence[tuple[str, Sequence[str]]]  # (course title, its groups)
+    draft: CurrentDraft | None
+    previous: Sequence[str]  # earlier teacher messages, oldest first
+
+
+def _courses_line(courses: Sequence[tuple[str, Sequence[str]]]) -> str:
+    if not courses:
+        return "Курсы преподавателя: нет доступных курсов."
+    parts = [
+        f"«{title}» (группы: {', '.join(groups)})" if groups else f"«{title}»"
+        for title, groups in courses
+    ]
+    return f"Курсы преподавателя: {'; '.join(parts)}."
+
+
+def _draft_line(draft: CurrentDraft | None) -> str:
+    if draft is None:
+        return "Текущий черновик: нет."
+    group = f"для группы {draft.group}" if draft.group else "без группы"
+    deadline = (
+        "срок не задан" if draft.deadline is None else f"срок {draft.deadline:%d.%m.%Y %H:%M}"
+    )
+    return f"Текущий черновик: {draft.kind} {group}, курс «{draft.course}», {deadline}."
+
+
+def build_planner_messages(context: PlannerContext, text: str) -> list[ChatMessage]:
+    lines = [
+        f"Сейчас {context.now:%d.%m.%Y %H:%M}, {_WEEKDAYS[context.now.weekday()]}.",
+        _courses_line(context.courses),
+        _draft_line(context.draft),
+    ]
+    previous = list(context.previous)[-_PREVIOUS_LIMIT:]
+    if previous:
+        lines.append("Предыдущие сообщения преподавателя:")
+        lines.extend(f"- {message[:_PREVIOUS_CHARS]}" for message in previous)
+    system = f"{PLAN_RULES}\n\n" + "\n".join(lines)
+    return [
+        ChatMessage(role="system", content=system),
+        ChatMessage(role="user", content=f"Сообщение: {text}"),
+    ]
+
+
+def first_json_object(text: str, start: int = 0) -> dict[str, Any] | None:
+    """Return the first balanced JSON object in `text` at or after `start`."""
+    decoder = json.JSONDecoder()
+    index = text.find("{", start)
+    while index != -1:
+        try:
+            value, _ = decoder.raw_decode(text, index)
+        except ValueError:
+            value = None
+        if isinstance(value, dict):
+            return value
+        index = text.find("{", index + 1)
+    return None
+
+
+def _parse_plan(content: str) -> TurnPlan | None:
+    obj = first_json_object(content)
+    if obj is None:
+        return None
+    try:
+        return TurnPlan.model_validate(obj)
+    except ValidationError:
+        return None
+
+
+def make_plan(
+    llm: LLMClient, context: PlannerContext, text: str, *, constrained: bool = True
+) -> TurnPlan:
+    """Fill the turn plan with one request, plus one repair request if the reply is unusable."""
+    messages = build_planner_messages(context, text)
+    response_format = PLAN_RESPONSE_FORMAT if constrained else None
+    content = llm.complete(messages, max_tokens=200, response_format=response_format).content or ""
+    plan = _parse_plan(content)
+    if plan is not None:
+        return plan
+    messages += [
+        ChatMessage(role="assistant", content=content),
+        ChatMessage(role="user", content=PLAN_REPAIR_PROMPT),
+    ]
+    content = llm.complete(messages, max_tokens=200, response_format=response_format).content or ""
+    plan = _parse_plan(content)
+    if plan is None:
+        raise LLMError("bad_response")
+    return plan
+
+
+def _course_named(course: str, texts: Sequence[str]) -> bool:
+    folded = course.casefold()
+    stems = set(stem_tokens(course))
+    return any(
+        folded in text.casefold() or (stems and stems <= set(stem_tokens(text))) for text in texts
+    )
+
+
+def ground_plan(plan: TurnPlan, texts: Sequence[str]) -> TurnPlan:
+    """Drop a course or group the teacher did not write: the model guesses or copies context."""
+    course = plan.course if plan.course and _course_named(plan.course, texts) else ""
+    group = plan.group
+    if group and not any(group.casefold() in text.casefold() for text in texts):
+        group = ""
+    return plan.model_copy(update={"course": course, "group": group})
+
+
+def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str] | None:
+    """The course a clarification reply names, if it names exactly one course and nothing else."""
+    folded = text.strip().casefold()
+    stems = set(stem_tokens(text))
+    matches = [
+        course
+        for course in courses
+        if folded in (course["id"].casefold(), course["title"].casefold())
+        or (stems and stems <= set(stem_tokens(course["title"])))
+    ]
+    return matches[0] if len(matches) == 1 else None
