@@ -6,7 +6,7 @@
 // call returned; `created: false` says the version was already published; `409 stale_confirmation`
 // says the version is outdated and offers the current one; `403 publish_forbidden` says the role
 // may not publish. A second click while the confirmation is in flight sends nothing.
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -16,7 +16,7 @@ import { Link } from '@astryxdesign/core/Link'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
-import { useEntryAnimation } from '@astryxdesign/core/hooks'
+import { useAnnounce, useEntryAnimation } from '@astryxdesign/core/hooks'
 import { ApiError } from '../api/client'
 import { useCancelPreview, useConfirmPreview } from '../api/queries'
 import type { Preview, Publication } from '../api/types'
@@ -54,7 +54,28 @@ export interface PreviewCardProps {
   /** Tighter layout for a side panel about 420 px wide. */
   isCompact?: boolean
   /** Level of the title heading in the document outline. */
-  headingLevel?: 2 | 3 | 4
+  headingLevel?: 2 | 3 | 4 | 5
+}
+
+/** What a screen reader hears when the server settled the preview. */
+function announcement(outcome: PreviewOutcome): [string, 'polite' | 'assertive'] {
+  switch (outcome.kind) {
+    case 'published':
+      return [
+        outcome.created
+          ? `Опубликовано. Запись в журнале: ${outcome.publication.id}.`
+          : `Эта версия уже опубликована. Запись в журнале: ${outcome.publication.id}.`,
+        'polite',
+      ]
+    case 'confirmed-earlier':
+      return ['Эта версия уже опубликована.', 'polite']
+    case 'stale':
+      return ['Версия устарела: текст меняли или публикацию отменили. Ничего не опубликовано.', 'assertive']
+    case 'forbidden':
+      return [`Нет права публиковать. ${outcome.message} Ничего не опубликовано.`, 'assertive']
+    case 'cancelled':
+      return ['Публикация отменена. Ничего не опубликовано.', 'polite']
+  }
 }
 
 function initialOutcome(preview: Preview): PreviewOutcome | null {
@@ -139,14 +160,30 @@ export function PreviewCard({
   const confirm = useConfirmPreview()
   const cancel = useCancelPreview()
   const [outcome, setOutcome] = useState<PreviewOutcome | null>(() => initialOutcome(preview))
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ title: string; description: string } | null>(null)
   // A ref, not state: two clicks in one frame must not both get through.
   const inFlight = useRef(false)
+  const announce = useAnnounce()
+  const resultRef = useRef<HTMLElement>(null)
+  // Counts outcomes from the teacher's actions; each one moves focus to the result.
+  const [focusRequest, setFocusRequest] = useState(0)
+
+  // The buttons go away with an outcome, so focus moves to the result that replaced them.
+  useEffect(() => {
+    if (focusRequest) resultRef.current?.focus()
+  }, [focusRequest])
 
   const settle = (next: PreviewOutcome) => {
     setOutcome(next)
     setFailure(null)
+    setFocusRequest(n => n + 1)
+    announce(...announcement(next))
     onOutcome?.(next)
+  }
+
+  const fail = (title: string, description: string) => {
+    setFailure({ title, description })
+    announce(`${title}. ${description}`, 'assertive')
   }
 
   const handleError = (error: unknown, action: 'confirm' | 'cancel') => {
@@ -155,9 +192,16 @@ export function PreviewCard({
       settle({ kind: 'stale', draftId: preview.draft_id, currentVersion: typeof version === 'number' ? version : null })
     } else if (error instanceof ApiError && error.code === 'publish_forbidden') {
       settle({ kind: 'forbidden', message: error.message })
+    } else if (action === 'confirm' && !(error instanceof ApiError && error.isFromServer)) {
+      // The request may have reached the server: unknown is not «no».
+      fail(
+        'Результат неизвестен',
+        'Связь с сервером прервалась, и неизвестно, записана ли публикация. Повторите подтверждение: повтор не создаст вторую запись.',
+      )
     } else {
       const message = error instanceof Error ? error.message : 'Запрос не выполнен.'
-      setFailure(action === 'confirm' ? `Публикация не подтверждена. ${message}` : `Публикация не отменена. ${message}`)
+      if (action === 'confirm') fail('Публикация не подтверждена', message)
+      else fail('Публикация не отменена', message)
     }
   }
 
@@ -226,7 +270,7 @@ export function PreviewCard({
       />
     )
   } else if (failure) {
-    result = <Banner status="error" title="Не получилось" description={failure} />
+    result = <Banner status="error" title={failure.title} description={failure.description} />
   }
 
   return (
@@ -251,7 +295,11 @@ export function PreviewCard({
             <PlainText text={preview.body} />
           </VStack>
         </Sheet>
-        {result && <VStack data-result="">{result}</VStack>}
+        {result && (
+          <VStack data-result="" ref={resultRef} tabIndex={-1} role="group" aria-label="Результат публикации">
+            {result}
+          </VStack>
+        )}
         {!outcome && (
           <VStack gap={2}>
             <HStack gap={2} wrap="wrap" vAlign="center">

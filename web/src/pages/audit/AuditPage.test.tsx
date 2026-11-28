@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { auditRecords } from '../../test/fixtures'
 import { json, renderSignedIn } from '../../test/render'
 
@@ -24,5 +24,31 @@ describe('AuditPage', () => {
   it('says how the log fills when it is empty', async () => {
     renderSignedIn('/audit', { 'GET /api/audit': () => json(200, { records: [] }) })
     expect(await screen.findByText('Журнал действий пуст')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Открыть чат' })).toHaveAttribute('href', '/')
+  })
+
+  it('labels the identifiers on a narrow screen and shows one line when they are equal', async () => {
+    // A narrow screen: every width query matches.
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      query =>
+        ({
+          matches: query.includes('width <'),
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    )
+    const direct = { ...auditRecords[1], id: 10, request_id: 'req_same', trace_id: 'req_same' }
+    renderSignedIn('/audit', { 'GET /api/audit': () => json(200, { records: [auditRecords[0], direct] }) })
+
+    const table = await screen.findByRole('table')
+    expect(within(table).getByText('Запрос: req_2bfbd9fbd87f')).toBeInTheDocument()
+    expect(within(table).getByText('Трасса: trc_cad9c1867454')).toBeInTheDocument()
+    expect(within(table).getByText('Запрос и трасса: req_same')).toBeInTheDocument()
+    expect(within(table).queryByText('Трасса: req_same')).toBeNull()
   })
 })

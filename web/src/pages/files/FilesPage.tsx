@@ -5,26 +5,23 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Icon } from '@astryxdesign/core/Icon'
-import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { PresentationChartBarIcon } from '@heroicons/react/24/outline'
 import { api } from '../../api/client'
 import { useFiles, useMe } from '../../api/queries'
-import type { CourseInfo, StoredFile } from '../../api/types'
+import type { StoredFile } from '../../api/types'
 import { ScreenFrame } from '../../app/ScreenFrame'
+import { courseTitle } from '../../app/courses'
 import { formatBytes, formatDayTime, plural } from '../../app/format'
 import { saveBlob } from '../../app/saveFile'
+import { LoadFailed, LoadingRows } from '../../components/states'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 
 type FileRow = StoredFile & Record<string, unknown>
 
 const KIND_LABELS: Record<string, string> = { pptx: 'Презентация PowerPoint' }
-
-function courseTitle(courses: CourseInfo[], id: string) {
-  return courses.find(course => course.id === id)?.title ?? id
-}
 
 export function FilesPage() {
   const files = useFiles()
@@ -94,23 +91,9 @@ export function FilesPage() {
 
   let content
   if (files.isPending) {
-    content = (
-      <VStack gap={3} padding={6} role="status" aria-busy="true" aria-label="Загружаю файлы">
-        <Skeleton height={48} />
-        <Skeleton height={48} />
-      </VStack>
-    )
+    content = <LoadingRows label="Загружаю файлы" rows={2} />
   } else if (files.error) {
-    content = (
-      <VStack padding={6}>
-        <Banner
-          status="error"
-          title="Не удалось загрузить файлы"
-          description={files.error.message}
-          endContent={<Button label="Повторить" size="sm" onClick={() => void files.refetch()} />}
-        />
-      </VStack>
-    )
+    content = <LoadFailed title="Не удалось загрузить файлы" error={files.error} onRetry={() => void files.refetch()} />
   } else {
     content = (
       <VStack paddingInline={4} gap={4}>

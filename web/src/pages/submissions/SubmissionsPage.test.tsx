@@ -2,6 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { apiError, submissions } from '../../test/fixtures'
+import { findVisibleText } from '../../test/a11y'
 import { json, renderSignedIn, type stubApi } from '../../test/render'
 
 async function fileInput() {
@@ -22,7 +23,7 @@ describe('SubmissionsPage', () => {
     const big = new File(['x'.repeat(64 * 1024 + 1)], 'big.sql', { type: 'application/sql' })
     await user.upload(await fileInput(), big)
 
-    expect(await screen.findByText('Файл больше 64 КБ: такую работу сервер не примет.')).toBeInTheDocument()
+    expect(await findVisibleText('Файл больше 64 КБ: такую работу сервер не примет.')).toBeInTheDocument()
     const send = screen.getByRole('button', { name: 'Загрузить' })
     expect(send).toHaveAttribute('aria-disabled', 'true')
     await user.click(send)
@@ -41,7 +42,30 @@ describe('SubmissionsPage', () => {
     await user.upload(await fileInput(), binary)
     await user.click(screen.getByRole('button', { name: 'Загрузить' }))
 
-    expect(await screen.findByText('Работа должна быть текстом в кодировке UTF-8.')).toBeInTheDocument()
+    expect(await findVisibleText('Работа должна быть текстом в кодировке UTF-8.')).toBeInTheDocument()
+  })
+
+  it('uploads a file as multipart with the file field', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    const { fetchMock } = renderSignedIn('/submissions', {
+      'GET /api/submissions': () => json(200, { submissions }),
+      'POST /api/submissions': () =>
+        json(201, { id: 'sub_file', name: 'ivanov.sql', size: 16, created_at: '2026-12-02T08:00:00+09:00' }),
+    })
+
+    const work = new File(['SELECT 1 FROM t;'], 'ivanov.sql', { type: 'application/sql' })
+    await user.upload(await fileInput(), work)
+    await user.click(screen.getByRole('button', { name: 'Загрузить' }))
+
+    expect(await findVisibleText('Загружено: ivanov.sql')).toBeInTheDocument()
+    const [call] = posts(fetchMock)
+    expect(call[1]?.method).toBe('POST')
+    const body = call[1]?.body
+    expect(body).toBeInstanceOf(FormData)
+    const sent = (body as FormData).get('file')
+    expect(sent).toBeInstanceOf(File)
+    expect((sent as File).name).toBe('ivanov.sql')
+    expect(await (sent as File).text()).toBe('SELECT 1 FROM t;')
   })
 
   it('uploads pasted text as JSON', async () => {
@@ -56,7 +80,7 @@ describe('SubmissionsPage', () => {
     await user.type(screen.getByRole('textbox', { name: /^Имя работы/ }), 'work.sql')
     await user.click(screen.getByRole('button', { name: 'Загрузить' }))
 
-    expect(await screen.findByText('Загружено: work.sql')).toBeInTheDocument()
+    expect(await findVisibleText('Загружено: work.sql')).toBeInTheDocument()
     expect(JSON.parse(String(posts(fetchMock)[0][1]?.body))).toEqual({ text: 'SELECT 1;', name: 'work.sql' })
   })
 

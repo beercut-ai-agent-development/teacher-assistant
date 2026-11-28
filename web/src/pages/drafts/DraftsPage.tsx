@@ -3,12 +3,10 @@
 // reading column with the versions beside it).
 import { useMemo, useState } from 'react'
 import { useParams } from 'react-router'
-import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Link } from '@astryxdesign/core/Link'
-import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { VStack } from '@astryxdesign/core/Stack'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
@@ -17,9 +15,11 @@ import { DocumentTextIcon } from '@heroicons/react/24/outline'
 import { useDrafts, useMe } from '../../api/queries'
 import type { CourseInfo, Draft, DraftKind } from '../../api/types'
 import { ScreenFrame } from '../../app/ScreenFrame'
+import { courseTitle } from '../../app/courses'
 import { formatDayTime, plural } from '../../app/format'
 import { DRAFT_KIND_LABELS } from '../../app/labels'
 import { DraftSheet } from '../../components/DraftSheet'
+import { LoadFailed, LoadingRows } from '../../components/states'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 
 type DraftRow = Draft & Record<string, unknown>
@@ -33,10 +33,6 @@ const FILTERS: { value: KindFilter; label: string }[] = [
   { value: 'feedback', label: 'Отзывы' },
 ]
 const PANEL_ID = 'drafts-kind-panel'
-
-function courseTitle(courses: CourseInfo[], id: string) {
-  return courses.find(course => course.id === id)?.title ?? id
-}
 
 function TitleCell({ draft }: { draft: Draft }) {
   return (
@@ -105,24 +101,9 @@ function DraftList() {
 
   let content
   if (drafts.isPending) {
-    content = (
-      <VStack gap={3} padding={6} role="status" aria-busy="true" aria-label="Загружаю черновики">
-        <Skeleton height={48} />
-        <Skeleton height={48} />
-        <Skeleton height={48} />
-      </VStack>
-    )
+    content = <LoadingRows label="Загружаю черновики" />
   } else if (drafts.error) {
-    content = (
-      <VStack padding={6}>
-        <Banner
-          status="error"
-          title="Не удалось загрузить черновики"
-          description={drafts.error.message}
-          endContent={<Button label="Повторить" size="sm" onClick={() => void drafts.refetch()} />}
-        />
-      </VStack>
-    )
+    content = <LoadFailed title="Не удалось загрузить черновики" error={drafts.error} onRetry={() => void drafts.refetch()} />
   } else {
     content = (
       <VStack paddingInline={4}>

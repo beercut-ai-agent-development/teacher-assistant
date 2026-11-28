@@ -27,6 +27,7 @@ import type { SubmissionInfo } from '../../api/types'
 import { ScreenFrame } from '../../app/ScreenFrame'
 import { openChatWithWork } from '../../app/attachedWork'
 import { formatBytes, formatDayTime } from '../../app/format'
+import { LoadFailed, LoadingRows } from '../../components/states'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 
 type SubmissionRow = SubmissionInfo & Record<string, unknown>
@@ -198,18 +199,27 @@ export function SubmissionsPage() {
       )}
     </VStack>
   )
-  const actions = (s: SubmissionInfo) => (
-    <HStack hAlign="end">
-      <Button label={`Проверить ${s.name}`} size="sm" onClick={() => check(s.id)}>
-        Проверить
-      </Button>
-    </HStack>
+  const checkButton = (s: SubmissionInfo, size: 'sm' | 'lg') => (
+    <Button label={`Проверить ${s.name}`} size={size} onClick={() => check(s.id)}>
+      Проверить
+    </Button>
   )
+  const actions = (s: SubmissionInfo) => <HStack hAlign="end">{checkButton(s, 'sm')}</HStack>
 
   const columns: TableColumn<SubmissionRow>[] = isNarrow
     ? [
-        { key: 'name', header: 'Работа', width: proportional(1), renderCell: nameCell },
-        { key: 'id', header: '', width: pixel(124), renderCell: actions },
+        // One column: «Проверить» under the name, full label and a touch-sized target.
+        {
+          key: 'name',
+          header: 'Работа',
+          width: proportional(1),
+          renderCell: s => (
+            <VStack gap={2} hAlign="start">
+              {nameCell(s)}
+              {checkButton(s, 'lg')}
+            </VStack>
+          ),
+        },
       ]
     : [
         { key: 'name', header: 'Работа', width: proportional(2), renderCell: nameCell },
@@ -225,21 +235,9 @@ export function SubmissionsPage() {
 
   let table
   if (submissions.isPending) {
-    table = (
-      <VStack gap={3} role="status" aria-busy="true" aria-label="Загружаю работы">
-        <Skeleton height={48} />
-        <Skeleton height={48} />
-      </VStack>
-    )
+    table = <LoadingRows label="Загружаю работы" rows={2} padding={0} />
   } else if (submissions.error) {
-    table = (
-      <Banner
-        status="error"
-        title="Не удалось загрузить работы"
-        description={submissions.error.message}
-        endContent={<Button label="Повторить" size="sm" onClick={() => void submissions.refetch()} />}
-      />
-    )
+    table = <LoadFailed title="Не удалось загрузить работы" error={submissions.error} onRetry={() => void submissions.refetch()} padding={0} />
   } else {
     table = (
       <Table<SubmissionRow>

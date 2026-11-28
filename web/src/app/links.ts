@@ -7,3 +7,6 @@ export function sourceHref(anchor: string): string {
 }
 
 export const draftHref = (id: string) => `/drafts/${encodeURIComponent(id)}`
+
+export const documentHref = (doc: { course_id: string; slug: string }) =>
+  `/materials/${encodeURIComponent(doc.course_id)}/${encodeURIComponent(doc.slug)}`

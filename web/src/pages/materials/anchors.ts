@@ -63,3 +63,13 @@ export function sectionAnchors(courseId: string, slug: string, markdown: string)
   }
   return result
 }
+
+/** The section part of the URL hash, or null; a malformed escape is treated as no section. */
+export function sectionFromHash(hash: string): string | null {
+  if (!hash || hash === '#') return null
+  try {
+    return decodeURIComponent(hash.slice(1))
+  } catch {
+    return null
+  }
+}
