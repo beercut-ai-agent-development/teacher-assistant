@@ -21,11 +21,11 @@ from app.audit import AuditStatus
 from app.clock import TZ, parse_local_datetime, resolve_period
 from app.drafts import UNSET, Draft, DraftKind, DraftNotFound, UnknownGroup
 from app.export.pptx import (
-    SLIDE_COUNT,
     PresentationPlan,
     TemplateName,
     file_name,
     render_presentation,
+    slide_count,
 )
 from app.llm.client import ToolSpec
 from app.publication import PublicationError
@@ -562,7 +562,7 @@ class ExportPresentationArgs(_ToolArgs):
     template: TemplateName = Field("sage", description="Оформление: sage или midnight")
     plan: PresentationPlan = Field(description="Содержание слайдов")
     source_anchors: list[str] = Field(
-        min_length=1, description="Якоря разделов материалов, на которых основаны слайды"
+        [], description="Якоря разделов материалов, процитированных на слайдах"
     )
 
 
@@ -590,7 +590,7 @@ def _export_presentation(ctx: ToolContext, args: ExportPresentationArgs) -> Tool
             "file_id": stored.id,
             "name": stored.name,
             "size": stored.size,
-            "slides": SLIDE_COUNT,
+            "slides": slide_count(content),
         },
         sources=sources,
         file_id=stored.id,

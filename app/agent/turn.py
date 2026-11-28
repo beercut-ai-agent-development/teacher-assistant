@@ -574,6 +574,8 @@ class _Turn:
         drafts_asked = set(make) - {"slides"}
         if self.plan.publish and drafts_asked and drafts_asked <= self.saved_kinds:
             self._publish()
+        elif self.plan.publish and not drafts_asked and self.reply.files:
+            self.parts.append(render.NOT_PUBLISHABLE)
         if self.draft_sources:
             self.reply.sources = self.draft_sources
             self.parts.append(render.sources_block(list(enumerate(self.draft_sources, start=1))))
@@ -648,7 +650,7 @@ class _Turn:
         else:
             topic = base[0].document_title if base else query
         group = self._draft_group(course, lesson)
-        deck = slides_plan(
+        deck, quoted = slides_plan(
             topic=topic,
             course_title=course["title"],
             group=group,
@@ -662,7 +664,7 @@ class _Turn:
             group=group,
             template=self.presentation_template,
             plan=deck.model_dump(),
-            source_anchors=[s.anchor for s in context],
+            source_anchors=[s.anchor for s in quoted],
         )
         if result.status != "ok" or result.file_id is None:
             self.parts.append(render.tool_problem(result))
