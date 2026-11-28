@@ -1049,7 +1049,7 @@ def test_edit_that_changes_nothing_creates_no_version(deps):
     cid = deps.conversations.create(TEACHER)
     draft = current_draft(deps, cid, body="Напишите два запроса.")
     agent, llm = make_agent([plan(edit=True, publish=True)])
-    reply = ask(agent, deps, cid, "Замени «два» на «два»")
+    reply = ask(agent, deps, cid, "Замени «два» на «два» и опубликуй")
     assert reply.text == render.EDIT_NOT_FOUND and len(llm.calls) == 1
     assert reply.trace == [] and reply.preview is None
     assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
@@ -1070,3 +1070,21 @@ def test_deadline_named_again_for_a_new_draft_is_kept(deps):
     assert kinds(deps) == ["assignment", "assignment"]
     saved = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER).current
     assert saved.deadline == DEADLINE
+
+
+def test_replacement_with_a_publish_request_keeps_the_command_out_of_the_draft(deps):
+    agent, llm = make_agent(
+        [*s3_script(), plan(deadline="06.12.2026 18:00"), plan(edit=True, publish=True)]
+    )
+    cid = deps.conversations.create(TEACHER)
+    made = ask(agent, deps, cid, S3_TEXT)
+    ask(agent, deps, cid, "Срок сдачи 06.12.2026 в 18:00")
+    calls = len(llm.calls)
+    reply = ask(agent, deps, cid, "Замени в задании practice4.sql на join4.sql и опубликуй")
+    assert len(llm.calls) == calls + 1
+    assert [s.tool for s in reply.trace] == ["update_draft", "prepare_publication"]
+    assert steps(reply) == [("update_draft", "ok"), ("prepare_publication", "ok")]
+    body = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current.body
+    assert "join4.sql" in body and "practice4.sql" not in body
+    assert "опубликуй" not in body.lower()
+    assert reply.preview is not None and reply.preview.body == body

@@ -131,11 +131,20 @@ _CREATION_CUES = (
 )
 _ADDITION_CUES = ("добав", "допиш", "дополн", "припиш", "впиш", "включи")
 _WORD = re.compile(r"\w+")
-_REPLACEMENT = re.compile(
-    r"(?:замен|поменя|исправ)\w*\s+(?:в\s+(?:задани|текст|объявлени|черновик|план)\w*\s+)?(?P<old>.+?)\s+на\s+(?P<new>.+)",
+# A request «замени X на Y» in the teacher's words (spec 3.5), parsed step by step.
+_REPLACE_VERB = re.compile(
+    r"(?<!\w)(?:замен|поменя|исправ)\w*"
+    r"(?:\s+в\s+(?:задани|текст|объявлени|черновик|план)\w*)?\s+",
+    re.IGNORECASE,
+)
+_QUOTE_PAIRS = {"«": "»", "“": "”", '"': '"', "'": "'", "`": "`"}
+_NA = re.compile(r"\s+на\s+", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[.!;](?=\s|$)|\n")
+_COMMAND_TAIL = re.compile(
+    r",?\s+(?:а\s+потом|и|затем|потом)\s+"
+    r"(?:опублик|публик|размест|выложи|постав|сохран|отправ|подготов|покаж)\w*.*$",
     re.IGNORECASE | re.DOTALL,
 )
-_QUOTES = "«»\"'`“”"
 
 _PREVIOUS_LIMIT = 4
 _PREVIOUS_CHARS = 300
@@ -272,11 +281,33 @@ def asks_to_add(text: str) -> bool:
     return any(word.startswith(_ADDITION_CUES) for word in _WORD.findall(text.lower()))
 
 
+def _quoted(text: str, start: int) -> tuple[str, int] | None:
+    """The text inside a pair of quotes opening at `start`, and the index after the closing one."""
+    close = _QUOTE_PAIRS.get(text[start : start + 1])
+    end = -1 if close is None else text.find(close, start + 1)
+    return None if end == -1 else (text[start + 1 : end], end + 1)
+
+
 def replacement_request(text: str) -> tuple[str, str] | None:
     """(old, new) of a request «замени X на Y» in the teacher's own words, if there is one."""
-    match = _REPLACEMENT.search(text)
-    if match is None:
+    verb = _REPLACE_VERB.search(text)
+    if verb is None:
         return None
-    old = match["old"].strip().strip(_QUOTES)
-    new = match["new"].strip().rstrip(".!").strip(_QUOTES)
+    quoted = _quoted(text, verb.end())
+    if quoted is not None:
+        old, after = quoted
+        na = _NA.match(text, after)  # a quoted `old` must be followed by «на» right away
+    else:
+        na = _NA.search(text, verb.end())  # the shortest text before the first «на»
+        old = "" if na is None else text[verb.end() : na.start()]
+    if na is None:
+        return None
+    quoted = _quoted(text, na.end())
+    if quoted is not None:
+        new = quoted[0]
+    else:
+        rest = text[na.end() :]
+        end = _SENTENCE_END.search(rest)
+        new = _COMMAND_TAIL.sub("", rest if end is None else rest[: end.start()])
+    old, new = old.strip(), new.strip()
     return (old, new) if old and new else None
