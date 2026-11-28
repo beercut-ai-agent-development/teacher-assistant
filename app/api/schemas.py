@@ -158,7 +158,8 @@ class ModelUsageResponse(BaseModel):
 
 
 class SubmissionJson(BaseModel):
-    name: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    # Empty or long names are normalised by the route, the same way as an uploaded file's name.
+    name: str | None = None
     text: str
 
 

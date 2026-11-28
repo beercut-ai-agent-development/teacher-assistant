@@ -51,17 +51,10 @@ class SubmissionStore:
         return Submission(size=len(row["text"].encode("utf-8")), **dict(row))
 
     def list(self, *, teacher_id: str) -> list[SubmissionInfo]:
+        # Sizes come from SQL, so listing never loads the texts.
         rows = self._conn.execute(
-            "SELECT id, name, text, created_at FROM submissions WHERE teacher_id = ?"
-            " ORDER BY created_at DESC, rowid DESC",
+            "SELECT id, name, length(CAST(text AS BLOB)) AS size, created_at FROM submissions"
+            " WHERE teacher_id = ? ORDER BY created_at DESC, rowid DESC",
             (teacher_id,),
         ).fetchall()
-        return [
-            SubmissionInfo(
-                id=row["id"],
-                name=row["name"],
-                size=len(row["text"].encode("utf-8")),
-                created_at=row["created_at"],
-            )
-            for row in rows
-        ]
+        return [SubmissionInfo(**dict(row)) for row in rows]

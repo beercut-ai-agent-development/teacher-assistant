@@ -1,6 +1,7 @@
 """The model gateway's quota, for the clients' status bar."""
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from typing import Any
@@ -40,6 +41,9 @@ def fetch_usage(base_url: str, api_key: str) -> Any:
 
 def _number(value: Any) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    # The gateway's JSON may carry NaN or Infinity, which no client can parse.
+    if isinstance(value, float) and not math.isfinite(value):
         return None
     return value
 

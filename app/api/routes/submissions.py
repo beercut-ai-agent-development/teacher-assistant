@@ -1,6 +1,7 @@
 """Student works uploaded by the teacher: JSON text or a multipart file on the same path."""
 
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.deps import Deps, TeacherId
 from app.api.errors import ApiError
@@ -17,6 +19,8 @@ from app.submissions import Submission, SubmissionInfo
 router = APIRouter()
 
 MAX_SUBMISSION_BYTES = 64 * 1024
+# The whole request body: the text plus JSON escaping or multipart overhead.
+MAX_BODY_BYTES = 128 * 1024
 DEFAULT_NAME = "submission.sql"
 MAX_NAME_LENGTH = 200
 _BOM = b"\xef\xbb\xbf"
@@ -32,10 +36,24 @@ def _missing(field: str) -> RequestValidationError:
     return RequestValidationError([{"loc": ("body", field), "type": "missing"}])
 
 
-async def _read_json(request: Request) -> _Upload:
+async def _read_capped(request: Request) -> bytes:
+    """The request body, refused with 413 as soon as it is known to exceed the cap."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        raise ApiError(413, "submission_too_large")
+    body = bytearray()
+    # A chunked body without Content-Length is stopped by the running count.
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BODY_BYTES:
+            raise ApiError(413, "submission_too_large")
+    return bytes(body)
+
+
+async def _read_json(request: Request, raw: bytes) -> _Upload:
     try:
-        payload = json.loads(await request.body())
-    except (ValueError, UnicodeDecodeError):
+        payload = json.loads(raw)
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise RequestValidationError([{"loc": ("body",), "type": "json_invalid"}]) from None
     try:
         body = SubmissionJson.model_validate(payload)
@@ -45,16 +63,25 @@ async def _read_json(request: Request) -> _Upload:
     return _Upload(name=body.name, data=body.text.encode("utf-8", errors="surrogatepass"))
 
 
-async def _read_multipart(request: Request) -> _Upload:
-    form = await request.form(max_files=1)
+async def _single(raw: bytes) -> AsyncIterator[bytes]:
+    yield raw
+
+
+async def _read_multipart(request: Request, raw: bytes) -> _Upload:
+    # Parsed from the capped bytes only, never from the live request stream.
+    parser = MultiPartParser(request.headers, _single(raw), max_files=1, max_fields=10)
+    try:
+        form = await parser.parse()
+    except MultiPartException:
+        raise RequestValidationError([{"loc": ("body",), "type": "multipart_invalid"}]) from None
     try:
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             raise _missing("file")
-        # One byte over the limit is enough to reject; the rest is never read.
         data = await upload.read(MAX_SUBMISSION_BYTES + 1)
         name = form.get("name")
-        return _Upload(name=name if isinstance(name, str) else upload.filename, data=data)
+        name = name if isinstance(name, str) and name.strip() else upload.filename
+        return _Upload(name=name, data=data)
     finally:
         await form.close()
 
@@ -62,9 +89,9 @@ async def _read_multipart(request: Request) -> _Upload:
 async def read_upload(request: Request) -> _Upload:
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type == "application/json":
-        return await _read_json(request)
+        return await _read_json(request, await _read_capped(request))
     if media_type == "multipart/form-data":
-        return await _read_multipart(request)
+        return await _read_multipart(request, await _read_capped(request))
     raise ApiError(
         422,
         "validation_error",
