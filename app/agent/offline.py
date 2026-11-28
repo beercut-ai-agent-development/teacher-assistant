@@ -33,6 +33,13 @@ LESSON_PLAN_FIELDS = {
 SUGGESTIONS = (
     "- Проверьте решение на небольшом примере данных.\n- Сверьте результат с требованиями задания."
 )
+SLIDES_POINTS = {
+    "points": [
+        "Тема занятия разобрана в материалах курса.",
+        "Пример ниже показывает, как применить тему на практике.",
+        "Практическое задание закрепляет разобранный материал.",
+    ]
+}
 SMALL_TALK = (
     "Я могу показать расписание, найти ответ в материалах курса со ссылкой на раздел, "
     "подготовить план занятия, домашнее задание или объявление как черновик "
@@ -60,6 +67,7 @@ _SCHEDULE_CUES = (
 )
 _LESSON_PLAN_OBJECTS = ("заняти", "пар", "урок")  # «план занятия», «план пары», «план урока»
 _ASSIGNMENT_CUES = ("задани", "домашк", "домашн")
+_SLIDES_CUES = ("слайд", "презентаци")
 _EDIT_CUES = ("измени", "поправ", "исправ", "замени", "добав", "допиш", "убери", "удали")
 _DEADLINE_CUES = ("срок", "дедлайн")
 _COURSE_WORDS = frozenset({"курс", "курса", "курсе", "курсу", "курсом"})
@@ -116,6 +124,8 @@ def _make(words: list[str]) -> list[str]:
         make.append("assignment")
     if any(word.startswith("объявлени") for word in words):
         make.append("announcement")
+    if any(word.startswith(_SLIDES_CUES) for word in words):
+        make.append("slides")
     return make
 
 
@@ -262,6 +272,7 @@ _ANSWERS = {
     compose.ADDITION_SYSTEM: _addition,
     compose.REVISION_SYSTEM: _revision,
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
+    compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_POINTS, ensure_ascii=False),
 }
 
 

@@ -13,6 +13,7 @@ from app.agent.reply import AgentReply, TraceStep, append_step
 from app.agent.tools import AUDIT_STATUS, ToolRegistry
 from app.agent.turn import TurnRunner
 from app.clock import TZ
+from app.export.pptx import TemplateName
 from app.ids import new_id
 from app.llm.client import LLMClient
 from app.publication import PreviewStatus, Publication, PublicationError, PublicationPreview
@@ -83,6 +84,7 @@ class Agent:
         conversation_id: str,
         text: str,
         request_id: str,
+        presentation_template: TemplateName = "sage",
     ) -> AgentReply:
         started = self._timer()
         trace_id = new_id("trc")
@@ -117,7 +119,12 @@ class Agent:
                 timer=self._timer,
             )
             new_preview_id = runner.run(
-                deps=deps, teacher_id=teacher_id, reply=reply, text=text, started=started
+                deps=deps,
+                teacher_id=teacher_id,
+                reply=reply,
+                text=text,
+                started=started,
+                presentation_template=presentation_template,
             )
             llm_calls = runner.llm_calls
             self._finish_turn(deps, teacher_id, reply, new_preview_id)

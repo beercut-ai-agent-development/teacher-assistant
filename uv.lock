@@ -521,6 +521,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "openai" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -541,6 +542,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "openai" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pydantic-settings" },

@@ -206,6 +206,13 @@ def draft_updated(
     return f"{text}\n\n{body}" if body is not None else text
 
 
+def slides_ready(name: str, count: int) -> str:
+    return (
+        f"Презентация готова: {name}, слайдов: {count}."
+        " Скачайте её кнопкой под ответом или в разделе «Файлы»."
+    )
+
+
 def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:
     return f"Курс не найден. Доступные курсы: {_quoted([c['title'] for c in courses])}."
 

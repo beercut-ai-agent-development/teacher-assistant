@@ -24,6 +24,16 @@ class TraceStep(BaseModel):
     sources: list[SourceRef] = []
 
 
+class ReplyFile(BaseModel):
+    """A file the turn generated; `url` downloads it."""
+
+    id: str
+    name: str
+    kind: str
+    size: int
+    url: str
+
+
 class AgentReply(BaseModel):
     conversation_id: str
     request_id: str
@@ -36,6 +46,7 @@ class AgentReply(BaseModel):
     preview: PublicationPreview | None = None
     publication: Publication | None = None
     offline: bool = False  # a model request of the turn was answered by the offline stand-in
+    files: list[ReplyFile] = []  # files the turn generated, such as slides
 
 
 def llm_unavailable_text(code: str) -> str:

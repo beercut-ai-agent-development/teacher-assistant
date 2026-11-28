@@ -1,7 +1,7 @@
 """Request and response bodies of the HTTP API that are not domain models."""
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -45,6 +45,7 @@ class LoginResponse(MeResponse):
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
     text: Annotated[str, Field(min_length=1, max_length=4000)]
+    presentation_template: Literal["sage", "midnight"] = "sage"
 
 
 class LessonsResponse(BaseModel):

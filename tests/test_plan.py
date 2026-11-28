@@ -90,6 +90,7 @@ def test_schema_is_strict_and_requires_every_field():
         "lesson_plan",
         "assignment",
         "announcement",
+        "slides",
     ]
 
 
@@ -97,6 +98,21 @@ def test_rules_list_every_field_and_end_with_the_empty_example():
     for name in FIELDS:
         assert f"- {name}:" in PLAN_RULES
     assert PLAN_RULES.endswith(EMPTY)
+
+
+def test_rules_name_slides_and_show_an_example_before_the_last_one():
+    assert (
+        "- make: что создать. lesson_plan (план занятия), assignment (домашнее задание),"
+        " announcement (объявление), slides (презентация, слайды). Пустой список," in PLAN_RULES
+    )
+    example = (
+        "Сообщение: Сделай слайды по индексам для ЭК-11\n"
+        '{"schedule":"next","search":"индексы лекция практика","course":"","group":"ЭК-11",'
+        '"make":["slides"],"edit":false,"deadline":"","publish":false}\n'
+        "Сообщение: Спасибо!\n"
+    )
+    assert example in PLAN_RULES
+    assert TurnPlan.model_validate({"make": ["slides"]}).make == ["slides"]
 
 
 def test_context_describes_the_draft_without_its_title():

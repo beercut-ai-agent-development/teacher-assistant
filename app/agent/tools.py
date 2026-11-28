@@ -20,6 +20,13 @@ from app.agent.intents import has_publish_intent
 from app.audit import AuditStatus
 from app.clock import TZ, parse_local_datetime, resolve_period
 from app.drafts import UNSET, Draft, DraftKind, DraftNotFound, UnknownGroup
+from app.export.pptx import (
+    SLIDE_COUNT,
+    PresentationPlan,
+    TemplateName,
+    file_name,
+    render_presentation,
+)
 from app.llm.client import ToolSpec
 from app.publication import PublicationError
 from app.sources.materials import Section, SourceRef
@@ -50,6 +57,7 @@ class ToolResult(BaseModel):
     detail_code: str | None = None
     draft_id: str | None = None
     preview_id: str | None = None
+    file_id: str | None = None
 
 
 @dataclass
@@ -545,6 +553,50 @@ def _prepare_publication(ctx: ToolContext, args: PreparePublicationArgs) -> Tool
     )
 
 
+# --- export_presentation ----------------------------------------------------------------------
+
+
+class ExportPresentationArgs(_ToolArgs):
+    course: str = Field(description="Идентификатор или название курса")
+    group: str | None = Field(None, description="Учебная группа, например ИС-21")
+    template: TemplateName = Field("sage", description="Оформление: sage или midnight")
+    plan: PresentationPlan = Field(description="Содержание слайдов")
+    source_anchors: list[str] = Field(
+        min_length=1, description="Якоря разделов материалов, на которых основаны слайды"
+    )
+
+
+def _export_presentation(ctx: ToolContext, args: ExportPresentationArgs) -> ToolResult:
+    deps = ctx.deps
+    course = _resolve_course(ctx, args.course)
+    group = None if args.group is None else _resolve_group(ctx, [course["id"]], args.group)
+    sources = [section.ref() for section in _cited_sections(ctx, args.source_anchors)]
+    content = render_presentation(
+        args.plan,
+        [(ref.anchor, ref.title) for ref in sources],
+        deps.public_base_url,
+        args.template,
+    )
+    stored = deps.files.create(
+        teacher_id=ctx.teacher_id,
+        course_id=course["id"],
+        name=file_name(args.plan.title, group),
+        kind="pptx",
+        content=content,
+    )
+    return ToolResult(
+        status="ok",
+        data={
+            "file_id": stored.id,
+            "name": stored.name,
+            "size": stored.size,
+            "slides": SLIDE_COUNT,
+        },
+        sources=sources,
+        file_id=stored.id,
+    )
+
+
 # --- registry ---------------------------------------------------------------------------------
 
 
@@ -604,6 +656,15 @@ def build_registry() -> ToolRegistry:
             PreparePublicationArgs,
             _prepare_publication,
             requires_publish_intent=True,
+        )
+    )
+    registry.register(
+        _tool(
+            "export_presentation",
+            "Собирает презентацию PPTX по материалам курса и сохраняет её в файлах "
+            "преподавателя. Ничего не публикует.",
+            ExportPresentationArgs,
+            _export_presentation,
         )
     )
     return registry
