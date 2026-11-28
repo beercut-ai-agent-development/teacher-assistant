@@ -1,0 +1,219 @@
+import pytest
+
+from app.agent import drafting
+from app.agent.drafting import LessonPlanFields, Requirements
+from app.sources.materials import Section
+
+LESSON_1 = {
+    "id": "lesson-1",
+    "date": "02.12.2026",
+    "time": "09:00–10:30",
+    "course_id": "db",
+    "course": "Базы данных",
+    "group": "ИС-21",
+    "kind": "практика",
+    "topic": "SQL JOIN",
+    "room": "А-305",
+    "duration_minutes": 90,
+}
+
+PRACTICE_TITLE = "Практика 4. Соединения таблиц (JOIN)"
+DB_QUERY = "JOIN практика задание"
+
+
+def _db_hits(deps):
+    return deps.materials.search(course_ids=["db"], query=DB_QUERY, limit=5)
+
+
+def _db_requirements(deps) -> Requirements:
+    base = deps.materials.document_sections("db", "praktika-4")
+    return drafting.find_requirements(_db_hits(deps), base)
+
+
+def test_stage_durations_for_90_minutes():
+    assert drafting.stage_durations(90) == [5, 20, 45, 15, 5]
+
+
+def test_stage_durations_always_sum_to_the_total():
+    for total in range(30, 181):
+        durations = drafting.stage_durations(total)
+        assert len(durations) == 5
+        assert all(isinstance(d, int) and d > 0 for d in durations), total
+        assert sum(durations) == total
+
+
+def test_stage_durations_rejects_short_lessons():
+    with pytest.raises(ValueError):
+        drafting.stage_durations(29)
+
+
+def test_lesson_plan_body():
+    fields = LessonPlanFields(
+        results="Р",
+        intro="И",
+        explain="О",
+        practice="П",
+        review="Раз",
+        wrapup="Ит",
+        activity="А",
+    )
+    assert drafting.lesson_plan_body(LESSON_1, fields) == (
+        "Тема: SQL JOIN\n"
+        "Занятие: 02.12.2026, 09:00–10:30, практика, группа ИС-21, аудитория А-305."
+        " Длительность: 90 мин.\n"
+        "\n"
+        "Учебные результаты\n"
+        "Р\n"
+        "\n"
+        "Этапы\n"
+        "1. Организационный момент и цели — 5 мин. И\n"
+        "2. Объяснение темы с примером — 20 мин. О\n"
+        "3. Практическая работа — 45 мин. П\n"
+        "4. Разбор результатов и типичных ошибок — 15 мин. Раз\n"
+        "5. Итоги и домашнее задание — 5 мин. Ит\n"
+        "Итого: 90 мин.\n"
+        "\n"
+        "Практическая активность\n"
+        "А"
+    )
+
+
+def test_base_document_is_the_first_one_with_a_task_section(deps):
+    hits = _db_hits(deps)
+    assert hits[0].anchor == "db/metodichka#ocenivanie"
+    loaded: list[tuple[str, str]] = []
+
+    def load(course_id: str, slug: str) -> list[Section]:
+        loaded.append((course_id, slug))
+        return deps.materials.document_sections(course_id, slug)
+
+    base = drafting.base_document(hits, load)
+    assert base == deps.materials.document_sections("db", "praktika-4")
+    assert len(base) == 6
+    assert len(loaded) == len(set(loaded))
+
+    da_loaded: list[tuple[str, str]] = []
+
+    def da_load(course_id: str, slug: str) -> list[Section]:
+        da_loaded.append((course_id, slug))
+        return deps.materials.document_sections(course_id, slug)
+
+    da_hits = deps.materials.search(course_ids=["da"], query="JOIN")
+    assert drafting.base_document(da_hits, da_load) == []
+    assert da_loaded == [("da", "praktikum")]
+
+
+def test_requirements_come_from_the_practice_document(deps):
+    req = _db_requirements(deps)
+    assert req.document_title == PRACTICE_TITLE
+    assert req.task.anchor == "db/praktika-4#zadanie"
+    assert req.format.anchor == "db/praktika-4#format-sdachi"
+    assert req.criteria.anchor == "db/praktika-4#kriterii-i-shkala"
+    assert req.fallback is None
+    assert req.sections == [req.task, req.format, req.criteria]
+
+
+def test_assignment_body_quotes_the_course_requirements(deps):
+    body = drafting.assignment_body(
+        _db_requirements(deps), suggestions="- Проверьте клиента без заказов."
+    )
+    assert body.startswith("Условие\n")
+    assert "Напишите два запроса" in body
+    assert "practice4.sql" in body
+    assert "шкала 6 + 4" in body
+    lines = body.splitlines()
+    for section in ("Задание", "Формат сдачи", "Критерии и шкала"):
+        assert f"Источник: {PRACTICE_TITLE} — {section}" in lines
+    assert body.endswith(
+        "Предложения преподавателю (нет в материалах курса, проверьте перед публикацией)\n"
+        "- Проверьте клиента без заказов."
+    )
+
+
+def _section(anchor_slug: str, title: str, text: str) -> Section:
+    return Section(
+        anchor=f"db/doc#{anchor_slug}",
+        course_id="db",
+        document_slug="doc",
+        document_title="Документ",
+        section_title=title,
+        text=text,
+    )
+
+
+def test_assignment_body_says_what_the_materials_lack():
+    task = _section("zadanie", "Задание", "Сделайте запрос.")
+    req = drafting.find_requirements([task], [task])
+    assert req.format is None and req.criteria is None
+    assert req.sections == [task]
+    body = drafting.assignment_body(req, None)
+    assert body == (
+        "Условие\n"
+        "Сделайте запрос.\n"
+        "Источник: Документ — Задание\n"
+        "\n"
+        "Формат сдачи\n"
+        "В материалах курса не указан. Уточните его перед публикацией.\n"
+        "\n"
+        "Критерии и шкала\n"
+        "В материалах курса не указаны. Уточните их перед публикацией."
+    )
+
+
+def test_first_matching_role_wins_and_first_section_per_role():
+    sections = [
+        _section("usloviya-sdachi", "Условия сдачи", "условие"),  # task before format
+        _section("format", "Формат", "формат"),
+        _section("format-2", "Формат отчёта", "второй формат"),
+        _section("shkala", "Шкала", "шкала"),
+    ]
+    req = drafting.find_requirements(sections, sections)
+    assert [s.anchor for s in req.sections] == [
+        "db/doc#usloviya-sdachi",
+        "db/doc#format",
+        "db/doc#shkala",
+    ]
+
+
+def test_assignment_without_a_task_section_quotes_the_top_hit(deps):
+    hits = deps.materials.search(course_ids=["da"], query="JOIN")
+    req = drafting.find_requirements(hits, [])
+    assert req.document_title is None
+    assert req.task is None and req.format is None and req.criteria is None
+    assert req.fallback.anchor == "da/praktikum#tema-4-sql-join"
+    assert req.sections == [req.fallback]
+    body = drafting.assignment_body(req, None)
+    assert body.startswith("Требования из материалов курса\n")
+    assert "join_result.csv" in body
+    assert "Источник: Практикум по курсу «Анализ данных» — Тема 4. SQL JOIN" in body.splitlines()
+
+
+@pytest.mark.parametrize("suggestions", [None, "  "])
+def test_assignment_body_without_suggestions_has_no_suggestions_block(deps, suggestions):
+    body = drafting.assignment_body(_db_requirements(deps), suggestions)
+    assert "Предложения преподавателю" not in body
+    assert body.endswith(f"Источник: {PRACTICE_TITLE} — Критерии и шкала")
+
+
+def test_context_sections_put_the_base_document_first(deps):
+    hits = _db_hits(deps)
+    base = deps.materials.document_sections("db", "praktika-4")
+    context = drafting.context_sections(hits, base)
+    anchors = [s.anchor for s in context]
+    assert anchors[: len(base)] == [s.anchor for s in base]
+    base_anchors = {s.anchor for s in base}
+    others = [h.anchor for h in hits if h.anchor not in base_anchors]
+    assert anchors[len(base) :] == others[: len(anchors) - len(base)]
+    assert len(anchors) == len(set(anchors))
+    assert all(len(s.text) <= 1200 for s in context)
+    assert sum(len(s.text) for s in context) <= 3500
+
+    assert [s.anchor for s in drafting.context_sections(hits, base, limit_chars=100)] == [
+        base[0].anchor
+    ]
+
+
+def test_context_sections_cut_long_texts():
+    long = _section("zadanie", "Задание", "я" * 2000)
+    (only,) = drafting.context_sections([long], [long])
+    assert only.text == "я" * 1200

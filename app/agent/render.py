@@ -1,0 +1,212 @@
+"""Teacher-facing texts the server writes from templates: schedule, clarifications, failures,
+draft notices and source lists.
+
+Pure functions: no database access and no model calls.
+"""
+
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from app.agent.tools import ToolResult
+from app.clock import TZ
+from app.drafts import DraftKind
+from app.sources.materials import Section, SectionHit, SourceRef
+
+SCHEDULE_UNAVAILABLE = "Расписание сейчас недоступно. Повторите запрос позже."
+MATERIALS_UNAVAILABLE = "Материалы курсов сейчас недоступны. Повторите запрос позже."
+DEADLINE_ABSENT = (
+    "В найденных материалах срок сдачи не указан."
+    " Если назовёте срок, я добавлю его в черновик задания."
+)
+DEADLINE_MISSING = "Срок сдачи не задан. Назовите его до публикации."
+NO_DRAFT = (
+    "Текущего черновика нет. Попросите подготовить задание или объявление, и я сохраню черновик."
+)
+LESSON_NOT_FOUND = "В расписании не найдено занятие для плана. Назовите группу или курс."
+LESSON_TOO_SHORT = "Занятие короче 30 минут, план по этапам для него не составляется."
+LLM_FALLBACK_NOTE = (
+    "Модель сейчас недоступна ({code}), поэтому показываю найденные разделы без пересказа."
+)
+DATE_GUARD_NOTE = (
+    "В ответе модели была дата, которой нет в материалах,"
+    " поэтому показываю найденные разделы без пересказа."
+)
+DATE_GUARD_DRAFT = (
+    "Модель добавила дату, которой нет в ваших сообщениях и материалах ({dates})."
+    " Черновик не изменён. Назовите дату явно и повторите запрос."
+)
+SUGGESTIONS_SKIPPED = (
+    "Модель сейчас недоступна ({code}), поэтому задание сохранено без предложений."
+)
+SUGGESTIONS_SKIPPED_DATES = (
+    "Модель добавила в предложения дату, которой нет в материалах,"
+    " поэтому задание сохранено без предложений."
+)
+
+_KIND_NAMES = {
+    DraftKind.LESSON_PLAN: "план занятия",
+    DraftKind.ASSIGNMENT: "задание",
+    DraftKind.ANNOUNCEMENT: "объявление",
+    DraftKind.FEEDBACK: "отзыв",
+}
+
+_TOOL_PROBLEMS = {
+    "draft_required": NO_DRAFT,
+    "publish_intent_required": (
+        "Публикация готовится только по вашей прямой просьбе. Ничего не опубликовано."
+    ),
+    "not_publishable": "Этот вид черновика не публикуется. Публикуются задания и объявления.",
+    "group_required": "Для публикации нужна группа. Назовите группу.",
+    "deadline_required": (
+        "Для публикации задания нужен срок сдачи. Назовите срок, например: 06.12.2026 18:00."
+    ),
+    "deadline_in_past": "Срок сдачи уже прошёл. Назовите новый срок.",
+    "bad_deadline": "Не удалось разобрать срок. Укажите его в виде 06.12.2026 18:00.",
+    "schedule_unavailable": SCHEDULE_UNAVAILABLE,
+    "materials_unavailable": MATERIALS_UNAVAILABLE,
+}
+
+
+def _day(value: date) -> str:
+    return value.strftime("%d.%m.%Y")
+
+
+def _deadline(value: datetime) -> str:
+    return value.astimezone(TZ).strftime("%d.%m.%Y %H:%M")
+
+
+def _quoted(titles: Sequence[str]) -> str:
+    return ", ".join(f"«{title}»" for title in titles)
+
+
+def _scope(course_title: str | None, group: str | None) -> str:
+    parts = []
+    if course_title:
+        parts.append(f"курс «{course_title}»")
+    if group:
+        parts.append(f"группа {group}")
+    return "".join(f", {part}" for part in parts)
+
+
+def lesson_line(lesson: dict[str, Any]) -> str:
+    return (
+        f"- {lesson['date']}, {lesson['time']} — {lesson['course']}, {lesson['kind']},"
+        f" группа {lesson['group']}, аудитория {lesson['room']}. Тема: {lesson['topic']}."
+    )
+
+
+def schedule_block(
+    period: str,
+    lessons: Sequence[dict[str, Any]],
+    *,
+    today: date,
+    course_title: str | None = None,
+    group: str | None = None,
+) -> str:
+    scope = _scope(course_title, group)
+    headers = {
+        "today": f"Занятия на сегодня ({_day(today)}){scope}:",
+        "tomorrow": f"Занятия на завтра ({_day(today + timedelta(days=1))}){scope}:",
+        "week": f"Занятия на ближайшие 7 дней{scope}:",
+        "next": f"Ближайшее занятие{scope}:",
+    }
+    return "\n".join([headers[period], *(lesson_line(lesson) for lesson in lessons)])
+
+
+def schedule_empty(
+    period: str, *, today: date, course_title: str | None = None, group: str | None = None
+) -> str:
+    scope = _scope(course_title, group)
+    texts = {
+        "today": f"На сегодня ({_day(today)}) занятий в расписании нет{scope}.",
+        "tomorrow": (
+            f"На завтра ({_day(today + timedelta(days=1))}) занятий в расписании нет{scope}."
+        ),
+        "week": f"На ближайшие 7 дней занятий в расписании нет{scope}.",
+        "next": f"Ближайших занятий в расписании нет{scope}.",
+    }
+    return texts[period]
+
+
+def clarify_course(courses: Sequence[dict[str, str]]) -> str:
+    titles = _quoted([course["title"] for course in courses])
+    return f"Запрос подходит к нескольким курсам: {titles}. Назовите курс, и я продолжу."
+
+
+def materials_empty(query: str, course_title: str | None) -> str:
+    where = f"курса «{course_title}»" if course_title else "курсов"
+    return f"В материалах {where} по запросу «{query}» ничего не найдено. Уточните тему или курс."
+
+
+def sources_block(numbered: Sequence[tuple[int, SourceRef]]) -> str:
+    return "\n".join(["Источники:", *(f"[{n}] {ref.title}" for n, ref in numbered)])
+
+
+def sections_fallback(
+    note: str,
+    sections: Sequence[SectionHit | Section],
+    *,
+    limit: int = 3,
+    text_limit: int = 400,
+) -> str:
+    entries = [
+        f"[{n}] {section.ref().title}\n{section.text[:text_limit]}"
+        for n, section in enumerate(sections[:limit], start=1)
+    ]
+    return "\n\n".join([note, *entries])
+
+
+def _deadline_line(deadline: datetime | None) -> list[str]:
+    return [f"Срок сдачи: {_deadline(deadline)}."] if deadline is not None else []
+
+
+def draft_saved(
+    *,
+    kind: DraftKind,
+    version: int,
+    course_title: str,
+    group: str | None,
+    title: str,
+    body: str,
+    deadline: datetime | None,
+) -> str:
+    group_text = f"группа {group}" if group else "группа не указана"
+    head = [
+        f"Черновик сохранён: {_KIND_NAMES[kind]}, версия {version}."
+        f" Курс «{course_title}», {group_text}.",
+        f"Заголовок: {title}",
+        *_deadline_line(deadline),
+    ]
+    return "\n".join(head) + f"\n\n{body}"
+
+
+def draft_updated(
+    *, kind: DraftKind, version: int, body: str | None, deadline: datetime | None
+) -> str:
+    head = [f"Черновик обновлён: {_KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
+    text = "\n".join(head)
+    return f"{text}\n\n{body}" if body is not None else text
+
+
+def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:
+    return f"Курс не найден. Доступные курсы: {_quoted([c['title'] for c in courses])}."
+
+
+def unknown_group_text(groups: Sequence[str]) -> str:
+    return f"Группа не найдена. Доступные группы: {', '.join(groups)}."
+
+
+def tool_problem(result: ToolResult) -> str:
+    code = result.detail_code or result.status
+    if code == "unknown_course":
+        return unknown_course_text(result.data["courses"])
+    if code == "unknown_group":
+        return unknown_group_text(result.data["groups"])
+    if code == "already_published":
+        return f"Эта версия уже опубликована. Запись {result.data['publication_id']}."
+    if code in _TOOL_PROBLEMS:
+        return _TOOL_PROBLEMS[code]
+    if result.status == "denied":
+        return f"Нет прав на это действие ({code})."
+    return f"Не удалось выполнить действие ({code})."

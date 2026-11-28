@@ -1,0 +1,320 @@
+from datetime import UTC, date, datetime
+
+import pytest
+
+from app.agent import render
+from app.agent.tools import ToolResult
+from app.clock import TZ
+from app.drafts import DraftKind
+from app.sources.materials import Section, SourceRef
+
+TODAY = date(2026, 12, 2)
+DEADLINE = datetime(2026, 12, 6, 18, 0, tzinfo=TZ)
+
+LESSON_DB = {
+    "id": "lesson-1",
+    "date": "02.12.2026",
+    "time": "09:00–10:30",
+    "course_id": "db",
+    "course": "Базы данных",
+    "group": "ИС-21",
+    "kind": "практика",
+    "topic": "SQL JOIN",
+    "room": "А-305",
+    "duration_minutes": 90,
+}
+LESSON_DA = {
+    **LESSON_DB,
+    "id": "lesson-2",
+    "time": "11:00–12:30",
+    "course_id": "da",
+    "course": "Анализ данных",
+    "group": "ПИ-22",
+    "room": "Б-204",
+}
+
+
+def test_schedule_block_for_today():
+    assert render.schedule_block("today", [LESSON_DB, LESSON_DA], today=TODAY) == (
+        "Занятия на сегодня (02.12.2026):\n"
+        "- 02.12.2026, 09:00–10:30 — Базы данных, практика, группа ИС-21, аудитория А-305."
+        " Тема: SQL JOIN.\n"
+        "- 02.12.2026, 11:00–12:30 — Анализ данных, практика, группа ПИ-22, аудитория Б-204."
+        " Тема: SQL JOIN."
+    )
+
+
+@pytest.mark.parametrize(
+    ("period", "scope", "header"),
+    [
+        ("tomorrow", {}, "Занятия на завтра (03.12.2026):"),
+        ("week", {}, "Занятия на ближайшие 7 дней:"),
+        ("next", {}, "Ближайшее занятие:"),
+        (
+            "today",
+            {"course_title": "Базы данных"},
+            "Занятия на сегодня (02.12.2026), курс «Базы данных»:",
+        ),
+        ("today", {"group": "ИС-21"}, "Занятия на сегодня (02.12.2026), группа ИС-21:"),
+        (
+            "today",
+            {"course_title": "Базы данных", "group": "ИС-21"},
+            "Занятия на сегодня (02.12.2026), курс «Базы данных», группа ИС-21:",
+        ),
+    ],
+)
+def test_schedule_headers_and_scope(period, scope, header):
+    block = render.schedule_block(period, [LESSON_DB], today=TODAY, **scope)
+    assert block == f"{header}\n{render.lesson_line(LESSON_DB)}"
+
+
+@pytest.mark.parametrize(
+    ("period", "scope", "text"),
+    [
+        ("today", {}, "На сегодня (02.12.2026) занятий в расписании нет."),
+        ("tomorrow", {}, "На завтра (03.12.2026) занятий в расписании нет."),
+        ("week", {}, "На ближайшие 7 дней занятий в расписании нет."),
+        ("next", {}, "Ближайших занятий в расписании нет."),
+        (
+            "tomorrow",
+            {"group": "ИС-21"},
+            "На завтра (03.12.2026) занятий в расписании нет, группа ИС-21.",
+        ),
+        (
+            "next",
+            {"course_title": "Базы данных", "group": "ИС-21"},
+            "Ближайших занятий в расписании нет, курс «Базы данных», группа ИС-21.",
+        ),
+    ],
+)
+def test_schedule_empty_texts(period, scope, text):
+    assert render.schedule_empty(period, today=TODAY, **scope) == text
+
+
+def test_clarify_course():
+    courses = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "title": "Базы данных"}]
+    assert render.clarify_course(courses) == (
+        "Запрос подходит к нескольким курсам: «Анализ данных», «Базы данных»."
+        " Назовите курс, и я продолжу."
+    )
+
+
+def test_materials_empty():
+    assert render.materials_empty("оконные функции", "Базы данных") == (
+        "В материалах курса «Базы данных» по запросу «оконные функции» ничего не найдено."
+        " Уточните тему или курс."
+    )
+    assert render.materials_empty("оконные функции", None) == (
+        "В материалах курсов по запросу «оконные функции» ничего не найдено."
+        " Уточните тему или курс."
+    )
+
+
+def test_sources_block():
+    ref = SourceRef(
+        anchor="da/praktikum#tema-4-sql-join",
+        title="Практикум по курсу «Анализ данных» — Тема 4. SQL JOIN",
+    )
+    assert render.sources_block([(2, ref)]) == (
+        "Источники:\n[2] Практикум по курсу «Анализ данных» — Тема 4. SQL JOIN"
+    )
+
+
+def test_sections_fallback_shows_three_trimmed_sections():
+    sections = [
+        Section(
+            anchor=f"db/doc#s{i}",
+            course_id="db",
+            document_slug="doc",
+            document_title="Документ",
+            section_title=f"Раздел {i}",
+            text=str(i) * 600,
+        )
+        for i in range(1, 6)
+    ]
+    text = render.sections_fallback("Заметка.", sections)
+    assert text == "\n\n".join(
+        ["Заметка."] + [f"[{i}] Документ — Раздел {i}\n{str(i) * 400}" for i in range(1, 4)]
+    )
+
+
+def test_draft_saved_text():
+    saved = dict(
+        kind=DraftKind.ASSIGNMENT,
+        version=1,
+        course_title="Базы данных",
+        title="Практика 4. Соединения таблиц (JOIN)",
+        body="Условие\n…",
+    )
+    assert render.draft_saved(**saved, group="ИС-21", deadline=DEADLINE) == (
+        "Черновик сохранён: задание, версия 1. Курс «Базы данных», группа ИС-21.\n"
+        "Заголовок: Практика 4. Соединения таблиц (JOIN)\n"
+        "Срок сдачи: 06.12.2026 18:00.\n"
+        "\n"
+        "Условие\n…"
+    )
+    no_group = render.draft_saved(**saved, group=None, deadline=DEADLINE)
+    assert no_group.splitlines()[0] == (
+        "Черновик сохранён: задание, версия 1. Курс «Базы данных», группа не указана."
+    )
+    no_deadline = render.draft_saved(**saved, group="ИС-21", deadline=None)
+    assert "Срок сдачи:" not in no_deadline
+    assert no_deadline.endswith("Заголовок: Практика 4. Соединения таблиц (JOIN)\n\nУсловие\n…")
+
+
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [
+        (DraftKind.LESSON_PLAN, "план занятия"),
+        (DraftKind.ANNOUNCEMENT, "объявление"),
+        (DraftKind.FEEDBACK, "отзыв"),
+    ],
+)
+def test_draft_kind_names(kind, name):
+    text = render.draft_updated(kind=kind, version=3, body=None, deadline=None)
+    assert text == f"Черновик обновлён: {name}, версия 3."
+
+
+def test_draft_updated_text():
+    head = "Черновик обновлён: задание, версия 2."
+    kind = DraftKind.ASSIGNMENT
+    assert render.draft_updated(kind=kind, version=2, body=None, deadline=None) == head
+    assert render.draft_updated(kind=kind, version=2, body=None, deadline=DEADLINE) == (
+        f"{head}\nСрок сдачи: 06.12.2026 18:00."
+    )
+    assert render.draft_updated(kind=kind, version=2, body="Текст", deadline=None) == (
+        f"{head}\n\nТекст"
+    )
+    assert render.draft_updated(kind=kind, version=2, body="Текст", deadline=DEADLINE) == (
+        f"{head}\nСрок сдачи: 06.12.2026 18:00.\n\nТекст"
+    )
+
+
+def test_deadline_is_printed_in_local_time():
+    utc = datetime(2026, 12, 6, 0, 0, tzinfo=UTC)  # 09:00 in Asia/Yakutsk
+    text = render.draft_updated(kind=DraftKind.ASSIGNMENT, version=2, body=None, deadline=utc)
+    assert text.endswith("Срок сдачи: 06.12.2026 09:00.")
+
+
+def test_unknown_course_and_group_texts():
+    assert render.unknown_course_text([{"id": "db", "title": "Базы данных"}]) == (
+        "Курс не найден. Доступные курсы: «Базы данных»."
+    )
+    assert render.unknown_group_text(["ИС-21"]) == "Группа не найдена. Доступные группы: ИС-21."
+
+
+@pytest.mark.parametrize(
+    ("result", "text"),
+    [
+        (
+            ToolResult(
+                status="invalid",
+                detail_code="unknown_course",
+                data={
+                    "courses": [
+                        {"id": "da", "title": "Анализ данных"},
+                        {"id": "db", "title": "Базы данных"},
+                    ]
+                },
+            ),
+            "Курс не найден. Доступные курсы: «Анализ данных», «Базы данных».",
+        ),
+        (
+            ToolResult(
+                status="invalid", detail_code="unknown_group", data={"groups": ["ИС-21", "ПИ-22"]}
+            ),
+            "Группа не найдена. Доступные группы: ИС-21, ПИ-22.",
+        ),
+        (ToolResult(status="invalid", detail_code="draft_required"), render.NO_DRAFT),
+        (
+            ToolResult(status="denied", detail_code="publish_intent_required"),
+            "Публикация готовится только по вашей прямой просьбе. Ничего не опубликовано.",
+        ),
+        (
+            ToolResult(status="invalid", detail_code="not_publishable"),
+            "Этот вид черновика не публикуется. Публикуются задания и объявления.",
+        ),
+        (
+            ToolResult(status="invalid", detail_code="group_required"),
+            "Для публикации нужна группа. Назовите группу.",
+        ),
+        (
+            ToolResult(status="invalid", detail_code="deadline_required"),
+            "Для публикации задания нужен срок сдачи. Назовите срок, например: 06.12.2026 18:00.",
+        ),
+        (
+            ToolResult(status="invalid", detail_code="deadline_in_past"),
+            "Срок сдачи уже прошёл. Назовите новый срок.",
+        ),
+        (
+            ToolResult(
+                status="invalid",
+                detail_code="already_published",
+                data={"publication_id": "pub_1"},
+            ),
+            "Эта версия уже опубликована. Запись pub_1.",
+        ),
+        (
+            ToolResult(status="invalid", detail_code="bad_deadline"),
+            "Не удалось разобрать срок. Укажите его в виде 06.12.2026 18:00.",
+        ),
+        (
+            ToolResult(status="unavailable", detail_code="schedule_unavailable"),
+            render.SCHEDULE_UNAVAILABLE,
+        ),
+        (
+            ToolResult(status="unavailable", detail_code="materials_unavailable"),
+            render.MATERIALS_UNAVAILABLE,
+        ),
+        (
+            ToolResult(status="denied", detail_code="course_forbidden"),
+            "Нет прав на это действие (course_forbidden).",
+        ),
+        (
+            ToolResult(status="error", detail_code="internal_error"),
+            "Не удалось выполнить действие (internal_error).",
+        ),
+    ],
+)
+def test_tool_problem_texts(result, text):
+    assert render.tool_problem(result) == text
+
+
+def test_constants_of_the_table():
+    assert render.SCHEDULE_UNAVAILABLE == "Расписание сейчас недоступно. Повторите запрос позже."
+    assert render.MATERIALS_UNAVAILABLE == (
+        "Материалы курсов сейчас недоступны. Повторите запрос позже."
+    )
+    assert render.DEADLINE_ABSENT == (
+        "В найденных материалах срок сдачи не указан."
+        " Если назовёте срок, я добавлю его в черновик задания."
+    )
+    assert render.DEADLINE_MISSING == "Срок сдачи не задан. Назовите его до публикации."
+    assert render.NO_DRAFT == (
+        "Текущего черновика нет. Попросите подготовить задание или объявление,"
+        " и я сохраню черновик."
+    )
+    assert render.LESSON_NOT_FOUND == (
+        "В расписании не найдено занятие для плана. Назовите группу или курс."
+    )
+    assert render.LESSON_TOO_SHORT == (
+        "Занятие короче 30 минут, план по этапам для него не составляется."
+    )
+    assert render.LLM_FALLBACK_NOTE.format(code="timeout") == (
+        "Модель сейчас недоступна (timeout), поэтому показываю найденные разделы без пересказа."
+    )
+    assert render.DATE_GUARD_NOTE == (
+        "В ответе модели была дата, которой нет в материалах,"
+        " поэтому показываю найденные разделы без пересказа."
+    )
+    assert render.DATE_GUARD_DRAFT.format(dates="06.12.2026, 07.12.2026") == (
+        "Модель добавила дату, которой нет в ваших сообщениях и материалах"
+        " (06.12.2026, 07.12.2026). Черновик не изменён. Назовите дату явно и повторите запрос."
+    )
+    assert render.SUGGESTIONS_SKIPPED.format(code="timeout") == (
+        "Модель сейчас недоступна (timeout), поэтому задание сохранено без предложений."
+    )
+    assert render.SUGGESTIONS_SKIPPED_DATES == (
+        "Модель добавила в предложения дату, которой нет в материалах,"
+        " поэтому задание сохранено без предложений."
+    )

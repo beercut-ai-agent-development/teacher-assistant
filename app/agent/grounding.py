@@ -7,6 +7,7 @@ import re
 from datetime import date, datetime
 
 from app.clock import TZ
+from app.sources.text import stem_tokens
 
 END_OF_DAY = (23, 59)
 
@@ -118,3 +119,11 @@ def ground_deadline(
         return local, None
     end_of_day = local.replace(hour=END_OF_DAY[0], minute=END_OF_DAY[1], second=0, microsecond=0)
     return end_of_day, "deadline_time_defaulted"
+
+
+def asks_deadline(text: str) -> bool:
+    """Whether the text asks about a deadline: «дедлайн», «срок», or «когда» with «сда…»."""
+    stems = stem_tokens(text)
+    if "дедлайн" in stems or "срок" in stems:
+        return True
+    return "когд" in stems and any(stem.startswith("сда") for stem in stems)

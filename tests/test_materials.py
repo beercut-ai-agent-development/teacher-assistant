@@ -76,3 +76,24 @@ def test_materials_down_raises(conn, clock):
     set_demo_flag(conn, "materials_down", True)
     with pytest.raises(SourceUnavailable):
         MaterialsStore(conn, clock).search(course_ids=["db"], query="JOIN")
+
+
+def test_document_sections_are_in_document_order(conn, clock):
+    store = MaterialsStore(conn, clock)
+    assert [s.anchor for s in store.document_sections("db", "praktika-4")] == [
+        "db/praktika-4#intro",
+        "db/praktika-4#celi",
+        "db/praktika-4#uchebnaya-baza",
+        "db/praktika-4#zadanie",
+        "db/praktika-4#format-sdachi",
+        "db/praktika-4#kriterii-i-shkala",
+    ]
+    zadanie = store.document_sections("db", "praktika-4")[3]
+    assert zadanie == store.get_section("db/praktika-4#zadanie")
+    assert store.document_sections("db", "no-such-document") == []
+
+
+def test_document_sections_respect_the_materials_down_flag(conn, clock):
+    set_demo_flag(conn, "materials_down", True)
+    with pytest.raises(SourceUnavailable):
+        MaterialsStore(conn, clock).document_sections("db", "praktika-4")
