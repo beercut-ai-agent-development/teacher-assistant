@@ -86,6 +86,11 @@ def words(text):
             "Нужна практика по JOIN для ИС-21: план пары и домашка",
             lambda p: p.make == ["lesson_plan", "assignment"],
         ),
+        (
+            "Сделай слайды по JOIN для ИС-21",
+            lambda p: p.make == ["slides"] and p.group == "ИС-21" and "join" in p.search.casefold(),
+        ),
+        ("Нужна презентация по JOIN", lambda p: p.make == ["slides"]),
         # A question about a draft's kind, or a request to show one, creates nothing.
         *(
             (text, lambda p: p.make == [])
@@ -180,6 +185,8 @@ def test_offline_texts_never_add_facts():  # Review Focus 4
     assert not re.search(r"\d", suggestions)
     talk = compose.small_talk(llm, history=[ChatMessage(role="user", content="Привет 10.12")])
     assert talk and not re.search(r"\d", talk)
+    points = compose.slides_points(llm, sections=[section(1, "JOIN 4")])
+    assert len(points) == 3 and all(points) and not any(re.search(r"\d", p) for p in points)
 
 
 def test_unknown_request_gets_an_empty_reply():

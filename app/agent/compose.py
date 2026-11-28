@@ -63,6 +63,12 @@ EDIT_REPAIR_PROMPT = (
 SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, подготовить публикацию после подтверждения преподавателя.
 Сейчас данных из источников нет. Не сообщай фактов о расписании, материалах, сроках и оценках. Ответь коротко по-русски; если просьба неясна, попроси уточнить."""  # noqa: E501
 
+SLIDES_SYSTEM = """Ты помогаешь преподавателю вуза подготовить слайд «Объяснение темы». В блоке data — разделы материалов курса. Верни один JSON-объект без текста вокруг: {"points": ["…", "…", "…"]} — три коротких тезиса, которые объясняют тему студентам.
+Правила: опирайся только на разделы из блока data. Каждый тезис — одно предложение до 160 символов. Не называй даты, сроки и баллы."""  # noqa: E501
+
+SLIDES_POINTS = 3
+SLIDES_POINT_CHARS = 160
+
 _FIELD_NAMES = list(LessonPlanFields.model_fields)
 
 LESSON_PLAN_RESPONSE_FORMAT: dict[str, Any] = {
@@ -88,6 +94,20 @@ REVISION_RESPONSE_FORMAT: dict[str, Any] = {
             "type": "object",
             "properties": {"line": {"type": "integer"}, "text": {"type": "string"}},
             "required": ["line", "text"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "slides_points",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"points": {"type": "array", "items": {"type": "string"}}},
+            "required": ["points"],
             "additionalProperties": False,
         },
     },
@@ -220,6 +240,26 @@ def announcement(
     if lessons:
         lines.append(wrap_untrusted("\n".join(lesson_line(lesson) for lesson in lessons)))
     return _text(llm, _request(ANNOUNCEMENT_SYSTEM, "\n".join(lines)), 400)
+
+
+def slides_points(
+    llm: LLMClient, *, sections: Sequence[Section], constrained: bool = True
+) -> list[str]:
+    """Three short points that explain the topic; anything else is `bad_response`."""
+    response_format = SLIDES_RESPONSE_FORMAT if constrained else None
+    response = llm.complete(
+        _request(SLIDES_SYSTEM, _sections_block(sections)),
+        max_tokens=300,
+        response_format=response_format,
+    )
+    obj = first_json_object(response.content or "")
+    points = obj.get("points") if obj is not None else None
+    if not isinstance(points, list) or len(points) != SLIDES_POINTS:
+        raise LLMError("bad_response")
+    stripped = [point.strip() if isinstance(point, str) else "" for point in points]
+    if not all(0 < len(point) <= SLIDES_POINT_CHARS for point in stripped):
+        raise LLMError("bad_response")
+    return stripped
 
 
 def _edit_request(request: str, body: str) -> str:

@@ -27,4 +27,5 @@ def chat(
         conversation_id=conversation_id,
         text=body.text,
         request_id=request_id,
+        presentation_template=body.presentation_template,
     )

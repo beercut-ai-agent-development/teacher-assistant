@@ -22,7 +22,7 @@ class TurnPlan(BaseModel):
     search: str = ""
     course: str = ""
     group: str = ""
-    make: list[Literal["lesson_plan", "assignment", "announcement"]] = []
+    make: list[Literal["lesson_plan", "assignment", "announcement", "slides"]] = []
     edit: bool = False
     deadline: str = ""
     publish: bool = False
@@ -54,7 +54,7 @@ PLAN_RULES = """Ты планируешь работу ассистента пр
 - search: запрос к материалам курса, 2–5 ключевых слов. Заполняй всегда, когда вопрос или новая задача касаются содержания курса: что сдавать, задание, критерии, срок сдачи, формат, тема. Пустая строка, если материалы не нужны: вопрос о расписании, срок, публикация или правка текущего черновика.
 - course: название курса, только если оно есть в сообщении преподавателя. Иначе пустая строка, не угадывай.
 - group: группа, только если она есть в сообщении преподавателя. Иначе пустая строка.
-- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление). Пустой список, если создавать ничего не нужно или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
+- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление), slides (презентация, слайды). Пустой список, если создавать ничего не нужно или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
 - edit: true, если преподаватель просит изменить текст текущего черновика.
 - deadline: срок сдачи, который назвал преподаватель, в виде ДД.ММ.ГГГГ ЧЧ:ММ. Иначе пустая строка, не придумывай срок.
 - publish: true, только если преподаватель прямо просит опубликовать.
@@ -74,6 +74,8 @@ PLAN_RULES = """Ты планируешь работу ассистента пр
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"10.12.2026 20:00","publish":true}
 Сообщение: Добавь в задание пункт про оформление кода
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":true,"deadline":"","publish":false}
+Сообщение: Сделай слайды по индексам для ЭК-11
+{"schedule":"next","search":"индексы лекция практика","course":"","group":"ЭК-11","make":["slides"],"edit":false,"deadline":"","publish":false}
 Сообщение: Спасибо!
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}"""  # noqa: E501
 
@@ -83,7 +85,7 @@ PLAN_REPAIR_PROMPT = (
 )
 
 _SCHEDULES = ["none", "today", "tomorrow", "week", "next"]
-_MAKES = ["lesson_plan", "assignment", "announcement"]
+_MAKES = ["lesson_plan", "assignment", "announcement", "slides"]
 
 PLAN_RESPONSE_FORMAT: dict[str, Any] = {
     "type": "json_schema",

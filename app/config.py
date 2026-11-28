@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     agent_turn_budget_seconds: float = 90.0
     demo_access_code: SecretStr | None = None
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Origin of the source links in generated slides; empty writes relative `/api/sources?...`.
+    public_base_url: str = ""
 
     @field_validator("stand_now", "gigachat_api_key", "demo_access_code", mode="before")
     @classmethod
