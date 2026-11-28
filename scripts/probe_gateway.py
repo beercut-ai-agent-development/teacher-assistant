@@ -23,7 +23,6 @@ import openai
 
 from app.agent.tools import build_registry
 from app.config import Settings
-from app.llm.toolcalling import compact_schema
 
 KEY_PATTERN = re.compile(r"rk_[A-Za-z0-9_\-]+")
 SYSTEM = (
@@ -45,6 +44,36 @@ def scrub(text: str) -> str:
     for secret in _SECRETS:
         text = text.replace(secret, "[ключ скрыт]")
     return KEY_PATTERN.sub("rk_[скрыт]", text)
+
+
+_NULL_SCHEMA = {"type": "null"}
+
+
+def compact_schema(node: Any) -> Any:
+    """Drop what a small model does not need from a pydantic JSON Schema.
+
+    Schema titles and defaults go (the model once echoed a title as its reply), and
+    `anyOf [X, null]` becomes plain `X`: an optional argument is simply left out.
+    """
+    if isinstance(node, list):
+        return [compact_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    compact: dict[str, Any] = {}
+    for key, value in node.items():
+        if key in ("title", "default"):
+            continue
+        if key == "properties" and isinstance(value, dict):
+            # Keys here are argument names (one of them is really called "title").
+            compact[key] = {name: compact_schema(schema) for name, schema in value.items()}
+        else:
+            compact[key] = compact_schema(value)
+    options = compact.get("anyOf")
+    if isinstance(options, list) and len(options) == 2 and _NULL_SCHEMA in options:
+        only = next(option for option in options if option != _NULL_SCHEMA)
+        del compact["anyOf"]
+        compact = {**only, **compact}
+    return compact
 
 
 def schedule_tool() -> dict[str, Any]:

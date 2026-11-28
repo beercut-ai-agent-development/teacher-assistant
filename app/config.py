@@ -3,7 +3,6 @@
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,8 +18,7 @@ class Settings(BaseSettings):
     gigachat_base_url: str = "https://contest.ctai.dev/v1"
     gigachat_api_key: SecretStr | None = None
     gigachat_model: str = "ai-sage/GigaChat3-10B-A1.8B"
-    llm_tool_mode: Literal["native", "json"] = "json"
-    # Send strict response schemas for the turn plan and the lesson plan fields.
+    # Send strict response schemas for the turn plan, the lesson plan fields and the line edit.
     llm_json_schema: bool = True
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
