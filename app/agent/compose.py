@@ -73,11 +73,18 @@ _HISTORY_CHARS = 500
 _CITATION = re.compile(r"\[(\d+)\]")
 
 
-def _sections_block(sections: Sequence[Section | SectionHit]) -> str:
+def _sections_block(
+    sections: Sequence[Section | SectionHit],
+    lessons_header: str = "",
+    lessons: Sequence[dict[str, Any]] = (),
+) -> str:
+    """One `<data>` block: the lessons under their header (if any), then the numbered sections."""
     entries = [
         f"[{number}] {section.document_title} — {section.section_title}\n{section.text}"
         for number, section in enumerate(sections, start=1)
     ]
+    if lessons:
+        entries.insert(0, "\n".join([lessons_header, *(lesson_line(item) for item in lessons)]))
     return wrap_untrusted("\n\n".join(entries))
 
 
@@ -103,10 +110,7 @@ def answer(
     """Answer the teacher's question from the numbered sections, citing them as [n]."""
     lines = [f"Вопрос преподавателя: {question}"]
     lines += [f"Проверено сервером: {fact}" for fact in facts]
-    if lessons:
-        lines.append("Занятия из расписания:")
-        lines += [lesson_line(lesson) for lesson in lessons]
-    lines.append(_sections_block(sections))
+    lines.append(_sections_block(sections, "Занятия из расписания:", lessons))
     return _text(llm, _request(ANSWER_SYSTEM, "\n".join(lines)), 500)
 
 
@@ -139,10 +143,9 @@ def lesson_plan_fields(
     )
     user = "\n".join(
         [
-            f"Тема занятия: {lesson['topic']}. Вид: {lesson['kind']}. Группа: {lesson['group']}."
-            f" Длительность: {lesson['duration_minutes']} минут.",
+            f"Длительность занятия: {lesson['duration_minutes']} минут.",
             f"Этапы: {stages}.",
-            _sections_block(sections),
+            _sections_block(sections, "Занятие:", [lesson]),
         ]
     )
     messages = _request(LESSON_PLAN_SYSTEM, user)
