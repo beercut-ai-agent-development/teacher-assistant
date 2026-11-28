@@ -12,6 +12,7 @@ from app.agent.plan import (
     asks_to_add,
     asks_to_create,
     build_planner_messages,
+    first_json_object,
     ground_plan,
     make_plan,
     match_course,
@@ -246,6 +247,11 @@ OFFERED = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "tit
         ("Что у меня завтра по анализу данных?", None),
         ("", None),
         ("физика", None),
+        ("Курс Анализ данных", "da"),
+        ("Анализ данных, пожалуйста", "da"),
+        ("Давай анализ данных", "da"),
+        ("по курсу Анализ данных", "da"),
+        ("про анализ данных", "da"),
     ],
 )
 def test_match_course(text, expected):
@@ -270,6 +276,13 @@ def test_match_course(text, expected):
         ("Нужно опубликовать задание", False),
         ("Срок нужно поставить 06.12.2026 18:00", False),
         ("Исправь оформление и опубликуй", False),
+        ("Сформируй задание по JOIN, срок 06.12.2026 18:00", True),
+        ("Подготовь ещё одно задание", True),
+        ("Напишите объявление", True),
+        ("Опубликуй задание, которое ты подготовил", False),
+        ("Задание уже создано, опубликуй", False),
+        ("Сделай срок 06.12.2026 18:00", False),
+        ("Поставь дедлайн", False),
     ],
 )
 def test_asks_to_create(text, expected):
@@ -309,7 +322,28 @@ def test_asks_to_add(text, expected):
         ("Замени `shop` на `store`, затем покажи черновик", ("shop", "store")),
         ('Поменяй "А" на "Б"', ("А", "Б")),
         ("Замени «два» запроса на три", None),
+        ("Замени два на три и потом опубликуй", ("два", "три")),
+        ("Замени два на три, опубликуй", ("два", "три")),
+        ("Замени два на три, а потом опубликуй", ("два", "три")),
+        ("Замени Иванов, Петров на Сидоров", ("Иванов, Петров", "Сидоров")),
     ],
 )
 def test_replacement_request(text, expected):
     assert replacement_request(text) == expected
+
+
+def test_first_json_object_reads_braces_inside_strings_and_nested_objects():
+    assert first_json_object('план: {"search": "a {b} c", "x": {"y": 1}} конец') == {
+        "search": "a {b} c",
+        "x": {"y": 1},
+    }
+
+
+def test_first_json_object_skips_an_unbalanced_start():
+    assert first_json_object('{"broken": {"a": 1} ещё {"ok": true}') == {"a": 1}
+    assert first_json_object('{ не json } потом {"ok": true}') == {"ok": True}
+
+
+def test_first_json_object_without_an_object_is_none():
+    assert first_json_object("нет объекта") is None
+    assert first_json_object("[1, 2]") is None

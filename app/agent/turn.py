@@ -26,6 +26,7 @@ from app.agent.drafting import (
 )
 from app.agent.grounding import asks_deadline, stated_dates
 from app.agent.plan import (
+    PREVIOUS_LIMIT,
     PlannerContext,
     TurnPlan,
     asks_to_add,
@@ -58,8 +59,6 @@ from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
 
 _DRAFT_ORDER = ("lesson_plan", "announcement", "assignment")  # the assignment becomes current
-_GROUNDING_PREVIOUS = 4  # the planner sees the last four earlier messages; grounding reads them
-_FALLBACK_SECTIONS = 3
 
 
 class _TimeLimit(Exception):
@@ -174,7 +173,7 @@ class _Turn:
         self.course: dict[str, str] | None = None
         self.group: str | None = None
         self.draft_sources: list[SourceRef] = []
-        self.saved = False
+        self.saved_kinds: set[str] = set()
 
     # --- 4.1 the plan -------------------------------------------------------------------------
 
@@ -192,6 +191,9 @@ class _Turn:
             plan = self._planned(text)
             if plan is None:
                 return
+        plan = self._deadline_from_message(plan)
+        if plan is None:
+            return
         self.plan = plan
         self.ctx = ToolContext(
             deps=self.deps,
@@ -235,31 +237,45 @@ class _Turn:
         except LLMError as exc:
             self._unavailable(exc)
             return None
-        plan = ground_plan(plan, [text, *previous[-_GROUNDING_PREVIOUS:]])
+        plan = ground_plan(plan, [text, *previous[-PREVIOUS_LIMIT:]])
         return self._only_what_was_asked(plan, text)
 
     def _only_what_was_asked(self, plan: TurnPlan, text: str) -> TurnPlan:
-        """Drop what the model repeats from the context (spec 3.5).
+        """A repeated request to create the current draft's kind is about that draft (3.5).
 
-        A deadline, publication or edit without a creation cue in the current message is about
-        the current draft, not a new one; the current draft's own deadline is an echo unless
-        the message names its date.
+        The model repeats an old `make` when the teacher only sets a deadline, publishes or
+        edits; a kind the current draft is not of, or no draft at all, keeps `make`.
         """
-        if (plan.deadline or plan.publish or plan.edit) and not asks_to_create(text):
-            plan = plan.model_copy(update={"make": []})
         draft = self._current_draft()
-        if plan.deadline and draft is not None and draft.current.deadline is not None:
-            try:
-                stated = parse_local_datetime(plan.deadline)
-            except ValueError:
-                stated = None  # the tool reports a deadline it cannot read
-            # A date the teacher names again in this message is meant, not echoed.
-            named = stated is not None and stated.astimezone(TZ).date() in stated_dates(
-                text, self.today
-            )
-            if stated == draft.current.deadline and not named:
-                plan = plan.model_copy(update={"deadline": ""})
+        if (
+            (plan.deadline or plan.publish or plan.edit)
+            and draft is not None
+            and draft.kind.value in plan.make
+            and not asks_to_create(text)
+        ):
+            plan = plan.model_copy(update={"make": []})
         return plan
+
+    def _deadline_from_message(self, plan: TurnPlan) -> TurnPlan | None:
+        """Keep a deadline only if the question of the turn names its date (spec 3.5).
+
+        None when nothing is left to do: the turn then ends with the server's notice.
+        """
+        if not plan.deadline:
+            return plan
+        try:
+            stated = parse_local_datetime(plan.deadline)
+        except ValueError:
+            return plan  # the tool reports a deadline it cannot read
+        if stated.astimezone(TZ).date() in stated_dates(self.question, self.today):
+            return plan
+        plan = plan.model_copy(update={"deadline": ""})
+        draft = self._current_draft()
+        if draft is not None and draft.current.deadline == stated:
+            return plan  # the current draft's own deadline, echoed from the context
+        self.parts.append(render.DEADLINE_NOTICES["deadline_ignored"])
+        has_action = plan.make or plan.edit or plan.publish or plan.schedule != "none"
+        return plan if has_action or plan.search else None
 
     def _current_draft(self) -> Draft | None:
         draft_id = self.deps.conversations.get_state(self.cid).get("last_draft_id")
@@ -335,12 +351,12 @@ class _Turn:
     def _course_by_id(self, course_id: str) -> dict[str, str] | None:
         return next((c for c in self.courses if c["id"] == course_id), None)
 
-    def _schedule(self, period: str) -> ToolResult:
+    def _schedule(self, period: str, *, infer_course: bool) -> ToolResult:
         result = self._tool(
             "get_schedule", period=period, course=self._course_id(), group=self.group
         )
         course_ids = {lesson["course_id"] for lesson in result.data.get("lessons", [])}
-        if self.course is None and len(course_ids) == 1:
+        if infer_course and self.course is None and len(course_ids) == 1:
             self.course = self._course_by_id(course_ids.pop())
         return result
 
@@ -413,8 +429,8 @@ class _Turn:
         return bool(dates)
 
     def _fallback(self, note: str, hits: Sequence[SectionHit]) -> None:
-        self.parts.append(render.sections_fallback(note, hits, limit=_FALLBACK_SECTIONS))
-        self.reply.sources = [hit.ref() for hit in hits[:_FALLBACK_SECTIONS]]
+        self.parts.append(render.sections_fallback(note, hits))
+        self.reply.sources = [hit.ref() for hit in hits[: render.FALLBACK_SECTIONS]]
 
     # --- 4.4 an answer ------------------------------------------------------------------------
 
@@ -423,7 +439,8 @@ class _Turn:
         period = self.plan.schedule
         if period != "none":
             course_title = None if self.course is None else self.course["title"]
-            result = self._schedule(period)
+            # The answer does not narrow the search to a course the teacher did not name.
+            result = self._schedule(period, infer_course=False)
             if result.status == "ok":
                 lessons = result.data["lessons"]
                 self.parts.append(
@@ -471,7 +488,11 @@ class _Turn:
         self.reply.sources = [ref for _, ref in numbered]
 
     def _small_talk(self) -> None:
-        history = self.deps.conversations.history(self.cid)
+        # The teacher's messages only: the assistant's replies quote materials and drafts.
+        history = [
+            ChatMessage(role="user", content=text)
+            for text in self.deps.conversations.user_texts(self.cid)
+        ]
         try:
             self.parts.append(compose.small_talk(self.llm, history=history))
         except LLMError as exc:
@@ -485,7 +506,7 @@ class _Turn:
         lessons: list[dict[str, Any]] = []
         if self.plan.schedule != "none" or "lesson_plan" in make:
             period = "next" if self.plan.schedule == "none" else self.plan.schedule
-            schedule = self._schedule(period)
+            schedule = self._schedule(period, infer_course=True)
             lessons = schedule.data.get("lessons", []) if schedule.status == "ok" else []
         query = self.plan.search or (lessons[0]["topic"] if lessons else self.question)
         hits: list[SectionHit] = []
@@ -520,7 +541,9 @@ class _Turn:
                 go_on = self._assignment(course, hits, base, lesson, query)
             if not go_on:
                 break
-        if self.plan.publish and self.saved:
+        # Publish only if every kind asked for was saved: else the current draft may be
+        # another one than the teacher asked to publish.
+        if self.plan.publish and set(make) <= self.saved_kinds:
             self._publish()
         if self.draft_sources:
             self.reply.sources = self.draft_sources
@@ -673,7 +696,7 @@ class _Turn:
         )
         if draft.kind == DraftKind.ASSIGNMENT and current.deadline is None:
             self.parts.append(render.DEADLINE_MISSING)
-        self.saved = True
+        self.saved_kinds.add(kind)
         seen = {source.anchor for source in self.draft_sources}
         for source in result.sources:
             if source.anchor not in seen:

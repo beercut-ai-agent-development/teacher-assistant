@@ -4,7 +4,7 @@ from datetime import datetime
 from app.agent import render
 from app.agent.compose import ADDITION_SYSTEM, ANSWER_SYSTEM, REVISION_SYSTEM, SMALL_TALK_SYSTEM
 from app.agent.drafting import numbered_lines
-from app.agent.orchestrator import DEADLINE_NOTICES, Agent
+from app.agent.orchestrator import Agent
 from app.agent.reply import TIME_LIMIT_TEXT
 from app.agent.tools import build_registry
 from app.clock import TZ
@@ -516,11 +516,11 @@ def test_deadline_notice_is_appended(deps):  # I5
     draft = current_draft(deps, cid)
     agent, _ = make_agent([plan(deadline="06.12.2026 18:00"), plan(deadline="10.12.2026 18:00")])
     defaulted = ask(agent, deps, cid, "Срок 06.12.2026")
-    assert defaulted.text.endswith(DEADLINE_NOTICES["deadline_time_defaulted"])
+    assert defaulted.text.endswith(render.DEADLINE_NOTICES["deadline_time_defaulted"])
     saved = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
     assert saved.deadline.isoformat() == "2026-12-06T23:59:00+09:00"
     ignored = ask(agent, deps, cid, "Перенеси срок")
-    assert ignored.text.endswith(DEADLINE_NOTICES["deadline_ignored"])
+    assert ignored.text.endswith(render.DEADLINE_NOTICES["deadline_ignored"])
 
 
 def test_negated_publish_request_cannot_prepare_preview(deps):  # F1
@@ -792,7 +792,8 @@ def test_creation_with_a_cue_still_creates(deps):
 
 
 def test_publish_without_a_draft_never_creates_one(deps):
-    agent, _ = make_agent([plan(make=["announcement"], publish=True)])
+    # With no draft an echoed `make` is kept now (spec 3.5); a bare publish has none.
+    agent, _ = make_agent([plan(publish=True)])
     reply = ask(agent, deps, deps.conversations.create(TEACHER), "Опубликуй")
     assert [(s.tool, s.status, s.detail_code) for s in reply.trace] == [
         ("prepare_publication", "invalid", "draft_required")
@@ -1088,3 +1089,121 @@ def test_replacement_with_a_publish_request_keeps_the_command_out_of_the_draft(d
     assert "join4.sql" in body and "practice4.sql" not in body
     assert "опубликуй" not in body.lower()
     assert reply.preview is not None and reply.preview.body == body
+
+
+# --- final review fixes -----------------------------------------------------------------------
+
+MOVE_TEXT = "Опубликуй объявление для ИС-21: пара переносится в А-101"
+MOVE_SCRIPT = [
+    plan(make=["announcement"], publish=True, group="ИС-21"),
+    said("Уважаемые студенты! Пара переносится в аудиторию А-101."),
+]
+
+
+def test_natural_course_reply_resumes_the_pending_plan(deps):  # F1
+    agent, llm, cid, _ = clarification(deps, [said("Нужно сдать CSV-файл [1].")])
+    reply = ask(agent, deps, cid, "Курс Анализ данных, пожалуйста")
+    assert len(llm.calls) == 2 and llm.calls[1][0][0].content == ANSWER_SYSTEM
+    assert [s.anchor for s in reply.sources] == ["da/praktikum#tema-4-sql-join"]
+
+
+def test_publishing_a_new_announcement_over_a_current_assignment(deps):  # F2
+    cid = deps.conversations.create(TEACHER)
+    assignment = current_draft(deps, cid)
+    agent, _ = make_agent(list(MOVE_SCRIPT))
+    reply = ask(agent, deps, cid, MOVE_TEXT)
+    assert steps(reply) == [("save_draft", "ok"), ("prepare_publication", "ok")]
+    assert kinds(deps) == ["assignment", "announcement"]
+    assert reply.preview.draft_id == reply.draft_id != assignment.id
+    assert deps.drafts.get(draft_id=assignment.id, teacher_id=TEACHER).current.version == 1
+
+
+def test_publishing_a_new_announcement_without_a_draft(deps):  # F2
+    agent, _ = make_agent(list(MOVE_SCRIPT))
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), MOVE_TEXT)
+    assert steps(reply) == [("save_draft", "ok"), ("prepare_publication", "ok")]
+    assert kinds(deps) == ["announcement"]
+
+
+def test_deadline_from_an_earlier_message_is_not_saved(deps):  # F3
+    agent, _ = make_agent(
+        [
+            *s3_script(),
+            plan(deadline="06.12.2026 18:00"),
+            plan(make=["announcement"], group="ИС-21"),
+            said("Уважаемые студенты! Практика 4 декабря пройдёт в аудитории А-101."),
+            plan(make=["assignment"], search="JOIN", group="ИС-21", deadline="06.12.2026 18:00"),
+            said(SUGGESTION),
+        ]
+    )
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, S3_TEXT)
+    ask(agent, deps, cid, "Срок сдачи 06.12.2026 в 18:00")
+    ask(agent, deps, cid, ANNOUNCEMENT_TEXT)
+    reply = ask(agent, deps, cid, "Подготовь задание по JOIN для ИС-21")
+    saved = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER)
+    assert saved.kind == DraftKind.ASSIGNMENT and saved.current.deadline is None
+    assert render.DEADLINE_NOTICES["deadline_ignored"] in reply.text
+    assert render.DEADLINE_MISSING in reply.text
+
+
+def test_deadline_not_in_the_message_ends_the_turn_with_a_notice(deps):  # F3
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, llm = make_agent([plan(deadline="04.12.2026 18:00")])
+    reply = ask(agent, deps, cid, "Поставь срок в пятницу в 18:00")
+    assert reply.text == render.DEADLINE_NOTICES["deadline_ignored"]
+    assert reply.trace == [] and len(llm.calls) == 1
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+def test_answer_does_not_take_the_course_from_the_schedule(deps):  # F5
+    agent, llm = make_agent([plan(schedule="next", search="что сдавать JOIN")])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, "Что сдавать по JOIN?")
+    assert steps(reply) == [("get_schedule", "ok"), ("search_course", "needs_clarification")]
+    assert reply.text.endswith(render.clarify_course(COURSES)) and len(llm.calls) == 1
+    assert "pending_plan" in deps.conversations.get_state(cid)
+
+
+def test_no_preview_after_a_partly_failed_creation(deps):  # F6
+    agent, _ = make_agent(
+        [
+            plan(
+                make=["lesson_plan", "announcement"],
+                publish=True,
+                group="ИС-21",
+                schedule="next",
+                search="JOIN",
+            ),
+            lesson_fields(),
+            said("Практика пройдёт 05.12.2026."),
+        ]
+    )
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create(TEACHER),
+        "Подготовь план занятия и объявление для ИС-21 и опубликуй",
+    )
+    assert kinds(deps) == ["lesson_plan"]
+    assert "prepare_publication" not in [s.tool for s in reply.trace] and reply.preview is None
+    assert render.DATE_GUARD_DRAFT.format(dates="05.12.2026") in reply.text
+
+
+def test_small_talk_never_sees_the_assistant_replies(deps):  # F8
+    agent, llm = make_agent(
+        [
+            plan(search="JOIN", group="ИС-21"),
+            said("Нужно написать два запроса к базе shop [1]."),
+            plan(),
+            said("Пожалуйста."),
+        ]
+    )
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, "Что сдавать по JOIN для ИС-21?")
+    ask(agent, deps, cid, "Спасибо")
+    request = llm.calls[3][0]
+    assert request[0].content == SMALL_TALK_SYSTEM
+    assert [m.role for m in request[1:]] == ["user", "user"]
+    assert not any("shop" in m.content or "Источники" in m.content for m in request)

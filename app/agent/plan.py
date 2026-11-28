@@ -128,7 +128,10 @@ _CREATION_CUES = (
     "придума",
     "разработ",
     "наброса",
+    "сформир",
 )
+# Past tense and participles of a cue verb («подготовил», «создано») are not a request.
+_NOT_A_REQUEST_ENDINGS = ("л", "ла", "ло", "ли", "н", "на", "но", "ны")
 _ADDITION_CUES = ("добав", "допиш", "дополн", "припиш", "впиш", "включи")
 _WORD = re.compile(r"\w+")
 # A request «замени X на Y» in the teacher's words (spec 3.5), parsed step by step.
@@ -140,13 +143,14 @@ _REPLACE_VERB = re.compile(
 _QUOTE_PAIRS = {"«": "»", "“": "”", '"': '"', "'": "'", "`": "`"}
 _NA = re.compile(r"\s+на\s+", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!;](?=\s|$)|\n")
+_COMMAND_LINK = r"(?:а\s+потом|и\s+потом|и\s+затем|затем|потом|и)"
 _COMMAND_TAIL = re.compile(
-    r",?\s+(?:а\s+потом|и|затем|потом)\s+"
+    rf"(?:\s+{_COMMAND_LINK}\s+|\s*,\s+(?:{_COMMAND_LINK}\s+)?)"
     r"(?:опублик|публик|размест|выложи|постав|сохран|отправ|подготов|покаж)\w*.*$",
     re.IGNORECASE | re.DOTALL,
 )
 
-_PREVIOUS_LIMIT = 4
+PREVIOUS_LIMIT = 4  # earlier teacher messages the planner sees
 _PREVIOUS_CHARS = 300
 
 
@@ -184,7 +188,7 @@ def build_planner_messages(context: PlannerContext, text: str) -> list[ChatMessa
         _courses_line(context.courses),
         _draft_line(context.draft),
     ]
-    previous = list(context.previous)[-_PREVIOUS_LIMIT:]
+    previous = list(context.previous)[-PREVIOUS_LIMIT:]
     if previous:
         lines.append("Предыдущие сообщения преподавателя (уже выполнены, не планируй их заново):")
         lines.extend(f"- {message[:_PREVIOUS_CHARS]}" for message in previous)
@@ -258,10 +262,18 @@ def ground_plan(plan: TurnPlan, texts: Sequence[str]) -> TurnPlan:
     return plan.model_copy(update={"course": course, "group": group})
 
 
+_COURSE_REPLY_FILLERS = frozenset(
+    stem_tokens(
+        "курс пожалуйста давай конечно выбираю вариант ну про да"
+        " хочу нужен возьми пусть будет тогда"
+    )
+)
+
+
 def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str] | None:
-    """The course a clarification reply names, if it names exactly one course and nothing else."""
+    """The course a clarification reply names, if it names one course and asks nothing else."""
     folded = text.strip().casefold()
-    stems = set(stem_tokens(text))
+    stems = set(stem_tokens(text)) - _COURSE_REPLY_FILLERS
     matches = [
         course
         for course in courses
@@ -271,9 +283,22 @@ def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str]
     return matches[0] if len(matches) == 1 else None
 
 
+def _is_creation_request(word: str, following: str) -> bool:
+    return (
+        word.startswith(_CREATION_CUES)
+        and not word.endswith(_NOT_A_REQUEST_ENDINGS)
+        and "нн" not in word
+        and not following.startswith(("срок", "дедлайн"))  # «Сделай срок …» sets a deadline
+    )
+
+
 def asks_to_create(text: str) -> bool:
-    """Whether the message itself asks to make something: a word starts with a creation cue."""
-    return any(word.startswith(_CREATION_CUES) for word in _WORD.findall(text.lower()))
+    """Whether the message itself asks to make something (spec 3.5)."""
+    words = _WORD.findall(text.lower())
+    return any(
+        _is_creation_request(word, words[index + 1] if index + 1 < len(words) else "")
+        for index, word in enumerate(words)
+    )
 
 
 def asks_to_add(text: str) -> bool:

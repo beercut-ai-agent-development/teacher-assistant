@@ -13,6 +13,15 @@ from app.clock import TZ
 from app.drafts import DraftKind
 from app.sources.materials import Section, SectionHit, SourceRef
 
+# Appended by the server, so the teacher sees what happened to a deadline.
+DEADLINE_NOTICES = {
+    "deadline_time_defaulted": "Время срока в вашем сообщении не найдено, поэтому поставлено "
+    "23:59. Проверьте срок.",
+    "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
+    "Укажите его явно, например: 06.12.2026 18:00.",
+}
+FALLBACK_SECTIONS = 3  # sections shown without the model's retelling
+
 SCHEDULE_UNAVAILABLE = "Расписание сейчас недоступно. Повторите запрос позже."
 MATERIALS_UNAVAILABLE = "Материалы курсов сейчас недоступны. Повторите запрос позже."
 DEADLINE_ABSENT = (
@@ -151,7 +160,7 @@ def sections_fallback(
     note: str,
     sections: Sequence[SectionHit | Section],
     *,
-    limit: int = 3,
+    limit: int = FALLBACK_SECTIONS,
     text_limit: int = 400,
 ) -> str:
     entries = [
@@ -204,9 +213,9 @@ def unknown_group_text(groups: Sequence[str]) -> str:
 def tool_problem(result: ToolResult) -> str:
     code = result.detail_code or result.status
     if code == "unknown_course":
-        return unknown_course_text(result.data["courses"])
+        return unknown_course_text(result.data.get("courses", []))
     if code == "unknown_group":
-        return unknown_group_text(result.data["groups"])
+        return unknown_group_text(result.data.get("groups", []))
     if code == "already_published":
         return f"Эта версия уже опубликована. Запись {result.data['publication_id']}."
     if code in _TOOL_PROBLEMS:

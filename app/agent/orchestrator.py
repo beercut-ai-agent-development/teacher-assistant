@@ -27,13 +27,6 @@ UNAWAITED_CONFIRMATION_TEXT = (
     "Подтверждение не принято: после предпросмотра был другой запрос. "
     "Запросите публикацию заново, чтобы увидеть актуальную версию."
 )
-# Appended by the server, so the teacher sees what happened to a deadline the turn saved.
-DEADLINE_NOTICES = {
-    "deadline_time_defaulted": "Время срока в вашем сообщении не найдено, поэтому поставлено "
-    "23:59. Проверьте срок.",
-    "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
-    "Укажите его явно, например: 06.12.2026 18:00.",
-}
 
 
 def _preview_block(preview: PublicationPreview) -> str:
@@ -144,7 +137,7 @@ class Agent:
         deps: AgentDeps, teacher_id: str, reply: AgentReply, preview_id: str | None
     ) -> None:
         codes = {step.detail_code for step in reply.trace}
-        notices = [text for code, text in DEADLINE_NOTICES.items() if code in codes]
+        notices = [text for code, text in render.DEADLINE_NOTICES.items() if code in codes]
         # A turn without a new preview withdraws the pending confirmation question.
         deps.conversations.update_state(reply.conversation_id, awaiting_preview_id=preview_id)
         block = None

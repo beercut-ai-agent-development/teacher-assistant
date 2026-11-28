@@ -293,3 +293,13 @@ def test_replace_line_out_of_range_is_none():
     assert replace_line(BODY, 0, "") is None
     assert replace_line(BODY, -1, "x") is None
     assert replace_line(BODY, len(numbered_lines(BODY)) + 1, "x") is None
+
+
+def test_replace_text_respects_word_boundaries():
+    assert replace_text("Шкала 6 + 4, файл practice6.sql, до 16:00", "6", "7") == (
+        "Шкала 7 + 4, файл practice6.sql, до 16:00"
+    )
+    assert replace_text("Файл `practice4.sql`.", "practice4.sql", "join4.sql") == (
+        "Файл `join4.sql`."
+    )
+    assert replace_text("Напишите «два» запроса.", "«два»", "«три»") == "Напишите «три» запроса."

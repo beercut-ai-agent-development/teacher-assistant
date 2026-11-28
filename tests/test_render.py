@@ -322,3 +322,12 @@ def test_constants_of_the_table():
         "Модель добавила в предложения дату, которой нет в материалах,"
         " поэтому задание сохранено без предложений."
     )
+
+
+def test_tool_problem_without_data_lists_nothing():
+    assert render.tool_problem(ToolResult(status="invalid", detail_code="unknown_group")) == (
+        "Группа не найдена. Доступные группы: ."
+    )
+    assert render.tool_problem(ToolResult(status="invalid", detail_code="unknown_course")) == (
+        "Курс не найден. Доступные курсы: ."
+    )

@@ -246,14 +246,27 @@ def insert_addition(body: str, text: str) -> str:
     return _tidy(f"{body[:index]}{text}\n\n{body[index:]}")
 
 
+def _bounded(old: str, core: str) -> re.Pattern[str]:
+    """`core` with word boundaries where `old` starts or ends with a letter or digit."""
+    head = r"(?<!\w)" if re.match(r"\w", old) else ""
+    tail = r"(?!\w)" if re.search(r"\w$", old) else ""
+    return re.compile(f"{head}{core}{tail}")
+
+
 def replace_text(body: str, old: str, new: str) -> str | None:
-    """Every occurrence of `old` replaced, exact or across whitespace; None if there is none."""
-    if old in body:
-        return _tidy(body.replace(old, new))
-    pattern = re.compile(r"\s+".join(re.escape(word) for word in old.split()))
-    if not old.split() or pattern.search(body) is None:
+    """Every occurrence of `old` replaced, exact or across whitespace; None if there is none.
+
+    A letter or digit at an edge of `old` needs a word boundary there: «6» is not replaced
+    inside «16:00» or «practice6.sql».
+    """
+    words = old.split()
+    if not words:
         return None
-    return _tidy(pattern.sub(lambda _: new, body))
+    for core in (re.escape(old), r"\s+".join(re.escape(word) for word in words)):
+        pattern = _bounded(old, core)
+        if pattern.search(body):
+            return _tidy(pattern.sub(lambda _: new, body))
+    return None
 
 
 def numbered_lines(body: str) -> list[str]:

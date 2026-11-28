@@ -102,14 +102,19 @@ def _sections_block(
     sections: Sequence[Section | SectionHit],
     lessons_header: str = "",
     lessons: Sequence[dict[str, Any]] = (),
+    *,
+    head: str = "",
 ) -> str:
-    """One `<data>` block: the lessons under their header (if any), then the numbered sections."""
+    """One `<data>` block: `head` and the lessons under their header (if any), then the
+    numbered sections."""
     entries = [
         f"[{number}] {section.document_title} — {section.section_title}\n{section.text}"
         for number, section in enumerate(sections, start=1)
     ]
     if lessons:
         entries.insert(0, "\n".join([lessons_header, *(lesson_line(item) for item in lessons)]))
+    if head:
+        entries.insert(0, head)
     return wrap_untrusted("\n\n".join(entries))
 
 
@@ -118,8 +123,10 @@ def _request(system: str, user: str) -> list[ChatMessage]:
 
 
 def _text(llm: LLMClient, messages: list[ChatMessage], max_tokens: int) -> str:
-    content = (llm.complete(messages, max_tokens=max_tokens).content or "").strip()
-    if not content:
+    """The model's text; an empty or cut-off reply is never saved or shown."""
+    response = llm.complete(messages, max_tokens=max_tokens)
+    content = (response.content or "").strip()
+    if not content or response.truncated:
         raise LLMError("bad_response")
     return content
 
@@ -192,7 +199,8 @@ def lesson_plan_fields(
 
 def suggestions(llm: LLMClient, *, title: str, sections: Sequence[Section]) -> str:
     """Two or three additions to an assignment whose requirements come from the sections."""
-    user = f"Тема: {title}\n{_sections_block(sections)}"
+    # The title is the document's own, so it stays inside the data block too.
+    user = _sections_block(sections, head=f"Тема: {title}")
     return _text(llm, _request(SUGGESTIONS_SYSTEM, user), 400)
 
 
@@ -260,10 +268,14 @@ def revision(
 
 
 def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage]) -> str:
-    """A short reply with no source data: the last messages of the dialogue only."""
+    """A short reply with no source data: the teacher's last messages only.
+
+    The assistant's replies are left out: they quote materials and drafts.
+    """
+    teacher = [message for message in history if message.role == "user"]
     recent = [
         message.model_copy(update={"content": message.content[:_HISTORY_CHARS]})
-        for message in list(history)[-_HISTORY_LIMIT:]
+        for message in teacher[-_HISTORY_LIMIT:]
     ]
     messages = [ChatMessage(role="system", content=SMALL_TALK_SYSTEM), *recent]
     return _text(llm, messages, 300)
