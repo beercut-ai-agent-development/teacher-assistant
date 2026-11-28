@@ -1515,17 +1515,23 @@ def test_review_of_a_partial_submission(deps):  # S10
     ((draft_id, kind),) = drafts_of(deps)
     assert kind == "feedback" and reply.draft_id == draft_id == reply.review.draft_id
     body = feedback_of(deps, reply).body
-    for part in (
-        "Работа: practice4-partial.sql",
-        "Задание: Практика 4. Соединения таблиц (JOIN)",
-        "1. INNER JOIN — 3 из 3. Найдено: INNER JOIN customers AS c ON c.id = o.customer_id",
-        "2. LEFT JOIN — 0 из 3. Не найдено. ",
-        "3. Сравнение результатов — 0 из 4. Не найдено. ",
-        "Предложенные баллы: 3 из 10.",
-        f"Комментарий для студента\n{COMMENT}",
-        "Источник критериев: Практика 4. Соединения таблиц (JOIN) — Критерии и шкала",
-    ):
-        assert part in body
+    assert body == (
+        "Работа: practice4-partial.sql\n"
+        "Задание: Практика 4. Соединения таблиц (JOIN)\n"
+        "\n"
+        "Критерии\n"
+        "1. INNER JOIN — 3 из 3. Найдено: INNER JOIN customers AS c ON c.id = o.customer_id\n"
+        "2. LEFT JOIN — 0 из 3. Не найдено. Начните запрос с customers и присоедините orders"
+        " через LEFT JOIN.\n"
+        "3. Сравнение результатов — 0 из 4. Не найдено. Добавьте в конце файла комментарий:"
+        " сравните результаты двух запросов и объясните, почему LEFT JOIN сохраняет клиентов"
+        " без заказов.\n"
+        "Предложенные баллы: 3 из 10.\n"
+        "\n"
+        f"Комментарий для студента\n{COMMENT}\n"
+        "\n"
+        "Источник критериев: Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
+    )
     review = reply.review
     assert (review.points, review.maximum) == (3, 10)
     assert [(c.criterion, c.points, c.found) for c in review.criteria] == [
@@ -1615,7 +1621,7 @@ def test_an_unrelated_turn_drops_the_pending_review(deps):
     assert "pending_submission_id" not in deps.conversations.get_state(cid)
 
 
-def test_another_teachers_submission_is_not_found(deps):
+def test_another_teachers_submission_is_not_found(deps):  # Review Focus 3
     foreign = submit(deps, teacher_id="teacher-guest")
     agent, llm = make_agent([s10_plan(), said(COMMENT)])
     cid = deps.conversations.create(TEACHER)
@@ -1632,7 +1638,7 @@ def test_work_that_is_not_sql(deps):
     assert "pending_submission_id" not in deps.conversations.get_state(cid)
 
 
-def test_model_failure_saves_the_review_without_a_comment(deps):  # Review Focus 4
+def test_model_failure_saves_the_review_without_a_comment(deps):
     reply, _, _ = review_turn(deps, [s10_plan(), LLMError("timeout")])
     assert reply.status == "llm_unavailable" and reply.review.points == 3
     assert "Комментарий для студента" not in feedback_of(deps, reply).body
@@ -1640,9 +1646,14 @@ def test_model_failure_saves_the_review_without_a_comment(deps):  # Review Focus
 
 
 @pytest.mark.parametrize(
-    "comment", ["Работа на 3 балла из 10. Добавьте LEFT JOIN.", "Пересдайте до 20.12.2026."]
+    "comment",
+    [
+        "Работа на 3 балла из 10. Добавьте LEFT JOIN.",
+        "Пока 3 из 10: добавьте LEFT JOIN.",
+        "Пересдайте до 20.12.2026.",
+    ],
 )
-def test_comment_with_points_or_a_date_is_dropped(deps, comment):  # Review Focus 3
+def test_comment_with_points_or_a_date_is_dropped(deps, comment):  # Review Focus 1
     reply, _, _ = review_turn(deps, [s10_plan(), said(comment)])
     body = feedback_of(deps, reply).body
     assert comment not in body and "Комментарий для студента" not in body
@@ -1650,10 +1661,48 @@ def test_comment_with_points_or_a_date_is_dropped(deps, comment):  # Review Focu
     assert reply.text.endswith(render.REVIEW_COMMENT_REJECTED)
 
 
-def test_offline_model_reviews_a_work(deps):
+def test_offline_model_reviews_a_work(deps):  # Review Focus 4
     agent = offline_agent()
     cid = deps.conversations.create(TEACHER)
     reply = ask(agent, deps, cid, S10_TEXT, submission_id=submit(deps))
     assert reply.offline is True and reply.review.points == 3
     body = feedback_of(deps, reply).body
     assert f"Комментарий для студента\n{REVIEW_COMMENT}" in body
+
+
+def test_a_pending_review_does_not_hijack_a_later_message(deps):
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(), said("Здравствуйте!")])
+    reply = ask(agent, deps, cid, "Привет")
+    assert reply.text == "Здравствуйте!" and reply.review is None
+    assert drafts_of(deps) == []
+    assert "pending_submission_id" not in deps.conversations.get_state(cid)
+
+
+def test_a_work_attached_to_a_confirmation_waits_for_its_review(deps):
+    agent, _, cid, _ = publish_flow(deps, later_replies=[s10_plan(), said(COMMENT)])
+    work = submit(deps)
+    confirmed = ask(agent, deps, cid, "Подтверждаю", submission_id=work)
+    assert confirmed.publication is not None
+    assert deps.conversations.get_state(cid)["pending_submission_id"] == work
+    reviewed = ask(agent, deps, cid, S10_TEXT)
+    assert reviewed.review.submission_id == work and reviewed.review.points == 3
+
+
+def test_a_confirmation_keeps_an_earlier_pending_review(deps):
+    agent, _, cid, _ = publish_flow(deps)
+    deps.conversations.update_state(cid, pending_submission_id=submit(deps))
+    ask(agent, deps, cid, "Подтверждаю")
+    assert "pending_submission_id" in deps.conversations.get_state(cid)
+
+
+def test_criteria_without_a_scale_are_named(deps):
+    markdown = deps.materials.get_markdown("db", "praktika-4").replace(
+        "- 6 баллов — два запроса: 3 балла за корректный INNER JOIN и 3 балла за корректный"
+        " LEFT JOIN.\n- 4 балла — пояснение: сравнение результатов INNER JOIN и LEFT JOIN.",
+        "- Оценивается корректность запросов и пояснение.",
+    )
+    replace_practice(deps, markdown)
+    reply, _, cid = review_turn(deps, [s10_plan()])
+    assert reply.text == render.REVIEW_NO_SCALE and drafts_of(deps) == []
+    assert "pending_submission_id" in deps.conversations.get_state(cid)

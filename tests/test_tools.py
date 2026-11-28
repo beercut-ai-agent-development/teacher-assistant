@@ -406,7 +406,7 @@ def test_review_is_a_feedback_draft_that_cannot_be_previewed(deps):  # Review Fo
     ]
 
 
-def test_review_of_another_teachers_work_is_not_found(deps):
+def test_review_of_another_teachers_work_is_not_found(deps):  # Review Focus 3
     foreign = deps.submissions.create(teacher_id="teacher-guest", name="w.sql", text=PARTIAL)
     result = build_registry().execute(
         ctx(deps, "Проверь работу"), "review_submission", review_args(deps, foreign.id)
