@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.api.main import create_app
 from app.config import Settings
+from app.llm.client import LLMError
 from tests.helpers import chat, lesson_fields, login, plan, said
 
 S3_TEXT = "Подготовь план занятия и задание по JOIN для ИС-21"
@@ -166,3 +167,27 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
     assert records["total"] == 1
     assert records["publications"][0]["id"] == published["publication"]["id"]
     assert len(llm.calls) == calls + 1
+
+
+def test_offline_setting_serves_chat_without_a_key(tmp_path):  # S1 without the gateway
+    app = create_app(
+        Settings(
+            _env_file=None,
+            db_path=tmp_path / "offline.db",
+            stand_now="2026-12-02T08:00:00+09:00",
+            gigachat_api_key=None,
+            llm_offline=True,
+        )
+    )
+    client = TestClient(app)
+    reply = chat(client, login(client), "Что у меня сегодня?")
+    assert reply["status"] == "ok" and reply["offline"] is True
+    assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
+
+
+def test_fallback_setting_answers_when_the_gateway_fails(api):
+    client, llm = api([LLMError("unavailable")], llm_fallback_offline=True)
+    reply = chat(client, login(client), "Что у меня сегодня?")
+    assert reply["status"] == "ok" and reply["offline"] is True
+    assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
+    assert len(llm.calls) == 1

@@ -35,6 +35,7 @@ class AgentReply(BaseModel):
     draft_id: str | None = None
     preview: PublicationPreview | None = None
     publication: Publication | None = None
+    offline: bool = False  # a model request of the turn was answered by the offline stand-in
 
 
 def llm_unavailable_text(code: str) -> str:

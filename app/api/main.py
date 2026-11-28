@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.offline import FallbackLLM, OfflineLLM
 from app.agent.orchestrator import Agent
 from app.agent.tools import build_registry
 from app.api.deps import REQUEST_ID_HEADER, RequestIdMiddleware
@@ -25,6 +26,15 @@ def _prepare_database(settings: Settings, app: FastAPI) -> None:
         conn.close()
 
 
+def _model_client(settings: Settings, llm: LLMClient | None) -> LLMClient:
+    """The injected client or the gateway, or the offline stand-in, with its optional fallback."""
+    if llm is None:
+        llm = OfflineLLM() if settings.llm_offline else GatewayLLM(settings)
+    if settings.llm_fallback_offline and not isinstance(llm, OfflineLLM):
+        llm = FallbackLLM(llm, OfflineLLM())
+    return llm
+
+
 def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Помощник преподавателя")
@@ -33,7 +43,7 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
     # Startup runs eagerly, so `TestClient(app)` works without a lifespan context.
     _prepare_database(settings, app)
     app.state.agent = Agent(
-        llm=llm or GatewayLLM(settings),
+        llm=_model_client(settings, llm),
         registry=build_registry(),
         constrained=settings.llm_json_schema,
         turn_budget_seconds=settings.agent_turn_budget_seconds,

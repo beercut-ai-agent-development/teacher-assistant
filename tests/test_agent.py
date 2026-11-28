@@ -4,6 +4,7 @@ from datetime import datetime
 from app.agent import render
 from app.agent.compose import ADDITION_SYSTEM, ANSWER_SYSTEM, REVISION_SYSTEM, SMALL_TALK_SYSTEM
 from app.agent.drafting import numbered_lines
+from app.agent.offline import OfflineLLM
 from app.agent.orchestrator import Agent
 from app.agent.reply import TIME_LIMIT_TEXT
 from app.agent.tools import build_registry
@@ -1207,3 +1208,34 @@ def test_small_talk_never_sees_the_assistant_replies(deps):  # F8
     assert request[0].content == SMALL_TALK_SYSTEM
     assert [m.role for m in request[1:]] == ["user", "user"]
     assert not any("shop" in m.content or "Источники" in m.content for m in request)
+
+
+# --- the offline stand-in ---------------------------------------------------------------------
+
+
+def offline_agent():
+    return Agent(llm=OfflineLLM(), registry=build_registry())
+
+
+def test_offline_turn_is_marked_and_explained(deps):
+    reply = ask(
+        offline_agent(),
+        deps,
+        deps.conversations.create(TEACHER),
+        "Что сдавать по JOIN в курсе Анализ данных?",
+    )
+    assert reply.status == "ok" and reply.offline is True
+    assert reply.text.endswith(render.OFFLINE_NOTE)
+    assert [s.anchor for s in reply.sources] == ["da/praktikum#tema-4-sql-join"]
+
+
+def test_schedule_turn_offline_has_the_note_too(deps):
+    reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
+    assert reply.status == "ok" and reply.offline is True
+    assert reply.text == f"{SCHEDULE_TODAY}\n\n{render.OFFLINE_NOTE}"
+
+
+def test_online_turn_is_not_marked(deps):
+    agent, _ = make_agent([plan(schedule="today")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
+    assert reply.offline is False and render.OFFLINE_NOTE not in reply.text
