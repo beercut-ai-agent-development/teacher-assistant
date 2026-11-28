@@ -239,3 +239,38 @@ def test_edit_finds_a_fragment_despite_whitespace_differences():
 
 def test_edit_of_a_missing_fragment_is_none():
     assert apply_edit("Текст черновика.", DraftEdit(find="Другой текст", text="x")) is None
+
+
+SUGGESTIONS_HEADER = (
+    "Предложения преподавателю (нет в материалах курса, проверьте перед публикацией)"
+)
+
+
+def test_addition_goes_before_the_suggestions_block(deps):
+    body = drafting.assignment_body(_db_requirements(deps), "- Проверьте клиента без заказов.")
+    edited = apply_edit(body, DraftEdit(text="Файл назовите по фамилии."))
+    head, tail = body.split(SUGGESTIONS_HEADER)
+    assert edited == f"{head}Файл назовите по фамилии.\n\n{SUGGESTIONS_HEADER}{tail}"
+
+
+def test_addition_is_appended_when_there_are_no_suggestions(deps):
+    body = drafting.assignment_body(_db_requirements(deps), None)
+    edited = apply_edit(body, DraftEdit(text="Файл назовите по фамилии."))
+    assert edited == f"{body}\n\nФайл назовите по фамилии."
+
+
+CRITERIA_BODY = "Критерии и шкала\nМаксимум — 10 баллов.\nИсточник: Практика 4 — Критерии и шкала"
+
+
+def test_edit_replaces_the_closest_line_when_the_quote_has_a_typo():
+    edit = DraftEdit(find="Источник: Практика 4 — Критрии и шкала", text="Источник: методичка")
+    assert apply_edit(CRITERIA_BODY, edit) == (
+        "Критерии и шкала\nМаксимум — 10 баллов.\nИсточник: методичка"
+    )
+
+
+def test_closest_line_is_not_used_for_a_multi_line_or_distant_quote():
+    multi = DraftEdit(find="Критрии и шкала\nМаксимум — 10 балов.", text="x")
+    distant = DraftEdit(find="Совсем другая строка про форматы", text="x")
+    assert apply_edit(CRITERIA_BODY, multi) is None
+    assert apply_edit(CRITERIA_BODY, distant) is None

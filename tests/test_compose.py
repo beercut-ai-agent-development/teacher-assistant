@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from app.agent.compose import (
+    ADDITION_SYSTEM,
     ANNOUNCEMENT_SYSTEM,
     ANSWER_SYSTEM,
     EDIT_REPAIR_PROMPT,
@@ -14,6 +15,7 @@ from app.agent.compose import (
     REVISION_SYSTEM,
     SMALL_TALK_SYSTEM,
     SUGGESTIONS_SYSTEM,
+    addition,
     announcement,
     answer,
     cited_numbers,
@@ -148,9 +150,10 @@ def test_sections_cannot_close_the_data_block():
         lambda llm: announcement(
             llm, request="Принесите ноутбуки", course_title="Базы данных", group="ИС-21"
         ),
+        lambda llm: addition(llm, request="Добавь пункт", body="Текст черновика."),
         lambda llm: small_talk(llm, history=[ChatMessage(role="user", content="Привет")]),
     ],
-    ids=["answer", "suggestions", "announcement", "small_talk"],
+    ids=["answer", "suggestions", "announcement", "addition", "small_talk"],
 )
 def test_empty_reply_is_bad_response(call):
     with pytest.raises(LLMError) as error:
@@ -261,6 +264,24 @@ def test_announcement_request():
 
 
 EDIT_REPLY = '{"find":"","text":"Файл назовите по фамилии."}'
+
+
+def test_addition_request():
+    llm = scripted("  Файл назовите по фамилии.  ")
+    fragment = addition(llm, request="Добавь про имя файла", body="Текущий текст черновика.")
+    assert fragment == "Файл назовите по фамилии."
+    system, user = system_and_user(llm)
+    assert system == ADDITION_SYSTEM
+    assert_in_order(
+        user,
+        [
+            "Просьба преподавателя: Добавь про имя файла",
+            "<data>",
+            "Текущий текст черновика.",
+            "</data>",
+        ],
+    )
+    assert llm.response_formats == [None]
 
 
 def test_revision_request_and_result():

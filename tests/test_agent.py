@@ -2,13 +2,14 @@ import json
 from datetime import datetime
 
 from app.agent import render
-from app.agent.compose import ANSWER_SYSTEM, SMALL_TALK_SYSTEM
-from app.agent.orchestrator import DEADLINE_NOTICES
-from app.agent.turn import TIME_LIMIT_TEXT
+from app.agent.compose import ADDITION_SYSTEM, ANSWER_SYSTEM, REVISION_SYSTEM, SMALL_TALK_SYSTEM
+from app.agent.orchestrator import DEADLINE_NOTICES, Agent
+from app.agent.reply import TIME_LIMIT_TEXT
+from app.agent.tools import build_registry
 from app.clock import TZ
 from app.demo.flags import set_demo_flag
 from app.drafts import DraftKind
-from app.llm.client import LLMError
+from app.llm.client import LLMError, ScriptedLLM
 from app.sources.schedule import SourceUnavailable
 from tests.helpers import ask, lesson_fields, make_agent, plan, said
 
@@ -474,9 +475,7 @@ def test_deadline_and_publication_of_the_current_draft(deps):  # S5, S7
 
 
 def test_edit_creates_a_new_version_and_old_confirmation_is_stale(deps):  # S6
-    agent, _, cid, _ = deadline_and_preview(
-        deps, [plan(edit=True), said(edit_reply(text="Новый текст задания"))]
-    )
+    agent, _, cid, _ = deadline_and_preview(deps, [plan(edit=True), said("Новый текст задания")])
     assert "отменена" in ask(agent, deps, cid, "Отмена").text
     edited = ask(agent, deps, cid, "Измени текст: добавь требование назвать файл по фамилии")
     assert steps(edited) == [("update_draft", "ok")]
@@ -815,7 +814,7 @@ def test_echoed_deadline_is_not_an_update(deps):
 def test_edit_appends_the_fragment_and_keeps_the_rest_verbatim(deps):
     cid = deps.conversations.create(TEACHER)
     draft = current_draft(deps, cid)
-    agent, _ = make_agent([plan(edit=True), said(edit_reply(text="Файл назовите по фамилии."))])
+    agent, _ = make_agent([plan(edit=True), said("Файл назовите по фамилии.")])
     reply = ask(agent, deps, cid, "Добавь требование назвать файл по фамилии")
     current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
     assert current.body == "Два запроса\n\nФайл назовите по фамилии."
@@ -855,9 +854,7 @@ def test_edit_fragment_not_found_changes_nothing(deps):
 def test_edit_with_an_invented_date_changes_nothing(deps):  # Review Focus 3
     cid = deps.conversations.create(TEACHER)
     draft = current_draft(deps, cid)
-    agent, _ = make_agent(
-        [plan(edit=True, publish=True), said(edit_reply(text="Сдать до 20.12.2026."))]
-    )
+    agent, _ = make_agent([plan(edit=True, publish=True), said("Сдать до 20.12.2026.")])
     reply = ask(agent, deps, cid, "Добавь срок в текст и опубликуй")
     assert reply.text == render.DATE_GUARD_DRAFT.format(dates="20.12.2026")
     assert reply.trace == [] and reply.preview is None
@@ -913,24 +910,23 @@ def test_materials_outage_while_reading_the_base_document_is_reported(deps, monk
 
 
 def test_lesson_plan_uses_a_lesson_of_the_drafts_course(deps):  # M4
+    # The week has lessons of both courses; only the search settles the course (da).
     agent, _ = make_agent(
-        [
-            plan(schedule="week", search="JOIN", course="Анализ данных", make=["lesson_plan"]),
-            lesson_fields(),
-        ]
+        [plan(schedule="week", search="CSV", make=["lesson_plan"]), lesson_fields()]
     )
     reply = ask(
-        agent,
-        deps,
-        deps.conversations.create(TEACHER),
-        "Подготовь план занятия по JOIN на неделю, курс Анализ данных",
+        agent, deps, deps.conversations.create(TEACHER), "Подготовь план занятия про CSV на неделю"
     )
+    schedule = reply.trace[0]
+    assert (schedule.tool, schedule.status) == ("get_schedule", "ok")
+    assert [s.tool for s in reply.trace] == ["get_schedule", "search_course", "save_draft"]
     draft = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER)
     assert (draft.kind, draft.course_id, draft.current.group_id) == (
         DraftKind.LESSON_PLAN,
         "da",
         "ПИ-22",
     )
+    assert "Б-204" in draft.current.body
 
 
 def test_lesson_plan_with_an_invented_date_is_not_saved(deps):  # M5
@@ -952,3 +948,103 @@ def test_sources_have_no_anchor_twice(deps):  # M6
     assert len(anchors) > 3 and len(set(anchors)) == len(anchors)
     listed = reply.text.split("\n\n")[-1].splitlines()[1:]
     assert len(listed) == len(anchors)
+
+
+def test_one_save_with_a_repeated_anchor_lists_it_once(deps):  # M6, unit level
+    registry = build_registry()
+    execute = registry.execute
+
+    def repeating(ctx, name, arguments):
+        result = execute(ctx, name, arguments)
+        if name == "save_draft":
+            result = result.model_copy(update={"sources": result.sources * 2})
+        return result
+
+    registry.execute = repeating
+    agent = Agent(
+        llm=ScriptedLLM(
+            [plan(search="JOIN", group="ИС-21", make=["assignment"]), said(SUGGESTION)]
+        ),
+        registry=registry,
+    )
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Подготовь задание по JOIN, ИС-21")
+    anchors = [s.anchor for s in reply.sources]
+    assert len(anchors) == 3 and len(set(anchors)) == 3
+
+
+# --- fix round 1: additions, replacements, echoed deadlines -----------------------------------
+
+ADD_TEXT = "Измени текст задания: добавь требование назвать файл по фамилии"
+HEADER = "Предложения преподавателю (нет в материалах курса, проверьте перед публикацией)"
+
+
+def test_addition_is_inserted_by_the_server(deps):
+    agent, llm = make_agent(
+        [*s3_script(), plan(edit=True), said("Файл назовите по своей фамилии.")]
+    )
+    cid = deps.conversations.create(TEACHER)
+    made = ask(agent, deps, cid, S3_TEXT)
+    old = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current
+    calls = len(llm.calls)
+    reply = ask(agent, deps, cid, ADD_TEXT)
+    assert llm.calls[calls + 1][0][0].content == ADDITION_SYSTEM
+    assert steps(reply) == [("update_draft", "ok")]
+    new = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current
+    assert new.version == old.version + 1
+    assert f"Файл назовите по своей фамилии.\n\n{HEADER}" in new.body
+    new_lines = new.body.splitlines()
+    assert all(line in new_lines for line in old.body.splitlines())
+    head, tail = old.body.split(HEADER)
+    assert new.body == f"{head}Файл назовите по своей фамилии.\n\n{HEADER}{tail}"
+
+
+def test_replacement_goes_through_revision(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body="Напишите два запроса.\nКонец.")
+    agent, llm = make_agent(
+        [
+            plan(edit=True),
+            said(edit_reply(find="Напишите два запроса.", text="Напишите три запроса.")),
+            plan(edit=True),
+            said(edit_reply(find="Строки, которой нет в черновике", text="x")),
+        ]
+    )
+    ask(agent, deps, cid, "Замени в задании слово «два» на «три»")
+    assert llm.calls[1][0][0].content == REVISION_SYSTEM
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body == "Напишите три запроса.\nКонец." and current.version == 2
+    missing = ask(agent, deps, cid, "Замени в задании последнюю строку")
+    assert missing.text == render.EDIT_NOT_FOUND and missing.trace == []
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 2
+
+
+def test_edit_that_changes_nothing_creates_no_version(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body="Напишите два запроса.")
+    agent, _ = make_agent(
+        [
+            plan(edit=True, publish=True),
+            said(edit_reply(find="Напишите два запроса.", text="Напишите два запроса.")),
+        ]
+    )
+    reply = ask(agent, deps, cid, "Замени формулировку и опубликуй")
+    assert reply.text == render.EDIT_NOT_FOUND
+    assert reply.trace == [] and reply.preview is None
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+def test_deadline_named_again_for_a_new_draft_is_kept(deps):
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid, deadline=DEADLINE)
+    agent, _ = make_agent(
+        [
+            plan(make=["assignment"], search="JOIN", group="ИС-21", deadline="06.12.2026 18:00"),
+            said(SUGGESTION),
+        ]
+    )
+    reply = ask(
+        agent, deps, cid, "Подготовь ещё одно задание по JOIN для ИС-21, срок 06.12.2026 18:00"
+    )
+    assert kinds(deps) == ["assignment", "assignment"]
+    saved = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER).current
+    assert saved.deadline == DEADLINE

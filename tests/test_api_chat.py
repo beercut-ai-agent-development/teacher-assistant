@@ -123,7 +123,7 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
             *s3_script(),
             plan(deadline="06.12.2026 18:00", publish=True),
             plan(edit=True),
-            said('{"find":"","text":"Поясните каждый запрос."}'),
+            said("Поясните каждый запрос."),
             plan(publish=True),
         ]
     )
@@ -149,7 +149,7 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
     assert "отменена" in chat(client, headers, "Отмена", cid)["text"]
     edited = chat(client, headers, "Добавь пояснение к каждому запросу", cid)
     assert [s["tool"] for s in edited["trace"]] == ["update_draft"] and edited["preview"] is None
-    assert edited["text"].rstrip().endswith("Поясните каждый запрос.")
+    assert "Поясните каждый запрос." in edited["text"]
 
     calls = len(llm.calls)
     stale = chat(client, headers, "Подтверждаю", cid)

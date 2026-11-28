@@ -9,6 +9,7 @@ from app.agent.plan import (
     PLAN_RULES,
     PlannerContext,
     TurnPlan,
+    asks_to_add,
     asks_to_create,
     build_planner_messages,
     ground_plan,
@@ -255,7 +256,6 @@ def test_match_course(text, expected):
     ("text", "expected"),
     [
         ("Подготовь задание по агрегации", True),
-        ("Нужна практика по JOIN: план пары и домашка", True),
         ("Напиши объявление для ИС-21", True),
         ("Составь план занятия", True),
         ("Сделай слайды", True),
@@ -264,7 +264,27 @@ def test_match_course(text, expected):
         ("Измени текст задания: добавь требование назвать файл по фамилии", False),
         ("Что у меня сегодня?", False),
         ("", False),
+        ("Нужна практика по JOIN: план пары и домашка", False),
+        ("Добавь в задание пункт про оформление кода", False),
+        ("Нужно опубликовать задание", False),
+        ("Срок нужно поставить 06.12.2026 18:00", False),
+        ("Исправь оформление и опубликуй", False),
     ],
 )
 def test_asks_to_create(text, expected):
     assert asks_to_create(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Измени текст задания: добавь требование назвать файл по фамилии", True),
+        ("Допиши в конец фразу о ноутбуках", True),
+        ("Дополни задание примером", True),
+        ("Замени два запроса на три", False),
+        ("Опубликуй", False),
+        ("Подготовь задание по JOIN", False),
+    ],
+)
+def test_asks_to_add(text, expected):
+    assert asks_to_add(text) is expected

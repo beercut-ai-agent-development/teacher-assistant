@@ -128,10 +128,8 @@ _CREATION_CUES = (
     "придума",
     "разработ",
     "наброса",
-    "оформ",
-    "нужн",
-    "нужен",
 )
+_ADDITION_CUES = ("добав", "допиш", "дополн", "припиш", "впиш", "включи")
 _WORD = re.compile(r"\w+")
 
 _PREVIOUS_LIMIT = 4
@@ -262,3 +260,8 @@ def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str]
 def asks_to_create(text: str) -> bool:
     """Whether the message itself asks to make something: a word starts with a creation cue."""
     return any(word.startswith(_CREATION_CUES) for word in _WORD.findall(text.lower()))
+
+
+def asks_to_add(text: str) -> bool:
+    """Whether the message asks to add something to the draft: it picks the way of editing."""
+    return any(word.startswith(_ADDITION_CUES) for word in _WORD.findall(text.lower()))

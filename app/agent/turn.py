@@ -13,6 +13,7 @@ from app.agent import compose, render
 from app.agent.deps import AgentDeps
 from app.agent.drafting import (
     MIN_LESSON_MINUTES,
+    DraftEdit,
     apply_edit,
     assignment_body,
     base_document,
@@ -25,6 +26,7 @@ from app.agent.grounding import asks_deadline, stated_dates
 from app.agent.plan import (
     PlannerContext,
     TurnPlan,
+    asks_to_add,
     asks_to_create,
     ground_plan,
     make_plan,
@@ -237,17 +239,22 @@ class _Turn:
         """Drop what the model repeats from the context (spec 3.5).
 
         A deadline, publication or edit without a creation cue in the current message is about
-        the current draft, not a new one; a deadline equal to the current draft's is an echo.
+        the current draft, not a new one; the current draft's own deadline is an echo unless
+        the message names its date.
         """
         if (plan.deadline or plan.publish or plan.edit) and not asks_to_create(text):
             plan = plan.model_copy(update={"make": []})
         draft = self._current_draft()
         if plan.deadline and draft is not None and draft.current.deadline is not None:
             try:
-                echoed = parse_local_datetime(plan.deadline) == draft.current.deadline
+                stated = parse_local_datetime(plan.deadline)
             except ValueError:
-                echoed = False  # the tool reports a deadline it cannot read
-            if echoed:
+                stated = None  # the tool reports a deadline it cannot read
+            # A date the teacher names again in this message is meant, not echoed.
+            named = stated is not None and stated.astimezone(TZ).date() in stated_dates(
+                text, self.today
+            )
+            if stated == draft.current.deadline and not named:
                 plan = plan.model_copy(update={"deadline": ""})
         return plan
 
@@ -684,12 +691,16 @@ class _Turn:
         if self.plan.edit:
             current_body = draft.current.body
             try:
-                edit = compose.revision(
-                    self.llm,
-                    request=self.question,
-                    body=current_body,
-                    constrained=self.constrained,
-                )
+                if asks_to_add(self.question):
+                    fragment = compose.addition(self.llm, request=self.question, body=current_body)
+                    edit = DraftEdit(text=fragment)
+                else:
+                    edit = compose.revision(
+                        self.llm,
+                        request=self.question,
+                        body=current_body,
+                        constrained=self.constrained,
+                    )
             except LLMError as exc:
                 self._unavailable(exc)
                 return
@@ -697,7 +708,7 @@ class _Turn:
                 return
             # The server applies the edit, so the rest of the text stays verbatim.
             body = apply_edit(current_body, edit)
-            if body is None:
+            if body is None or body == current_body:
                 self.parts.append(render.EDIT_NOT_FOUND)
                 return
         if body is not None or self.plan.deadline:

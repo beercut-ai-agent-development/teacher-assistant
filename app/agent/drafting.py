@@ -4,6 +4,7 @@ quoted from course materials.
 Pure functions: no database access and no model calls (`base_document` gets a loader).
 """
 
+import difflib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -234,16 +235,41 @@ class DraftEdit(BaseModel):
 _EXTRA_EMPTY_LINES = re.compile(r"\n{3,}")
 
 
+_CLOSEST_LINE_RATIO = 0.8
+
+
+def _closest_line(body: str, find: str) -> tuple[int, int] | None:
+    """Span of the non-empty line most like `find` (ratio at least 0.8; the first on a tie)."""
+    best: tuple[float, int, int] | None = None
+    position = 0
+    for line in body.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        if content.strip():
+            ratio = difflib.SequenceMatcher(None, find, content.strip()).ratio()
+            if ratio >= _CLOSEST_LINE_RATIO and (best is None or ratio > best[0]):
+                best = (ratio, position, position + len(content))
+        position += len(line)
+    return None if best is None else best[1:]
+
+
 def apply_edit(body: str, edit: DraftEdit) -> str | None:
     """The body with the edit applied, or None when the fragment to replace is not in it."""
     if not edit.find:
-        edited = f"{body.rstrip()}\n\n{edit.text}"
+        # An addition belongs to the assignment itself, so it goes before the suggestions.
+        index = body.find(_SUGGESTIONS_HEADER)
+        if index == -1:
+            edited = f"{body.rstrip()}\n\n{edit.text}"
+        else:
+            edited = f"{body[:index]}{edit.text}\n\n{body[index:]}"
     elif edit.find in body:
         edited = body.replace(edit.find, edit.text, 1)
     else:
         pattern = r"\s+".join(re.escape(word) for word in edit.find.split())
         match = re.search(pattern, body)
-        if match is None:
+        span = (match.start(), match.end()) if match else None
+        if span is None and "\n" not in edit.find:
+            span = _closest_line(body, edit.find)
+        if span is None:
             return None
-        edited = body[: match.start()] + edit.text + body[match.end() :]
+        edited = body[: span[0]] + edit.text + body[span[1] :]
     return _EXTRA_EMPTY_LINES.sub("\n\n", edited).strip()

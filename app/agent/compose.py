@@ -48,9 +48,12 @@ ANNOUNCEMENT_SYSTEM = """Ты помогаешь преподавателю ву
 
 REVISION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Опиши правку одним JSON-объектом без текста вокруг.
 Поля:
-- find: фрагмент текущего текста, который нужно заменить или удалить, скопированный дословно. Пустая строка, если преподаватель просит что-то добавить.
-- text: новый текст. Если find пуст, он дописывается в конец черновика. Иначе он встаёт на место фрагмента; пустая строка удаляет фрагмент.
+- find: одна строка текущего текста, которую нужно заменить или удалить, скопированная дословно. Не бери заголовки и строки «Источник».
+- text: новая строка на её место. Пустая строка, если строку нужно удалить.
 Правила: меняй только то, о чём просит преподаватель. Не добавляй даты, сроки и баллы, которых нет в тексте и в просьбе. Не пересказывай остальной текст черновика."""  # noqa: E501
+
+ADDITION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Преподаватель просит что-то в него добавить. Напиши только новый фрагмент: одно-три предложения или короткий список.
+Правила: не повторяй и не пересказывай текст черновика. Не добавляй даты, сроки и баллы, которых нет в просьбе. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
 
 EDIT_REPAIR_PROMPT = (
     "Ответ не соответствует формату. Верни один JSON-объект"
@@ -211,6 +214,15 @@ def announcement(
     return _text(llm, _request(ANNOUNCEMENT_SYSTEM, "\n".join(lines)), 400)
 
 
+def _edit_request(request: str, body: str) -> str:
+    return f"Просьба преподавателя: {request}\n{wrap_untrusted(body)}"
+
+
+def addition(llm: LLMClient, *, request: str, body: str) -> str:
+    """Only the new fragment the teacher asks to add; the server inserts it."""
+    return _text(llm, _request(ADDITION_SYSTEM, _edit_request(request, body)), 400)
+
+
 def _parse_edit(content: str) -> DraftEdit | None:
     obj = first_json_object(content)
     if obj is None:
@@ -224,8 +236,7 @@ def _parse_edit(content: str) -> DraftEdit | None:
 
 def revision(llm: LLMClient, *, request: str, body: str, constrained: bool = True) -> DraftEdit:
     """The teacher's requested change as an edit the server applies, with one repair request."""
-    user = f"Просьба преподавателя: {request}\n{wrap_untrusted(body)}"
-    messages = _request(REVISION_SYSTEM, user)
+    messages = _request(REVISION_SYSTEM, _edit_request(request, body))
     response_format = REVISION_RESPONSE_FORMAT if constrained else None
     content = llm.complete(messages, max_tokens=600, response_format=response_format).content or ""
     edit = _parse_edit(content)
