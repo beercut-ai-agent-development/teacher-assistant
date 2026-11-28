@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     gigachat_api_key: SecretStr | None = None
     gigachat_model: str = "ai-sage/GigaChat3-10B-A1.8B"
     llm_tool_mode: Literal["native", "json"] = "json"
+    llm_json_schema: bool = False  # json mode: also send a strict response schema
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
     llm_max_tokens: int = 2048

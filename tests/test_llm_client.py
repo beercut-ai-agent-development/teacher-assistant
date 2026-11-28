@@ -352,3 +352,15 @@ def test_max_tokens_comes_from_settings_unless_the_caller_passes_it():  # I3
     llm.complete(USER, max_tokens=64)
 
     assert [call["max_tokens"] for call in fake.calls] == [512, 64]
+
+
+def test_response_format_is_sent_only_when_given():
+    fake = FakeClient([completion(content="{}"), completion(content="ok")])
+    llm = GatewayLLM(make_settings(), client=fake)
+    schema = {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}}
+
+    llm.complete([ChatMessage(role="user", content="a")], response_format=schema)
+    llm.complete([ChatMessage(role="user", content="b")])
+
+    assert fake.calls[0]["response_format"] == schema
+    assert "response_format" not in fake.calls[1]

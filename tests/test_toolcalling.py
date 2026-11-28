@@ -4,7 +4,13 @@ import pytest
 
 from app.config import Settings
 from app.llm.client import ChatMessage, LLMError, LLMResponse, ScriptedLLM, ToolCall, ToolSpec
-from app.llm.toolcalling import JsonToolCalling, NativeToolCalling, make_strategy
+from app.llm.toolcalling import (
+    JsonToolCalling,
+    NativeToolCalling,
+    compact_schema,
+    make_strategy,
+    response_schema,
+)
 
 TOOLS = [
     ToolSpec(
@@ -265,3 +271,223 @@ def test_json_mode_accepts_name_alias_and_missing_arguments():  # I3
     ]
     assert [(c.name, c.arguments) for c in second.tool_calls] == [("get_schedule", {})]
     assert len(scripted.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'toolget_schedule{"arguments": {"period": "today"}}',
+        'assistanttoolget_schedule{"period": "today"}',
+        ' tool get_schedule {"arguments": {"period": "today"}}',
+    ],
+)
+def test_json_mode_accepts_the_models_shorthand_call_without_repair(reply):
+    scripted = ScriptedLLM([LLMResponse(content=reply)])
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert len(scripted.calls) == 1
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [
+        ("get_schedule", {"period": "today"})
+    ]
+
+
+def test_json_mode_shorthand_with_an_unknown_tool_goes_to_repair():
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content='assistanttoolGetScheduleArgs{"period": "today"}'),
+            LLMResponse(content='{"tool": "get_schedule", "arguments": {"period": "today"}}'),
+        ]
+    )
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert len(scripted.calls) == 2
+    assert scripted.calls[1][0][-1].content == REPAIR
+    assert result.tool_calls[0].name == "get_schedule"
+
+
+PYDANTIC_STYLE = {
+    "title": "SaveDraftArgs",
+    "type": "object",
+    "properties": {
+        "title": {"title": "Title", "type": "string", "description": "Заголовок"},
+        "group": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": None,
+            "title": "Group",
+            "description": "Группа",
+        },
+    },
+    "required": ["title"],
+}
+
+
+def test_compact_schema_drops_titles_and_defaults_but_keeps_an_argument_named_title():
+    assert compact_schema(PYDANTIC_STYLE) == {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "Заголовок"},
+            "group": {"type": "string", "description": "Группа"},
+        },
+        "required": ["title"],
+    }
+
+
+def test_json_mode_catalogue_uses_compact_schemas():
+    tools = [ToolSpec(name="save_draft", description="Создать черновик", parameters=PYDANTIC_STYLE)]
+    scripted = ScriptedLLM([LLMResponse(content='{"final": "ok"}')])
+
+    JsonToolCalling().step(scripted, MESSAGES, tools)
+
+    system = scripted.calls[0][0][0].content
+    assert "SaveDraftArgs" not in system and '"default"' not in system
+    assert '"title": {"type": "string"' in system
+
+
+def test_json_mode_sends_a_response_schema_only_when_constrained():
+    plain = ScriptedLLM([LLMResponse(content='{"final": "ok"}')])
+    JsonToolCalling().step(plain, MESSAGES, TOOLS)
+    assert plain.response_formats == [None]
+
+    constrained = ScriptedLLM([LLMResponse(content='{"foo": 1}'), LLMResponse(content="ok")])
+    JsonToolCalling(constrained=True).step(constrained, MESSAGES, TOOLS)
+    expected = response_schema(TOOLS)
+    assert constrained.response_formats == [expected, expected]
+    branches = expected["json_schema"]["schema"]["anyOf"]
+    assert [b["properties"]["tool"]["enum"] for b in branches[:-1]] == [
+        ["get_schedule"],
+        ["search_course"],
+    ]
+    assert branches[-1]["required"] == ["final"] and expected["json_schema"]["strict"] is True
+
+
+def test_make_strategy_passes_the_schema_setting():
+    scripted = ScriptedLLM([LLMResponse(content='{"final": "ok"}')])
+    settings = Settings(_env_file=None, llm_tool_mode="json", llm_json_schema=True)
+
+    make_strategy(settings).step(scripted, MESSAGES, TOOLS)
+
+    assert scripted.response_formats == [response_schema(TOOLS)]
+
+
+def test_shorthand_wins_over_argument_names_that_look_like_protocol_keys():
+    tools = [
+        ToolSpec(
+            name="search_course",
+            description="Поиск",
+            parameters={"type": "object", "properties": {"name": {"type": "string"}}},
+        )
+    ]
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content='toolsearch_course{"name": "JOIN"}'),
+            LLMResponse(content='toolsearch_course{"final": "hi"}'),
+        ]
+    )
+    strategy = JsonToolCalling()
+
+    first = strategy.step(scripted, MESSAGES, tools)
+    second = strategy.step(scripted, MESSAGES, tools)
+
+    assert (first.tool_calls[0].name, first.tool_calls[0].arguments) == (
+        "search_course",
+        {"name": "JOIN"},
+    )
+    assert (second.tool_calls[0].name, second.tool_calls[0].arguments) == (
+        "search_course",
+        {"final": "hi"},
+    )
+
+
+def test_shorthand_for_a_tool_not_offered_in_this_step_is_not_a_call():
+    # `prepare_publication` exists in the registry but is hidden without publish intent.
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content='toolprepare_publication{"arguments": {}}'),
+            LLMResponse(content='toolprepare_publication{"arguments": {}}'),
+        ]
+    )
+
+    with pytest.raises(LLMError) as info:
+        JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert info.value.code == "bad_response" and len(scripted.calls) == 2
+
+
+def test_shorthand_is_accepted_on_the_repair_round():
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content='{"foo": 1}'),
+            LLMResponse(content='toolget_schedule{"arguments": {"period": "week"}}'),
+        ]
+    )
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert (result.tool_calls[0].name, result.tool_calls[0].arguments) == (
+        "get_schedule",
+        {"period": "week"},
+    )
+
+
+def test_truncated_shorthand_goes_to_repair_instead_of_using_an_inner_fragment():
+    cut_off = 'toolget_schedule{"arguments": {"period": "today", "meta": {"a": 1}}'
+    scripted = ScriptedLLM(
+        [
+            LLMResponse(content=cut_off),
+            LLMResponse(content='{"tool": "get_schedule", "arguments": {"period": "today"}}'),
+        ]
+    )
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert len(scripted.calls) == 2
+    assert result.tool_calls[0].arguments == {"period": "today"}
+
+
+def test_prose_that_mentions_a_tool_is_plain_text():
+    reply = "Могу вызвать tool get_schedule, если уточните период."
+    scripted = ScriptedLLM([LLMResponse(content=reply)])
+
+    result = JsonToolCalling().step(scripted, MESSAGES, TOOLS)
+
+    assert result.tool_calls == [] and result.content == reply
+
+
+def test_response_schema_branches_carry_compact_arguments_and_required_keys():
+    tools = [ToolSpec(name="save_draft", description="Создать", parameters=PYDANTIC_STYLE)]
+
+    tool_branch, final_branch = response_schema(tools)["json_schema"]["schema"]["anyOf"]
+
+    assert tool_branch["required"] == ["tool", "arguments"]
+    assert tool_branch["additionalProperties"] is False
+    assert tool_branch["properties"]["arguments"] == compact_schema(PYDANTIC_STYLE)
+    assert final_branch["properties"] == {"final": {"type": "string"}}
+
+
+def test_compact_schema_keeps_nested_shapes_and_does_not_mutate_its_input():
+    schema = {
+        "title": "Args",
+        "type": "object",
+        "properties": {
+            "default": {"title": "Default", "type": "string"},
+            "kind": {"title": "Kind", "enum": ["a", "b"], "type": "string"},
+            "items": {
+                "title": "Items",
+                "type": "array",
+                "default": [],
+                "items": {"anyOf": [{"type": "null"}, {"type": "string"}], "title": "Item"},
+            },
+            "either": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]},
+        },
+    }
+    snapshot = json.dumps(schema, sort_keys=True)
+
+    compact = compact_schema(schema)
+
+    assert json.dumps(schema, sort_keys=True) == snapshot
+    assert compact["properties"]["default"] == {"type": "string"}
+    assert compact["properties"]["kind"] == {"enum": ["a", "b"], "type": "string"}
+    assert compact["properties"]["items"] == {"type": "array", "items": {"type": "string"}}
+    assert len(compact["properties"]["either"]["anyOf"]) == 3

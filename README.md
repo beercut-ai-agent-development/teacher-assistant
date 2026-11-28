@@ -114,3 +114,18 @@ docker compose up --build
 - На общем стенде обязательно задайте `DEMO_ACCESS_CODE`: это единственная защита `POST /api/demo/reset`, ведь сбросить стенд может любой вошедший.
 - `CORS_ORIGINS` — JSON-список адресов фронтенда, например `["http://localhost:5173"]`.
 - `LLM_MAX_TOKENS` (2048), `LLM_TIMEOUT_SECONDS` (30) и `AGENT_TURN_BUDGET_SECONDS` (90) ограничивают длину ответа модели, ожидание одного запроса к шлюзу и весь ход агента.
+- `LLM_JSON_SCHEMA` (`false`) включает строгую схему ответа в режиме `json`. По пробам со схемой модель реже вызывает инструменты, поэтому она выключена.
+
+### Квота модели
+
+На команду 1000 запросов и 1 000 000 токенов, один ход агента стоит 4–7 тысяч токенов. Не кладите ключ в `.env` без необходимости: интерфейс и весь API, кроме чата, работают без него.
+
+Инструменты для проверки на реальной модели (каждый запуск тратит квоту):
+
+```bash
+PYTHONPATH=. uv run python scripts/probe_gateway.py --list        # список проб
+PYTHONPATH=. uv run python scripts/probe_gateway.py --only chat_basic
+PYTHONPATH=. uv run python scripts/try_turn.py --raw "Что у меня сегодня?"
+```
+
+Результаты проб: [docs/research/04-gateway-probes.md](docs/research/04-gateway-probes.md).
