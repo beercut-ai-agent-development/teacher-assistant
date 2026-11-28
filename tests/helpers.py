@@ -49,13 +49,14 @@ def make_agent(script, **kw):
     return Agent(llm=llm, registry=build_registry(), **kw), llm
 
 
-def ask(agent, deps, conversation_id, text):
+def ask(agent, deps, conversation_id, text, **kw):
     return agent.handle(
         deps=deps,
         teacher_id="teacher-demo",
         conversation_id=conversation_id,
         text=text,
         request_id=new_id("req"),
+        **kw,
     )
 
 

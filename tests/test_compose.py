@@ -416,7 +416,8 @@ def test_slides_schema_is_strict():
         "нет",
         json.dumps({"points": ["Один.", "Два."]}),
         json.dumps({"points": ["Один.", "Два.", " "]}),
-        json.dumps({"points": ["Один.", "Два.", "x" * 161]}),
+        json.dumps({"points": ["Один.", "Два.", 3]}),
+        json.dumps({"points": ["Один.", "Два.", "Три.", "Четыре."]}),
     ],
 )
 def test_unusable_slides_points_are_a_failure(reply):
@@ -424,6 +425,15 @@ def test_unusable_slides_points_are_a_failure(reply):
     with pytest.raises(LLMError) as error:
         slides_points(llm, sections=[SECTION])
     assert error.value.code == "bad_response" and len(llm.calls) == 1
+
+
+def test_long_slides_points_are_cut_not_rejected():
+    words = "слово " * 60
+    llm = scripted(json.dumps({"points": ["x" * 161, words, "y" * 300]}, ensure_ascii=False))
+    long_word, many_words, no_space = slides_points(llm, sections=[SECTION])
+    assert long_word == "x" * 161
+    assert len(many_words) <= 240 and many_words.endswith("слово…")
+    assert no_space == "y" * 239 + "…"
 
 
 def test_slides_points_are_stripped():

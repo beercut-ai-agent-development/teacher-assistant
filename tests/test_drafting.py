@@ -327,7 +327,8 @@ def _slides(deps, **over):
         "points": POINTS,
         **over,
     }
-    return drafting.slides_plan(**args)
+    deck, _ = drafting.slides_plan(**args)
+    return deck
 
 
 def test_slides_plan_quotes_the_materials(deps):
@@ -371,7 +372,7 @@ def test_slides_plan_cuts_a_long_line_at_a_word():
         section_title="Задание",
         text=long,
     )
-    deck = drafting.slides_plan(
+    deck, _ = drafting.slides_plan(
         topic="X",
         course_title="Базы данных",
         group=None,
@@ -380,3 +381,62 @@ def test_slides_plan_cuts_a_long_line_at_a_word():
         points=POINTS,
     )
     assert len(deck.practice[0]) <= 240 and deck.practice[0].endswith("слово…")
+
+
+def _slide_section(slug, title, text, document="X"):
+    return Section(
+        anchor=f"db/{slug}#{title}",
+        course_id="db",
+        document_slug=slug,
+        document_title=document,
+        section_title=title,
+        text=text,
+    )
+
+
+def test_slides_plan_returns_the_quoted_sections_in_order(deps):
+    hits = deps.materials.search(course_ids=["db"], query="JOIN", limit=5)
+    base = drafting.base_document(hits, deps.materials.document_sections)
+    _, used = drafting.slides_plan(
+        topic="SQL JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=base,
+        context=drafting.context_sections(hits, base),
+        points=POINTS,
+    )
+    assert [s.anchor for s in used] == [
+        "db/praktika-4#celi",
+        "db/lekciya-4#inner-join",
+        "db/praktika-4#zadanie",
+        "db/praktika-4#format-sdachi",
+    ]
+
+
+def test_slides_plan_never_makes_an_empty_slide():
+    goals = _slide_section("x", "Цели", "  \n- \n")
+    task = _slide_section("x", "Задание", "\n   \n")
+    deck, used = drafting.slides_plan(
+        topic="SQL JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[goals, task],
+        context=[goals, task],
+        points=POINTS,
+    )
+    assert deck.goals == ["Тема занятия: SQL JOIN"]
+    assert deck.practice == [drafting.NO_TASK]
+    assert used == []
+
+
+def test_slides_plan_ignores_an_unclosed_code_fence():
+    section = _slide_section("x", "Задание", "Запрос:\n```sql\nSELECT 1;\n")
+    deck, _ = drafting.slides_plan(
+        topic="X",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[section],
+        context=[section],
+        points=POINTS,
+    )
+    assert deck.example is None
