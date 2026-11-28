@@ -165,7 +165,7 @@ A stored choice suppresses the question for that pair in later turns of the conv
 
 **Interfaces:**
 - Consumes: `plan.PLAN_RULES`, `plan.TurnPlan`, the `compose.*_SYSTEM` constants, `intents.has_publish_intent`, `grounding.stated_dates`, `grounding.stated_times`, `plan.asks_to_create`.
-- Produces: `offline.OfflineLLM`, `offline.FallbackLLM(primary, secondary)`, `offline.offline_plan(text: str, context: str) -> TurnPlan`; settings `llm_offline`, `llm_fallback_offline`; `LLMResponse.offline`; `AgentReply.offline`; `render.OFFLINE_NOTE`.
+- Produces: `offline.OfflineLLM`, `fallback.FallbackLLM(primary, secondary)` (`app/agent/fallback.py`), `offline.offline_plan(text: str, context: str) -> TurnPlan`; settings `llm_offline`, `llm_fallback_offline`; `LLMResponse.offline`; `AgentReply.offline`; `render.OFFLINE_NOTE`.
 
 - [ ] **Step 1: Write the failing tests**
 

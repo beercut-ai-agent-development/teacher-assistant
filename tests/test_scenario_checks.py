@@ -1,5 +1,6 @@
 """Pure helpers of `scripts/run_scenarios.py`: pass conditions, usage lines, rendering, scrub."""
 
+from app.export.pptx import PresentationPlan, render_presentation
 from scripts import run_scenarios as rs
 from scripts.run_scenarios import Check, Outcome, Step
 
@@ -35,6 +36,38 @@ class Response:
         if self._text is not None:
             raise ValueError("not JSON")
         return self._body
+
+
+# --- S9 ---------------------------------------------------------------------------------
+
+ADDENDUM = "db/praktika-4-format-pdf#dopolnenie-k-praktike-4-format-sdachi"
+
+
+class Download:
+    status_code = 200
+    headers = {"content-type": rs.PPTX_TYPE}
+
+    def __init__(self, content):
+        self.content = content
+
+
+def test_s9_check_does_not_take_the_addendum_for_the_practice():  # final F4
+    deck = PresentationPlan(
+        title="JOIN",
+        subtitle="ИС-21",
+        goals=["Цель"],
+        explanation=["SELECT * FROM a INNER JOIN b ON a.id = b.a_id"],
+        practice=["Напишите два запроса"],
+    )
+    content = render_presentation(deck, [(ADDENDUM, "Дополнение")], "http://stand")
+    checks = rs.check_s9(
+        reply(sources=[{"anchor": ADDENDUM, "title": "Дополнение"}], files=[{"kind": "pptx"}]),
+        Download(content),
+    )
+    assert failed(checks) == [
+        "ссылка на «Практику 4» в ответе",
+        "на слайде «Источники» ссылка на «Практику 4»",
+    ]
 
 
 # --- S1 ---------------------------------------------------------------------------------

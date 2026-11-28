@@ -51,9 +51,7 @@ def review(turn: Turn, submission_id: str) -> bool:
         result = check_submission(work.text, criteria)
     except NotSql:
         # The teacher sends the file again: this work is not reviewed later.
-        turn.deps.conversations.update_state(
-            turn.cid, pending_submission_id=None, pending_submission_tries=None
-        )
+        turn.release_review()
         turn.parts.append(render.REVIEW_NOT_SQL)
         return True
     if not result.criteria:
@@ -72,23 +70,8 @@ def review(turn: Turn, submission_id: str) -> bool:
     if saved.status != "ok" or saved.draft_id is None:
         turn.parts.append(render.tool_problem(saved))
         return True
-    turn.deps.conversations.update_state(
-        turn.cid, pending_submission_id=None, pending_submission_tries=None
-    )
-    draft = turn.deps.drafts.get(draft_id=saved.draft_id, teacher_id=turn.teacher_id)
-    current = draft.current
-    course = turn.course_by_id(draft.course_id)
-    turn.parts.append(
-        render.draft_saved(
-            kind=draft.kind,
-            version=current.version,
-            course_title=course["title"] if course else draft.course_id,
-            group=current.group_id,
-            title=current.title,
-            body=current.body,
-            deadline=current.deadline,
-        )
-    )
+    turn.release_review()
+    draft = turn.show_saved(saved.draft_id)
     if note is not None:
         turn.parts.append(note)
     if turn.plan.publish:
