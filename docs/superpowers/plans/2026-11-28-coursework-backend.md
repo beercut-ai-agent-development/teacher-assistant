@@ -306,3 +306,71 @@ A stored choice suppresses the question for that pair in later turns of the conv
 - [ ] **Step 4: Run the whole suite and the linters; do not run the script against the gateway**
 
 - [ ] **Step 5: Commit** — `feat: scenario runner that writes the acceptance protocol`
+
+---
+
+### Task 7: Split the turn by branch, then the wave of deferred fixes
+
+Two commits, in this order. The first changes no behaviour; the second changes behaviour with tests first.
+
+**Files:**
+- Modify: `app/agent/turn.py`; Create: branch modules next to it (names below)
+- Modify (wave): `app/api/routes/materials.py` (or where the materials routes live), `app/agent/review.py`, `app/agent/turn*` (pending work), `app/export/pptx.py`, `app/api/routes/submissions.py` / `app/submissions.py`, `app/agent/offline.py`, `app/api/routes/model.py`, `docs/ARCHITECTURE.md`, `README.md` where they describe the changed behaviour
+- Test: the existing files of each area
+
+#### Commit 1 — `refactor: the turn is split by branch` (no behaviour change)
+
+`app/agent/turn.py` is about 1 070 lines: the runner, the plan handling and five branches in one class. Split
+it so that each branch can be read alone:
+
+- `turn.py` keeps `TurnRunner`, the budgeted model wrapper and the turn's skeleton: `execute`, the handling
+  of the plan (resumed, planned, deadline from the message, scope), the tool call helper, schedule, search,
+  the format settling, publish, the guards.
+- One module per branch: the answer (answer, answer from hits, small talk, fallback); creation (create, the
+  group of a draft, lesson plan, slides, announcement, assignment, save, sources); editing (the current
+  draft's work, edited); review (review, review comment).
+- The mechanism is yours (functions that take the turn, or small classes composed by the turn); avoid
+  inheritance chains and circular imports. No module over about 450 lines. `TurnRunner`'s public surface and
+  every name imported by other modules and by tests stay; tests change only where they import a moved
+  private name. The proof is the suite: the same tests, all green, plus the offline scenario run 13 of 13.
+- `docs/ARCHITECTURE.md`: the paragraph that names the modules of the agent follows the new layout.
+
+#### Commit 2 — `fix: …` the wave (RED first for each)
+
+1. **Materials honour the outage switch everywhere.** With «Материалы недоступны» on, `GET /api/materials`,
+   `GET /api/materials/{course_id}/{slug}` and `PUT …` answer `503` with the code `source_unavailable` and
+   the same Russian sentence the agent's tool gives; the stand's own routes (`/api/demo/*`) are unaffected.
+   Check that the scenario runner's S8 (it `PUT`s the guide while the switch is off) and E2 still pass.
+2. **A pending work survives an outage.** During the one continuation after «по какому заданию проверять»,
+   a source outage or a failed search keeps `pending_submission_id`; only «assignment not found» uses up the
+   chance.
+3. **An implicit comma join is «нужна проверка преподавателя».** `FROM orders o, customers c WHERE …` gives
+   the INNER JOIN item `points: null`, not 0 — the same outcome as an unconfirmed join.
+4. **The deck reads as designed** (`app/export/pptx.py`, both templates): (a) the title slide uses the
+   template's colours and font like the content slides (now plain black on the light template); (b) the SQL
+   example is one text block with tight line spacing, the monospace font and a tinted background, not
+   paragraphs spaced like bullets; (c) lines that follow a line ending with «:» are second-level bullets.
+   Tests read the PPTX back with python-pptx (fonts, colours from the template, one shape for the example,
+   paragraph levels).
+5. **Upload edge cases are 4xx, never 500**: a `Content-Length` that is not a sane integer; a lone surrogate
+   in a JSON `name`; multipart without a boundary.
+6. **The offline stand-in never writes the teacher's instruction into a draft.** For an edit it adds the
+   fragment the teacher asked to add (the text after «добавь …» / after the colon) through the same server
+   paths as with the model; for an edit it cannot understand it changes nothing and the reply says, in the
+   server's sentence, that this edit needs the model. The offline announcement takes the text after the
+   colon; without a colon it asks what to announce instead of copying the request. S6 and E1 of the offline
+   scenario run still pass.
+7. **No network in offline mode.** With `llm_offline` on, `GET /api/model/usage` returns the null numbers
+   without calling the gateway.
+
+8. **«Формат» alone is not a submission cue.** After the last fix every hit of a make turn is checked for
+   conflicts, so a lecture section such as «Слайды лекции выложены в формате PDF, примеры JOIN в формате
+   CSV» (no numbered work, the word «формат», two format names) stops an ordinary «план + задание» turn with
+   a false conflict question against «Практика 4 — Формат сдачи». A section speaks about submission only if
+   its title or the sentence that names the format has a submission word (stems `сда`, `присла`/`присыла`,
+   `загруз`/`загруж`, `отправ` at the start of a word). Tests: that lecture section next to the practice's
+   format section creates both drafts with no question; the demo pair still conflicts; «Формат сдачи» as a
+   title still counts.
+
+Finish: after each commit — the full suite once, both ruff commands, the offline scenario run (13 of 13;
+never without `--offline`). Build one deck per template into a temp directory and say where.
