@@ -34,6 +34,27 @@ class ReplyFile(BaseModel):
     url: str
 
 
+class ReviewCriterion(BaseModel):
+    """One rubric item: `points` and `found` are None for an item the teacher checks."""
+
+    criterion: str
+    points: int | None
+    maximum: int
+    found: bool | None
+    fragment: str | None = None
+    advice: str | None = None
+
+
+class ReviewReply(BaseModel):
+    """The review a turn saved; `points` leaves out the items the teacher checks."""
+
+    draft_id: str
+    submission_id: str
+    points: int
+    maximum: int
+    criteria: list[ReviewCriterion]
+
+
 class AgentReply(BaseModel):
     conversation_id: str
     request_id: str
@@ -47,6 +68,7 @@ class AgentReply(BaseModel):
     publication: Publication | None = None
     offline: bool = False  # a model request of the turn was answered by the offline stand-in
     files: list[ReplyFile] = []  # files the turn generated, such as slides
+    review: ReviewReply | None = None  # the review of a submitted work the turn saved
 
 
 def llm_unavailable_text(code: str) -> str:
