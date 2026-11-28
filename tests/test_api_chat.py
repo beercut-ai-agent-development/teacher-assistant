@@ -8,6 +8,7 @@ from pptx import Presentation
 from app.agent.fallback import FallbackLLM
 from app.api.main import create_app
 from app.config import Settings
+from app.demo.seed import DATA_DIR
 from app.llm.client import GatewayLLM, LLMError
 from tests.helpers import chat, lesson_fields, login, plan, said
 
@@ -263,3 +264,59 @@ def test_presentation_template_is_honoured(api):
         "/api/chat", json={"text": S9_TEXT, "presentation_template": "neon"}, headers=headers
     )
     assert bad.status_code == 422
+
+
+# --- review of a submission (S10) -------------------------------------------------------------
+
+PARTIAL = (DATA_DIR / "submissions" / "practice4-partial.sql").read_text(encoding="utf-8")
+S10_TEXT = "Проверь работу по практике 4 для ИС-21"
+
+
+def upload(client, headers, text=PARTIAL):
+    r = client.post(
+        "/api/submissions", json={"name": "practice4.sql", "text": text}, headers=headers
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_review_over_http_is_a_feedback_draft_that_never_publishes(api):  # S10
+    client, _ = api(
+        [plan(search="Практика 4", group="ИС-21"), said("Добавьте LEFT JOIN."), plan(publish=True)]
+    )
+    headers = login(client)
+    submission_id = upload(client, headers)
+    r = client.post(
+        "/api/chat", json={"text": S10_TEXT, "submission_id": submission_id}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    reply = r.json()
+    review = reply["review"]
+    assert review["submission_id"] == submission_id and review["draft_id"] == reply["draft_id"]
+    assert (review["points"], review["maximum"]) == (3, 10)
+    assert set(review["criteria"][0]) == {
+        "criterion",
+        "points",
+        "maximum",
+        "found",
+        "fragment",
+        "advice",
+    }
+    draft = client.get(f"/api/drafts/{reply['draft_id']}", headers=headers).json()
+    assert draft["kind"] == "feedback"
+    later = chat(client, headers, "Опубликуй", reply["conversation_id"])
+    assert later["preview"] is None and later["trace"][-1]["detail_code"] == "not_publishable"
+    assert total(client, headers) == 0
+
+
+def test_chat_refuses_another_teachers_submission(api):
+    client, llm = api([plan(), said("Здравствуйте!")])
+    foreign = upload(client, login(client, "teacher-guest"))
+    headers = login(client)
+    r = client.post("/api/chat", json={"text": S10_TEXT, "submission_id": foreign}, headers=headers)
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "submission_not_found"
+    assert llm.calls == []
+    assert client.get("/api/conversations", headers=headers).json()["conversations"] == []
+    plain = chat(client, headers, "Привет")
+    assert plain["review"] is None

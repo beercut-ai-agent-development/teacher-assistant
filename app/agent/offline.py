@@ -40,6 +40,7 @@ SLIDES_REPLY = {
         "Практическое задание закрепляет разобранный материал.",
     ]
 }
+REVIEW_COMMENT = "Сверьте работу с критериями задания и исправьте пункты, где ничего не найдено."
 SMALL_TALK = (
     "Я могу показать расписание, найти ответ в материалах курса со ссылкой на раздел, "
     "подготовить план занятия, домашнее задание или объявление как черновик "
@@ -273,6 +274,7 @@ _ANSWERS = {
     compose.REVISION_SYSTEM: _revision,
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
     compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
+    compose.REVIEW_ADVICE_SYSTEM: lambda user: REVIEW_COMMENT,
 }
 
 

@@ -17,6 +17,7 @@ from app.access import AccessDenied
 from app.agent.deps import AgentDeps
 from app.agent.grounding import ground_deadline
 from app.agent.intents import has_publish_intent
+from app.agent.review import ReviewResult, feedback_body
 from app.audit import AuditStatus
 from app.clock import TZ, parse_local_datetime, resolve_period
 from app.drafts import UNSET, Draft, DraftKind, DraftNotFound, UnknownGroup
@@ -31,6 +32,7 @@ from app.llm.client import ToolSpec
 from app.publication import PublicationError
 from app.sources.materials import Section, SourceRef
 from app.sources.schedule import Lesson, SourceUnavailable
+from app.submissions import SubmissionNotFound
 
 ToolStatus = Literal[
     "ok", "empty", "needs_clarification", "unavailable", "denied", "invalid", "error"
@@ -143,6 +145,8 @@ class ToolRegistry:
             return ToolResult(status="invalid", detail_code="draft_not_found")
         except UnknownGroup:
             return ToolResult(status="invalid", detail_code="unknown_group")
+        except SubmissionNotFound:
+            return ToolResult(status="invalid", detail_code="submission_not_found")
         except Exception:
             return ToolResult(status="error", detail_code="internal_error")
 
@@ -597,6 +601,44 @@ def _export_presentation(ctx: ToolContext, args: ExportPresentationArgs) -> Tool
     )
 
 
+# --- review_submission ------------------------------------------------------------------------
+
+
+class ReviewSubmissionArgs(_ToolArgs):
+    submission_id: str = Field(description="Идентификатор загруженной работы")
+    task_anchor: str = Field(description="Якорь раздела с условием задания")
+    criteria_anchor: str = Field(description="Якорь раздела с критериями и шкалой")
+    group: str | None = Field(None, description="Учебная группа, например ИС-21")
+    result: ReviewResult = Field(description="Результат проверки по критериям")
+    comment: str | None = Field(None, description="Комментарий для студента")
+
+
+def _review_submission(ctx: ToolContext, args: ReviewSubmissionArgs) -> ToolResult:
+    """Save the review as a `feedback` draft; such a draft is never publishable."""
+    deps = ctx.deps
+    submission = deps.submissions.get(submission_id=args.submission_id, teacher_id=ctx.teacher_id)
+    task, criteria = _cited_sections(ctx, [args.task_anchor, args.criteria_anchor])
+    course_id = criteria.course_id
+    group = None if args.group is None else _resolve_group(ctx, [course_id], args.group)
+    sources = [task.ref(), criteria.ref()]
+    draft = deps.drafts.create(
+        teacher_id=ctx.teacher_id,
+        course_id=course_id,
+        kind=DraftKind.FEEDBACK,
+        title=f"Отзыв: {submission.name}",
+        body=feedback_body(
+            name=submission.name,
+            task=task,
+            criteria=criteria,
+            result=args.result,
+            comment=args.comment,
+        ),
+        group_id=group,
+        sources=sources,
+    )
+    return _draft_result(ctx, draft, sources, None)
+
+
 # --- registry ---------------------------------------------------------------------------------
 
 
@@ -665,6 +707,15 @@ def build_registry() -> ToolRegistry:
             "преподавателя. Ничего не публикует.",
             ExportPresentationArgs,
             _export_presentation,
+        )
+    )
+    registry.register(
+        _tool(
+            "review_submission",
+            "Сохраняет отзыв на работу студента как черновик с результатом проверки по "
+            "критериям. Отзыв не публикуется.",
+            ReviewSubmissionArgs,
+            _review_submission,
         )
     )
     return registry
