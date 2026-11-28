@@ -40,7 +40,10 @@ class LLMResponse(BaseModel):
     offline: bool = False  # written by the offline stand-in, not by the model
 
 
-LLMErrorCode = Literal["timeout", "rate_limited", "unavailable", "bad_response", "not_configured"]
+# `needs_model`: the offline stand-in cannot write this text from the request alone.
+LLMErrorCode = Literal[
+    "timeout", "rate_limited", "unavailable", "bad_response", "not_configured", "needs_model"
+]
 
 
 class LLMError(Exception):

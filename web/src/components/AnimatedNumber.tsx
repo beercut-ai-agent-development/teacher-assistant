@@ -1,7 +1,8 @@
 // A number the server returned, counted up from the previous value when it changes (React Bits
-// `CountUp`). The first value and every value under reduced motion are shown as they are.
+// `CountUp`). Only the final value is announced. The first value and every value under reduced motion are shown as they are.
 import { useState } from 'react'
-import { HStack } from '@astryxdesign/core/Stack'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
+import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden'
 import { Text } from '@astryxdesign/core/Text'
 import CountUp from '../reactbits/CountUp/CountUp'
 import { formatNumber } from '../app/format'
@@ -22,14 +23,18 @@ export function AnimatedNumber({ value, label, size = '2xl' }: AnimatedNumberPro
   const from = shown.to === value ? shown.from : value
 
   return (
-    <HStack role="status" aria-label={label} aria-live="polite">
-      <Text size={size} weight="semibold" hasTabularNumbers>
+    <HStack>
+      {/* The counting digits are for the eye; the status speaks only the final value. */}
+      <Text size={size} weight="semibold" hasTabularNumbers aria-hidden="true">
         {isReduced || from === value ? (
           formatNumber(value)
         ) : (
-          <CountUp key={value} from={from} to={value} duration={0.8} separator={' '} trigger="load" />
+          <CountUp key={value} from={from} to={value} duration={0.8} separator={' '} trigger="load" />
         )}
       </Text>
+      <VStack role="status" aria-label={label} aria-live="polite">
+        <VisuallyHidden>{formatNumber(value)}</VisuallyHidden>
+      </VStack>
     </HStack>
   )
 }

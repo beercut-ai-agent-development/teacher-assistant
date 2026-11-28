@@ -201,6 +201,50 @@
       "on": "card",
       "when": "elevation:low",
       "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#FFE14D",
+      "source": "property",
+      "on": "card",
+      "when": "variant:yellow",
+      "mode": "light"
+    },
+    {
+      "thing": "background-color",
+      "value": "#E8C93A",
+      "source": "property",
+      "on": "card",
+      "when": "variant:yellow",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-text-primary",
+      "value": "#172044",
+      "source": "token",
+      "on": "card",
+      "when": "variant:yellow"
+    },
+    {
+      "thing": "--color-text-secondary",
+      "value": "#3A4157",
+      "source": "token",
+      "on": "card",
+      "when": "variant:yellow"
+    },
+    {
+      "thing": "--color-text-accent",
+      "value": "#1F2F9E",
+      "source": "token",
+      "on": "card",
+      "when": "variant:yellow"
+    },
+    {
+      "thing": "height",
+      "value": "44px",
+      "source": "property",
+      "on": "button",
+      "when": "size:lg"
     }
   ],
   "lifted": [],

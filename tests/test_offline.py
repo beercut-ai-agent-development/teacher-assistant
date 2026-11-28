@@ -177,8 +177,6 @@ def test_offline_texts_never_add_facts():  # Review Focus 4
     values = list(fields.model_dump().values())
     assert len(values) == 7 and all(value.strip() for value in values)
     assert not any(re.search(r"\d", value) for value in values)
-    edit = compose.revision(llm, request="Убери вторую строку", lines=["Один", "Два"])
-    assert (edit.line, edit.text) == (0, "Убери вторую строку")
     suggestions = compose.suggestions(llm, title="Практика 4", sections=[section(1, "JOIN")])
     lines = suggestions.splitlines()
     assert len(lines) == 2 and all(line.startswith("- ") for line in lines)
@@ -187,6 +185,40 @@ def test_offline_texts_never_add_facts():  # Review Focus 4
     assert talk and not re.search(r"\d", talk)
     points = compose.slides_points(llm, sections=[section(1, "JOIN 4")])
     assert len(points) == 3 and all(points) and not any(re.search(r"\d", p) for p in points)
+
+
+def test_offline_never_writes_the_instruction_into_a_draft():  # wave 6
+    llm = OfflineLLM()
+    added = compose.addition(llm, request="Измени задание, добавь пункт про NULL", body="Текст.")
+    assert added == "Пункт про NULL"
+    added = compose.addition(llm, request="Допиши в конец: Сдайте вовремя.", body="Текст.")
+    assert added == "Сдайте вовремя."
+    for request, fragment in (
+        ("Добавь пункт про NULL, пожалуйста", "Пункт про NULL"),
+        ("Добавь пункт про NULL?", "Пункт про NULL"),
+        ("Добавь требование назвать файл по фамилии", "Требование назвать файл по фамилии"),
+    ):
+        assert compose.addition(llm, request=request, body="Текст.") == fragment
+    # An instruction, a bare object or a single word is not a fragment: nothing is added.
+    for request in (
+        "Добавь",
+        "Добавь в задание:",
+        "Дополни задание",
+        "Добавь в задание",
+        "Измени текст задания: сделай понятнее, добавь пример",
+        "Добавь: исправь опечатки",
+    ):
+        with pytest.raises(LLMError) as raised:
+            compose.addition(llm, request=request, body="Текст.")
+        assert raised.value.code == "needs_model"
+    # Any other edit needs the model: the stand-in does not guess a line.
+    with pytest.raises(LLMError) as raised:
+        compose.revision(llm, request="Убери вторую строку", lines=["Один", "Два"])
+    assert raised.value.code == "needs_model"
+    for request in ("Напиши объявление для ИС-21 о переносе занятия", "Объявление для ИС-21:"):
+        with pytest.raises(LLMError) as raised:
+            compose.announcement(llm, request=request, course_title="Базы данных", group="ИС-21")
+        assert raised.value.code == "needs_model"
 
 
 def test_unknown_request_gets_an_empty_reply():

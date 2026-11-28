@@ -1,11 +1,9 @@
 // «Журнал действий»: the stand's audit log for the jury (Astryx `table` template). Only what the
 // API returns is shown: time, tool, status, code, request and trace identifiers; there are no texts.
 import { useMemo } from 'react'
-import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Icon } from '@astryxdesign/core/Icon'
-import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { VStack } from '@astryxdesign/core/Stack'
 import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
@@ -16,6 +14,7 @@ import type { AuditRecord } from '../../api/types'
 import { ScreenFrame } from '../../app/ScreenFrame'
 import { formatLogTime, plural } from '../../app/format'
 import { auditStatusLabel, toolLabel } from '../../app/labels'
+import { LoadFailed, LoadingRows } from '../../components/states'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 
 type AuditRow = AuditRecord & Record<string, unknown>
@@ -40,23 +39,34 @@ const code = (r: AuditRecord) =>
   ) : (
     <Text color="secondary">—</Text>
   )
-const ids = (r: AuditRecord) => (
-  <VStack gap={0.5}>
-    <Text type="code" color="secondary">
-      {r.request_id}
+// The request and trace identifiers; one line when the server gave both the same value (a call
+// outside the conversation). `isLabelled` names them where no column header does.
+const ids = (r: AuditRecord, isLabelled = false) => {
+  const line = (label: string, value: string) => (
+    <Text type="code" color="secondary" wordBreak="break-all">
+      {isLabelled ? `${label}: ${value}` : value}
     </Text>
-    <Text type="code" color="secondary">
-      {r.trace_id}
-    </Text>
-  </VStack>
-)
+  )
+  return (
+    <VStack gap={0.5}>
+      {r.request_id === r.trace_id ? (
+        line('Запрос и трасса', r.request_id)
+      ) : (
+        <>
+          {line('Запрос', r.request_id)}
+          {line('Трасса', r.trace_id)}
+        </>
+      )}
+    </VStack>
+  )
+}
 
 const wide: TableColumn<AuditRow>[] = [
   { key: 'ts', header: 'Время', width: pixel(170), renderCell: time },
   { key: 'tool', header: 'Инструмент', width: proportional(2), renderCell: tool },
   { key: 'status', header: 'Статус', width: pixel(150), renderCell: status },
   { key: 'detail_code', header: 'Код', width: proportional(2), renderCell: code },
-  { key: 'request_id', header: 'Запрос и трасса', width: pixel(190), renderCell: ids },
+  { key: 'request_id', header: 'Запрос и трасса', width: pixel(190), renderCell: r => ids(r) },
 ]
 
 const narrow: TableColumn<AuditRow>[] = [
@@ -71,7 +81,7 @@ const narrow: TableColumn<AuditRow>[] = [
           {formatLogTime(r.ts)}, {auditStatusLabel(r.status)}
           {r.detail_code ? `, ${r.detail_code}` : ''}
         </Text>
-        {ids(r)}
+        {ids(r, true)}
       </VStack>
     ),
   },
@@ -85,24 +95,9 @@ export function AuditPage() {
 
   let content
   if (audit.isPending) {
-    content = (
-      <VStack gap={3} padding={6} role="status" aria-busy="true" aria-label="Загружаю журнал действий">
-        <Skeleton height={48} />
-        <Skeleton height={48} />
-        <Skeleton height={48} />
-      </VStack>
-    )
+    content = <LoadingRows label="Загружаю журнал действий" />
   } else if (audit.error) {
-    content = (
-      <VStack padding={6}>
-        <Banner
-          status="error"
-          title="Не удалось загрузить журнал действий"
-          description={audit.error.message}
-          endContent={<Button label="Повторить" size="sm" onClick={() => void audit.refetch()} />}
-        />
-      </VStack>
-    )
+    content = <LoadFailed title="Не удалось загрузить журнал действий" error={audit.error} onRetry={() => void audit.refetch()} />
   } else {
     content = (
       <VStack paddingInline={4}>
@@ -120,6 +115,7 @@ export function AuditPage() {
               icon={<Icon icon={ClipboardDocumentListIcon} size="lg" />}
               title="Журнал действий пуст"
               description="Каждый вызов инструмента помощника появится здесь. Задайте вопрос в чате."
+              actions={<Button label="Открыть чат" href="/" />}
             />
           }
         />

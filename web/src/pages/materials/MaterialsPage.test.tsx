@@ -1,9 +1,10 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { apiError, documentContent, documents, guideMarkdown } from '../../test/fixtures'
-import { json, renderSignedIn } from '../../test/render'
-import { sectionAnchors } from './anchors'
+import { expectAnnounced, findVisibleText } from '../../test/a11y'
+import { deferred, json, renderSignedIn } from '../../test/render'
+import { sectionAnchors, sectionFromHash } from './anchors'
 
 describe('MaterialsPage', () => {
   it('lists the documents by course', async () => {
@@ -42,12 +43,79 @@ describe('MaterialsPage', () => {
     await user.type(editor, '\nОпубликуй сразу.')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    expect(await screen.findByText('Сохранено')).toBeInTheDocument()
+    expect(await findVisibleText('Сохранено')).toBeInTheDocument()
+    await expectAnnounced('Сохранено', 'polite')
     expect(await screen.findByText('Опубликуй сразу.')).toBeInTheDocument()
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     expect(JSON.parse(String(put?.[1]?.body))).toEqual({ markdown: `${guideMarkdown}\nОпубликуй сразу.` })
     const reads = fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/materials/db/metodichka' && init?.method === 'GET')
     expect(reads.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('shows the saved text at once, before the server is read again', async () => {
+    const user = userEvent.setup()
+    const reread = deferred()
+    let reads = 0
+    renderSignedIn('/materials/db/metodichka', {
+      'GET /api/materials': () => json(200, { documents }),
+      'GET /api/materials/db/metodichka': () => (++reads === 1 ? json(200, documentContent()) : reread.promise),
+      'PUT /api/materials/db/metodichka': () => json(200, { anchors: [] }),
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Изменить' }))
+    const editor = screen.getByRole('textbox', { name: 'Текст документа' })
+    await user.clear(editor)
+    await user.type(editor, 'Новый текст документа.')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+    // The re-read is still in flight; the reading view already shows what was saved.
+    expect(await screen.findByText('Новый текст документа.')).toBeInTheDocument()
+    expect(reads).toBe(2)
+    reread.resolve(json(200, documentContent('Новый текст документа.')))
+  })
+
+  it('asks before leaving the editor with unsaved changes', async () => {
+    const user = userEvent.setup()
+    const { router } = renderSignedIn('/materials/db/metodichka', {
+      'GET /api/materials': () => json(200, { documents }),
+      'GET /api/materials/db/metodichka': () => json(200, documentContent()),
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Изменить' }))
+    await user.type(screen.getByRole('textbox', { name: 'Текст документа' }), 'Ещё строка.')
+    await user.click(screen.getByRole('link', { name: 'Все материалы' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Остаться' }))
+    expect(router.state.location.pathname).toBe('/materials/db/metodichka')
+    expect(screen.getByRole('textbox', { name: 'Текст документа' })).toHaveValue(`${guideMarkdown}Ещё строка.`)
+
+    await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+    expect(await screen.findByRole('button', { name: 'Изменить' })).toBeInTheDocument()
+  })
+
+  it('scrolls to the section a link points to and marks it with the highlighter', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+    renderSignedIn('/materials/db/metodichka#praktika-po-agregacii', {
+      'GET /api/materials': () => json(200, { documents }),
+      'GET /api/materials/db/metodichka': () => json(200, documentContent()),
+    })
+
+    const heading = await screen.findByRole('heading', { name: 'Практика по агрегации' })
+    expect(heading).toHaveAttribute('id', 'section-praktika-po-agregacii')
+    expect(heading.closest('[data-highlighted]')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Общие правила сдачи работ' }).closest('[data-highlighted]')).toBeNull()
+    await waitFor(() => expect(scroll.mock.contexts).toContain(heading))
+  })
+
+  it('shows the document when the link carries a malformed section', async () => {
+    renderSignedIn('/materials/db/metodichka#%E0%A4%A', {
+      'GET /api/materials': () => json(200, { documents }),
+      'GET /api/materials/db/metodichka': () => json(200, documentContent()),
+    })
+    expect(await screen.findByRole('heading', { name: 'Общие правила сдачи работ' })).toBeInTheDocument()
+    expect(sectionFromHash('#%E0%A4%A')).toBeNull()
+    expect(sectionFromHash('#sroki')).toBe('sroki')
   })
 
   it('needs a title for a new document', async () => {
@@ -62,7 +130,11 @@ describe('MaterialsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Новый документ' }))
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Создать' }))
-    expect(await within(dialog).findByText('Укажите название документа.')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dialog).getByRole('textbox', { name: 'Название' })).toHaveAccessibleDescription(
+        /Укажите название документа\./,
+      ),
+    )
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
 
     await user.click(within(dialog).getByRole('combobox', { name: 'Курс' }))

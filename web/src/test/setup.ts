@@ -40,11 +40,23 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
   }
 }
 
+// jsdom does not scroll; screens call this when a link points to a section.
+Element.prototype.scrollIntoView ??= function scrollIntoView() {}
+
+// jsdom has no object URLs; tests spy on these (restored after each test).
+URL.createObjectURL ??= () => 'blob:test'
+URL.revokeObjectURL ??= () => {}
+
 globalThis.ResizeObserver ??= NoopObserver as unknown as typeof ResizeObserver
 globalThis.IntersectionObserver ??= NoopObserver as unknown as typeof IntersectionObserver
 
 afterEach(() => {
   cleanup()
+  // Astryx's live regions stay mounted on the body between tests; an announcement must not leak
+  // into the next test (it would satisfy or confuse its assertions).
+  document.querySelectorAll('[data-astryx-live-region], [data-astryx-modal-live-region]').forEach(region => {
+    region.textContent = ''
+  })
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   sessionStorage.clear()

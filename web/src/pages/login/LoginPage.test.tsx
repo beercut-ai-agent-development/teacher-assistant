@@ -81,7 +81,9 @@ describe('LoginPage', () => {
     await user.type(code, 'wrong-code')
     await user.click(screen.getByRole('button', { name: 'Войти' }))
 
-    expect(await screen.findByText('Неверный преподаватель или код доступа.')).toBeInTheDocument()
+    // The message is the code field's own status (Astryx also copies it into its live region
+    // a frame later, so the field's accessible description is the stable place to read it).
+    await waitFor(() => expect(code).toHaveAccessibleDescription(/Неверный преподаватель или код доступа\./))
     expect(code).toHaveValue('wrong-code')
     expect(tokenStore.get()).toBeNull()
     await waitFor(() => expect(screen.queryByText('Главный экран')).not.toBeInTheDocument())

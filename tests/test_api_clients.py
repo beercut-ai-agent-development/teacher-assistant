@@ -149,7 +149,7 @@ def test_model_usage_without_a_key(api):
 
 
 def test_model_usage_maps_and_caches_the_gateway_answer(api):
-    client, _ = api(gigachat_api_key="test-key", llm_offline=True)
+    client, _ = api(gigachat_api_key="test-key")
     calls = []
 
     def fetch(base_url, api_key):
@@ -165,7 +165,7 @@ def test_model_usage_maps_and_caches_the_gateway_answer(api):
         == second
         == {
             "configured": True,
-            "offline": True,
+            "offline": False,
             "used": 12,
             "remaining": 88,
             "tokens": 3400,
@@ -173,6 +173,28 @@ def test_model_usage_maps_and_caches_the_gateway_answer(api):
         }
     )
     assert calls == [("https://contest.ctai.dev/v1", "test-key")]
+
+
+def test_model_usage_offline_never_calls_the_gateway(api):  # wave 7
+    client, _ = api(gigachat_api_key="test-key", llm_offline=True)
+    calls = []
+
+    def fetch(base_url, api_key):
+        calls.append(base_url)
+        return {"used": 12, "remaining": 88, "tokens": 3400, "remainingTokens": 96600}
+
+    client.app.state.model_usage.fetch = fetch
+    headers = login(client)
+    r = client.get("/api/model/usage", headers=headers)
+    assert r.status_code == 200 and calls == []
+    assert r.json() == {
+        "configured": True,
+        "offline": True,
+        "used": None,
+        "remaining": None,
+        "tokens": None,
+        "remaining_tokens": None,
+    }
 
 
 def test_model_usage_gateway_failure_gives_nulls(api):
@@ -298,6 +320,45 @@ def test_malformed_submission_requests(api):
         "/api/submissions",
         content=b"{not json",
         headers={**headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422 and error_code(r) == "validation_error"
+
+
+@pytest.mark.parametrize(
+    "declared", ["²".encode("latin-1"), "１２".encode(), b"12abc", b"-5", b" "]
+)
+def test_a_content_length_that_is_not_an_integer_is_refused(api, declared):  # wave 5
+    client, _ = api()
+    headers = login(client)
+    r = client.post(
+        "/api/submissions",
+        content=b'{"text": "SELECT 1;"}',
+        headers={**headers, "Content-Type": "application/json", "Content-Length": declared},
+    )
+    assert r.status_code == 422 and error_code(r) == "validation_error"
+    assert r.json()["error"]["details"] == {"field": "content-length"}
+
+
+def test_a_lone_surrogate_in_the_name_is_refused(api):  # wave 5
+    client, _ = api()
+    headers = login(client)
+    r = client.post(
+        "/api/submissions",
+        content=b'{"name": "\\ud800.sql", "text": "SELECT 1;"}',
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422 and error_code(r) == "validation_error"
+    assert r.json()["error"]["details"] == {"field": "name"}
+    assert client.get("/api/submissions", headers=headers).json()["submissions"] == []
+
+
+def test_multipart_without_a_boundary_is_refused(api):  # wave 5
+    client, _ = api()
+    headers = login(client)
+    r = client.post(
+        "/api/submissions",
+        content=b'--x\r\nContent-Disposition: form-data; name="file"\r\n\r\nSELECT 1;\r\n--x--',
+        headers={**headers, "Content-Type": "multipart/form-data"},
     )
     assert r.status_code == 422 and error_code(r) == "validation_error"
 

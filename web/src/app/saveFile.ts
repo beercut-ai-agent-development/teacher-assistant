@@ -2,6 +2,9 @@
 // bearer token never goes into a link.
 import { safeFilename } from '../api/client'
 
+/** How long the object URL lives: long enough for a slow browser to start the download. */
+export const REVOKE_DELAY_MS = 5_000
+
 export function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -11,6 +14,5 @@ export function saveBlob(blob: Blob, filename: string) {
   document.body.append(link)
   link.click()
   link.remove()
-  // Revoked on the next tick, after the browser has started the download.
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS)
 }
