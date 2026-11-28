@@ -358,8 +358,11 @@ def submission_formats(text: str) -> set[str]:
 
 
 # A word about handing a work in, at the start of a word: «сдача», «присылайте», «загрузите»,
-# «отправьте». «Формат» alone is not one: a lecture's slides «в формате PDF» are no submission.
-_SUBMISSION_CUE = re.compile(r"(?<!\w)(?:сда|присла|присыла|загруз|загруж|отправ)", re.IGNORECASE)
+# «отправьте», «принимаются», «оформляется». «Формат» alone is not one: a lecture's slides «в
+# формате PDF» are no submission. The limit: «Файл должен быть в формате PDF» is not seen either.
+_SUBMISSION_CUE = re.compile(
+    r"(?<!\w)(?:сда|присла|присыла|загруз|загруж|отправ|принима|оформл)", re.IGNORECASE
+)
 # Sentences end with «.», «!», «?» or «…» before a space, or at a line break; «practice4.sql»
 # stays whole.
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?…])\s+|\n+")

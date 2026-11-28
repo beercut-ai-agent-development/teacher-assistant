@@ -1,6 +1,6 @@
 """The creation branch of a turn (spec 4.5): lesson plan, slides, announcement, assignment.
 
-Every function takes the turn (`app.agent.turn._Turn`) and adds its parts to the reply.
+Every function takes the turn (`app.agent.turn.Turn`) and adds its parts to the reply.
 """
 
 from __future__ import annotations
@@ -27,25 +27,25 @@ from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
 
 if TYPE_CHECKING:
-    from app.agent.turn import _Turn
+    from app.agent.turn import Turn
 
 # The assignment is saved last and becomes current; slides are a file, not a draft.
 _CREATION_ORDER = ("lesson_plan", "slides", "announcement", "assignment")
 
 
-def create(turn: _Turn) -> None:
+def create(turn: Turn) -> None:
     make = turn.plan.make
     schedule: ToolResult | None = None
     lessons: list[dict[str, Any]] = []
     # Slides need the lesson and the materials exactly like a lesson plan.
     if turn.plan.schedule != "none" or "lesson_plan" in make or "slides" in make:
         period = "next" if turn.plan.schedule == "none" else turn.plan.schedule
-        schedule = turn._schedule(period, infer_course=True)
+        schedule = turn.schedule(period, infer_course=True)
         lessons = schedule.data.get("lessons", []) if schedule.status == "ok" else []
     query = turn.plan.search or (lessons[0]["topic"] if lessons else turn.question)
     hits: list[SectionHit] = []
     if {"lesson_plan", "slides", "assignment"} & set(make):
-        found = turn._search(query)
+        found, _ = turn.search(query)
         if found is None:
             return
         hits = found
@@ -53,7 +53,7 @@ def create(turn: _Turn) -> None:
         turn.course = turn.courses[0]
     course = turn.course
     if course is None:
-        turn._ask_course(turn.courses)
+        turn.ask_course(turn.courses)
         return
     # The course may have been settled after the schedule: only its lessons count.
     lessons = [lesson for lesson in lessons if lesson["course_id"] == course["id"]]
@@ -69,7 +69,7 @@ def create(turn: _Turn) -> None:
         # Two formats in the materials stop the turn until the teacher chooses (D5).
         # Every section the drafts may quote or pass on is settled, not only the format
         # section: without a task document the hits themselves are the requirements.
-        settled = turn._settle_formats([*([] if base_format is None else [base_format]), *hits])
+        settled = turn.settle_formats([*([] if base_format is None else [base_format]), *hits])
         if settled is None:
             return
     hits = settled.kept(hits)
@@ -93,7 +93,7 @@ def create(turn: _Turn) -> None:
     # slides alone has nothing to publish.
     drafts_asked = set(make) - {"slides"}
     if turn.plan.publish and drafts_asked and drafts_asked <= turn.saved_kinds:
-        turn._publish()
+        turn.publish()
     elif turn.plan.publish and not drafts_asked and turn.reply.files:
         turn.parts.append(render.NOT_PUBLISHABLE)
     if turn.draft_sources:
@@ -101,7 +101,7 @@ def create(turn: _Turn) -> None:
         turn.parts.append(render.sources_block(list(enumerate(turn.draft_sources, start=1))))
 
 
-def _draft_group(turn: _Turn, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
+def _draft_group(turn: Turn, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
     if lesson is not None:
         return lesson["group"]
     if turn.group is not None:
@@ -111,7 +111,7 @@ def _draft_group(turn: _Turn, course: dict[str, str], lesson: dict[str, Any] | N
 
 
 def _lesson_plan(
-    turn: _Turn,
+    turn: Turn,
     course: dict[str, str],
     schedule: ToolResult | None,
     lesson: dict[str, Any] | None,
@@ -136,10 +136,10 @@ def _lesson_plan(
             constrained=turn.constrained,
         )
     except LLMError as exc:
-        turn._unavailable(exc)
+        turn.unavailable(exc)
         return False
     written = "\n".join(fields.model_dump().values())
-    if not turn._date_guard(written, [s.text for s in context], [lesson]):
+    if not turn.date_guard(written, [s.text for s in context], [lesson]):
         _save(
             turn,
             course,
@@ -153,7 +153,7 @@ def _lesson_plan(
 
 
 def _slides(
-    turn: _Turn,
+    turn: Turn,
     course: dict[str, str],
     base: list[Section],
     context: list[Section],
@@ -165,10 +165,10 @@ def _slides(
     try:
         points = compose.slides_points(turn.llm, sections=context, constrained=turn.constrained)
     except LLMError as exc:
-        turn._unavailable(exc)
+        turn.unavailable(exc)
         return False
     lessons = [lesson] if lesson is not None else []
-    if turn._date_guard("\n".join(points), [s.text for s in context], lessons):
+    if turn.date_guard("\n".join(points), [s.text for s in context], lessons):
         return True
     if lesson is not None:
         topic = lesson["topic"]
@@ -184,7 +184,7 @@ def _slides(
         points=points,
         format_override=format_override,
     )
-    result = turn._tool(
+    result = turn.tool(
         "export_presentation",
         course=course["id"],
         group=group,
@@ -210,7 +210,7 @@ def _slides(
     return True
 
 
-def _announcement(turn: _Turn, course: dict[str, str], lessons: list[dict[str, Any]]) -> bool:
+def _announcement(turn: Turn, course: dict[str, str], lessons: list[dict[str, Any]]) -> bool:
     group = _draft_group(turn, course, None)
     try:
         body = compose.announcement(
@@ -222,13 +222,13 @@ def _announcement(turn: _Turn, course: dict[str, str], lessons: list[dict[str, A
         )
     except LLMError as exc:
         if exc.code != "needs_model":
-            turn._unavailable(exc)
+            turn.unavailable(exc)
             return False
         # The offline stand-in has no text to announce: ask for it, the other kinds go on.
         turn.reply.status = "llm_unavailable"
         turn.parts.append(render.ANNOUNCEMENT_NEEDS_TEXT)
         return True
-    if not turn._date_guard(body, [], lessons):
+    if not turn.date_guard(body, [], lessons):
         _save(
             turn,
             course,
@@ -242,7 +242,7 @@ def _announcement(turn: _Turn, course: dict[str, str], lessons: list[dict[str, A
 
 
 def _assignment(
-    turn: _Turn,
+    turn: Turn,
     course: dict[str, str],
     hits: list[SectionHit],
     base: list[Section],
@@ -262,7 +262,7 @@ def _assignment(
         turn.reply.status = "llm_unavailable"
         note = render.SUGGESTIONS_SKIPPED.format(code=exc.code)
     else:
-        if turn._ungrounded(written, [s.text for s in quoted], []):
+        if turn.ungrounded(written, [s.text for s in quoted], []):
             note = render.SUGGESTIONS_SKIPPED_DATES
         else:
             suggestions = written
@@ -282,7 +282,7 @@ def _assignment(
 
 
 def _save(
-    turn: _Turn,
+    turn: Turn,
     course: dict[str, str],
     kind: str,
     *,
@@ -291,7 +291,7 @@ def _save(
     body: str,
     **extra: Any,
 ) -> None:
-    result = turn._tool(
+    result = turn.tool(
         "save_draft",
         kind=kind,
         course=course["id"],
@@ -323,7 +323,7 @@ def _save(
     _add_sources(turn, result.sources)
 
 
-def _add_sources(turn: _Turn, sources: Sequence[SourceRef]) -> None:
+def _add_sources(turn: Turn, sources: Sequence[SourceRef]) -> None:
     """Add the sources of a saved draft or a built file, each anchor once."""
     seen = {source.anchor for source in turn.draft_sources}
     for source in sources:

@@ -233,3 +233,12 @@ def test_items_under_a_line_with_a_colon_are_second_level():  # wave 4c
         ("Отдельный пункт без вводной строки.", 0),
         ("Один SQL-файл practice4.sql.", 0),
     ]
+
+
+def test_list_marks_are_dropped_on_the_practice_slide_only():  # fix 6
+    sources = [("db/vvedenie#intro", "1. Введение — Цели"), ("db/x#a", "- Раздел")]
+    goals = ["Цели занятия:", "- Первая цель."]
+    deck = open_deck(render_presentation(deck_plan(goals=goals), sources, "", "sage"))
+    assert texts(deck.slides[1])[1:] == goals
+    assert [p.level for p in deck.slides[1].placeholders[1].text_frame.paragraphs] == [0, 0]
+    assert texts(deck.slides[4])[1:] == ["1. Введение — Цели", "- Раздел"]

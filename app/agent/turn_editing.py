@@ -1,6 +1,6 @@
 """The current draft's branch of a turn (spec 4.6): an edit, a deadline, a publication.
 
-Every function takes the turn (`app.agent.turn._Turn`) and adds its parts to the reply.
+Every function takes the turn (`app.agent.turn.Turn`) and adds its parts to the reply.
 """
 
 from __future__ import annotations
@@ -13,14 +13,14 @@ from app.agent.plan import asks_to_add, replacement_request
 from app.llm.client import LLMError
 
 if TYPE_CHECKING:
-    from app.agent.turn import _Turn
+    from app.agent.turn import Turn
 
 
-def current_draft_work(turn: _Turn) -> None:
-    draft = turn._current_draft()
+def current_draft_work(turn: Turn) -> None:
+    draft = turn.current_draft()
     if draft is None:
         if turn.plan.publish:
-            turn._publish()
+            turn.publish()
         else:
             turn.parts.append(render.NO_DRAFT)
         return
@@ -30,7 +30,7 @@ def current_draft_work(turn: _Turn) -> None:
         if body is None:
             return
     if body is not None or turn.plan.deadline:
-        result = turn._tool("update_draft", body=body, deadline=turn.plan.deadline or None)
+        result = turn.tool("update_draft", body=body, deadline=turn.plan.deadline or None)
         if result.status != "ok":
             turn.parts.append(render.tool_problem(result))
             return
@@ -44,10 +44,10 @@ def current_draft_work(turn: _Turn) -> None:
             )
         )
     if turn.plan.publish:
-        turn._publish()
+        turn.publish()
 
 
-def _edited(turn: _Turn, current: str) -> str | None:
+def _edited(turn: Turn, current: str) -> str | None:
     """The new body of an edit; the server applies it, so the rest stays verbatim.
 
     None (with the reply part added) when the edit stops the turn.
@@ -75,9 +75,9 @@ def _edited(turn: _Turn, current: str) -> str | None:
             turn.reply.status = "llm_unavailable"
             turn.parts.append(render.EDIT_NEEDS_MODEL)
         else:
-            turn._unavailable(exc)
+            turn.unavailable(exc)
         return None
-    if turn._date_guard(written, [current], []):
+    if turn.date_guard(written, [current], []):
         return None
     if body is None or body == current:
         turn.parts.append(render.EDIT_NOT_FOUND)

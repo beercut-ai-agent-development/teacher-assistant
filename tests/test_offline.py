@@ -193,7 +193,21 @@ def test_offline_never_writes_the_instruction_into_a_draft():  # wave 6
     assert added == "Пункт про NULL"
     added = compose.addition(llm, request="Допиши в конец: Сдайте вовремя.", body="Текст.")
     assert added == "Сдайте вовремя."
-    for request in ("Добавь", "Добавь в задание:"):
+    for request, fragment in (
+        ("Добавь пункт про NULL, пожалуйста", "Пункт про NULL"),
+        ("Добавь пункт про NULL?", "Пункт про NULL"),
+        ("Добавь требование назвать файл по фамилии", "Требование назвать файл по фамилии"),
+    ):
+        assert compose.addition(llm, request=request, body="Текст.") == fragment
+    # An instruction, a bare object or a single word is not a fragment: nothing is added.
+    for request in (
+        "Добавь",
+        "Добавь в задание:",
+        "Дополни задание",
+        "Добавь в задание",
+        "Измени текст задания: сделай понятнее, добавь пример",
+        "Добавь: исправь опечатки",
+    ):
         with pytest.raises(LLMError) as raised:
             compose.addition(llm, request=request, body="Текст.")
         assert raised.value.code == "needs_model"
