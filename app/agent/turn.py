@@ -495,14 +495,11 @@ class _Turn:
         through a tool, so the trace keeps its steps.
         """
         try:
-            pairs = formats.conflicts(
+            settled, open_pair = formats.settle(
                 sections,
                 lambda course_id, query: self.deps.materials.search(
                     course_ids=[course_id], query=query
                 ),
-            )
-            settled, open_pair = formats.settle(
-                pairs,
                 formats.stored_choices(self.deps.conversations, self.cid),
                 self.deps.materials.get_section,
             )
@@ -662,7 +659,9 @@ class _Turn:
         settled = formats.Settled()
         if {"lesson_plan", "slides", "assignment"} & set(make):
             # Two formats in the materials stop the turn until the teacher chooses (D5).
-            settled = self._settle_formats([] if base_format is None else [base_format])
+            # Every section the drafts may quote or pass on is settled, not only the format
+            # section: without a task document the hits themselves are the requirements.
+            settled = self._settle_formats([*([] if base_format is None else [base_format]), *hits])
             if settled is None:
                 return
         hits = settled.kept(hits)
