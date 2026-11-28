@@ -1,4 +1,4 @@
-"""A deterministic stand-in for the model, and a client that falls back to it.
+"""A deterministic stand-in for the model.
 
 `OfflineLLM` answers the agent's own requests, recognised by their system message, so a turn
 runs without the gateway. It never invents a fact: every text it returns is either a fixed
@@ -6,7 +6,6 @@ neutral phrase or text copied from the request it was given.
 """
 
 import json
-import logging
 import re
 from datetime import date, datetime
 from typing import Any
@@ -16,12 +15,11 @@ from app.agent.grounding import END_OF_DAY, stated_dates, stated_times
 from app.agent.intents import has_publish_intent
 from app.agent.plan import PLAN_RULES, TurnPlan, asks_to_create
 from app.clock import TZ
-from app.llm.client import ChatMessage, LLMClient, LLMError, LLMResponse, ToolSpec
+from app.llm.client import ChatMessage, LLMResponse, ToolSpec
 from app.sources.text import STOP_WORDS, stem_tokens
 
-logger = logging.getLogger("app.agent")
-
 ANSWER_CHARS = 300
+SEARCH_WORDS = 8
 ANNOUNCEMENT_PREFIX = "Уважаемые студенты! "
 LESSON_PLAN_FIELDS = {
     "results": "Студенты разбирают тему занятия; студенты применяют её на практике.",
@@ -40,9 +38,6 @@ SMALL_TALK = (
     "подготовить план занятия, домашнее задание или объявление как черновик "
     "и подготовить публикацию после вашего подтверждения."
 )
-
-# Gateway failures the stand-in answers for; a bad reply is the model's, not the transport's.
-FALLBACK_CODES = frozenset({"timeout", "rate_limited", "unavailable", "not_configured"})
 
 _WORD = re.compile(r"\w+")
 _NOW = re.compile(r"^Сейчас (\d{2}\.\d{2}\.\d{4})", re.MULTILINE)
@@ -69,6 +64,11 @@ _EDIT_CUES = ("измени", "поправ", "исправ", "замени", "�
 _DEADLINE_CUES = ("срок", "дедлайн")
 _COURSE_WORDS = frozenset({"курс", "курса", "курсе", "курсу", "курсом"})
 _CONTENT_WORDS = frozenset({"сдавать", "сдать", "тема"})
+_QUESTION_WORDS = frozenset(
+    {"что", "как", "какой", "какая", "какие", "какое", "когда", "где", "сколько"}
+)
+_QUESTION_OPENINGS = (("есть", "ли"), ("в", "каком"))
+_SHOW_VERBS = frozenset({"покажи", "открой", "найди", "расскажи"})
 _CONTENT_CUES = ("задани", "критери", "срок", "дедлайн", "формат", "практик", "лекци")
 
 
@@ -83,15 +83,21 @@ def _courses(context: str) -> list[tuple[str, list[str]]]:
     ]
 
 
-def _today(context: str) -> date:
+def _today(context: str) -> date | None:
+    """The stand date of the context line «Сейчас …»; None if that line is malformed."""
     now = _NOW.search(context)
     if now is None:
         return datetime.now(TZ).date()
-    return datetime.strptime(now[1], "%d.%m.%Y").date()
+    try:
+        return datetime.strptime(now[1], "%d.%m.%Y").date()
+    except ValueError:
+        return None
 
 
-def _deadline(text: str, today: date) -> str:
+def _deadline(text: str, today: date | None) -> str:
     """The earliest date the text states, at its earliest stated time or 23:59."""
+    if today is None:
+        return ""
     dates = stated_dates(text, today)
     if not dates:
         return ""
@@ -128,7 +134,7 @@ def _search(text: str, group: str, course: str) -> str:
         and not asks_to_create(word)
         and not has_publish_intent(word)
     ]
-    return " ".join(kept)
+    return " ".join(kept[:SEARCH_WORDS])
 
 
 def offline_plan(text: str, context: str) -> TurnPlan:
@@ -146,10 +152,17 @@ def offline_plan(text: str, context: str) -> TurnPlan:
         if any(word.startswith(_DEADLINE_CUES) for word in words)
         else ""
     )
-    # A message that edits, publishes or sets a deadline is about the current draft,
-    # unless it asks to make something.
-    about_draft = edit_verb or publish or bool(deadline)
-    make = _make(words) if asks_to_create(text) or not about_draft else []
+    # A question, a request to show, or a message that edits, publishes or sets a deadline
+    # makes nothing unless it asks to make something.
+    not_a_creation = (
+        "?" in text
+        or (words[0] if words else "") in _QUESTION_WORDS | _SHOW_VERBS
+        or tuple(words[:2]) in _QUESTION_OPENINGS
+        or edit_verb
+        or publish
+        or bool(deadline)
+    )
+    make = _make(words) if asks_to_create(text) or not not_a_creation else []
     folded = text.casefold()
     text_stems = set(stem_tokens(text))
     courses = _courses(context)
@@ -274,34 +287,3 @@ class OfflineLLM:
             answer = _ANSWERS.get(system)
             content = "" if answer is None else answer(user)
         return LLMResponse(content=content, offline=True)
-
-
-class FallbackLLM:
-    """Asks `primary` first and `secondary` when the primary is unreachable."""
-
-    def __init__(self, primary: LLMClient, secondary: LLMClient) -> None:
-        self._primary = primary
-        self._secondary = secondary
-
-    def complete(
-        self,
-        messages: list[ChatMessage],
-        *,
-        tools: list[ToolSpec] | None = None,
-        max_tokens: int | None = None,
-        temperature: float = 0.0,
-        response_format: dict[str, Any] | None = None,
-    ) -> LLMResponse:
-        kwargs: dict[str, Any] = {
-            "tools": tools,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "response_format": response_format,
-        }
-        try:
-            return self._primary.complete(messages, **kwargs)
-        except LLMError as exc:
-            if exc.code not in FALLBACK_CODES:
-                raise
-            logger.warning("llm fallback to the offline stand-in: code=%s", exc.code)
-            return self._secondary.complete(messages, **kwargs)

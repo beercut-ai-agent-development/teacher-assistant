@@ -5,7 +5,7 @@ from app.agent import render
 from app.agent.compose import ADDITION_SYSTEM, ANSWER_SYSTEM, REVISION_SYSTEM, SMALL_TALK_SYSTEM
 from app.agent.drafting import numbered_lines
 from app.agent.offline import OfflineLLM
-from app.agent.orchestrator import Agent
+from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
 from app.agent.reply import TIME_LIMIT_TEXT
 from app.agent.tools import build_registry
 from app.clock import TZ
@@ -1239,3 +1239,13 @@ def test_online_turn_is_not_marked(deps):
     agent, _ = make_agent([plan(schedule="today")])
     reply = ask(agent, deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
     assert reply.offline is False and render.OFFLINE_NOTE not in reply.text
+
+
+def test_offline_note_comes_before_the_preview(deps):
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание")
+    assert reply.offline is True and reply.preview is not None
+    note = reply.text.index(render.OFFLINE_NOTE)
+    assert note < reply.text.index("Предпросмотр публикации:")
+    assert reply.text.endswith(CONFIRMATION_QUESTION)

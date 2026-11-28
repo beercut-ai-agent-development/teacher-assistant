@@ -3,7 +3,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.agent.offline import FallbackLLM, OfflineLLM
+from app.agent.fallback import FallbackLLM
+from app.agent.offline import OfflineLLM
 from app.agent.orchestrator import Agent
 from app.agent.tools import build_registry
 from app.api.deps import REQUEST_ID_HEADER, RequestIdMiddleware
@@ -29,8 +30,12 @@ def _prepare_database(settings: Settings, app: FastAPI) -> None:
 def _model_client(settings: Settings, llm: LLMClient | None) -> LLMClient:
     """The injected client or the gateway, or the offline stand-in, with its optional fallback."""
     if llm is None:
-        llm = OfflineLLM() if settings.llm_offline else GatewayLLM(settings)
-    if settings.llm_fallback_offline and not isinstance(llm, OfflineLLM):
+        if settings.llm_offline:
+            return OfflineLLM()
+        # In fallback mode the stand-in is the retry: the gateway gets one attempt.
+        retries = 0 if settings.llm_fallback_offline else settings.llm_max_retries
+        llm = GatewayLLM(settings.model_copy(update={"llm_max_retries": retries}))
+    if settings.llm_fallback_offline:
         llm = FallbackLLM(llm, OfflineLLM())
     return llm
 
