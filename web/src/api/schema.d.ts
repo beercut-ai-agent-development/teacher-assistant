@@ -494,6 +494,7 @@ export interface components {
              * @default []
              */
             files: components["schemas"]["ReplyFile"][];
+            review?: components["schemas"]["ReviewReply"] | null;
         };
         /** AnchorsResponse */
         AnchorsResponse: {
@@ -539,6 +540,8 @@ export interface components {
              * @enum {string}
              */
             presentation_template: "sage" | "midnight";
+            /** Submission Id */
+            submission_id?: string | null;
         };
         /** ConfirmResult */
         ConfirmResult: {
@@ -886,6 +889,40 @@ export interface components {
             size: number;
             /** Url */
             url: string;
+        };
+        /**
+         * ReviewCriterion
+         * @description One rubric item: `points` and `found` are None for an item the teacher checks.
+         */
+        ReviewCriterion: {
+            /** Criterion */
+            criterion: string;
+            /** Points */
+            points: number | null;
+            /** Maximum */
+            maximum: number;
+            /** Found */
+            found: boolean | null;
+            /** Fragment */
+            fragment?: string | null;
+            /** Advice */
+            advice?: string | null;
+        };
+        /**
+         * ReviewReply
+         * @description The review a turn saved; `points` leaves out the items the teacher checks.
+         */
+        ReviewReply: {
+            /** Draft Id */
+            draft_id: string;
+            /** Submission Id */
+            submission_id: string;
+            /** Points */
+            points: number;
+            /** Maximum */
+            maximum: number;
+            /** Criteria */
+            criteria: components["schemas"]["ReviewCriterion"][];
         };
         /** Section */
         Section: {

@@ -16,12 +16,23 @@ export interface ScreenFrameProps {
   children?: ReactNode
   /** Padding of the content region; tables run edge to edge with 0. */
   contentPadding?: 0 | 4 | 6
+  /** Maximum width of the header and content, centred when the screen is wider (reading screens). */
+  contentWidth?: number
 }
 
-export function ScreenFrame({ title, description, actions, toolbar, children, contentPadding = 6 }: ScreenFrameProps) {
+export function ScreenFrame({
+  title,
+  description,
+  actions,
+  toolbar,
+  children,
+  contentPadding = 6,
+  contentWidth,
+}: ScreenFrameProps) {
   return (
     <Layout
       height="fill"
+      contentWidth={contentWidth}
       header={
         <LayoutHeader hasDivider padding={6} paddingBlockEnd={toolbar ? 0 : 6}>
           <VStack gap={4}>

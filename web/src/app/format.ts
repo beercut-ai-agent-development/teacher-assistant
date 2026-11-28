@@ -59,3 +59,54 @@ export function plural(n: number, forms: [string, string, string]): string {
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1]
   return forms[2]
 }
+
+/** «2 декабря, 08:00» */
+export function formatDayTime(iso: string): string {
+  const t = wallClock(iso)
+  return t ? `${t.day} ${MONTHS[t.month - 1]}, ${pad(t.hour)}:${pad(t.minute)}` : iso
+}
+
+/** «2 дек. 2026, 08:00:15»-like stamp for logs: date and time with seconds, stand wall clock. */
+export function formatLogTime(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):?(\d{2})?/.exec(iso)
+  if (!match) return iso
+  const [, year, month, day, hour, minute, second = '00'] = match
+  return `${day}.${month}.${year} ${hour}:${minute}:${second}`
+}
+
+/** The UTC offset written in an ISO string («+09:00»), or null when it has none. */
+export function isoOffset(iso: string): string | null {
+  const match = /([+-]\d{2}:\d{2}|Z)$/.exec(iso)
+  if (!match) return null
+  return match[1] === 'Z' ? '+00:00' : match[1]
+}
+
+/**
+ * The value of a date-and-time field («YYYY-MM-DDTHH:MM») for an ISO deadline, in the wall-clock
+ * time written in the string (the stand's), never converted to the browser's time zone.
+ */
+export function toDateTimeField(iso: string | null): string | undefined {
+  if (!iso) return undefined
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/.exec(iso)
+  return match ? match[1] : undefined
+}
+
+/** The ISO deadline for a field value, in the same wall-clock time with the stand's offset. */
+export function fromDateTimeField(value: string, offset: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?/.exec(value)
+  const base = match ? match[1] : value
+  return `${base}:${match?.[2]?.slice(1) ?? '00'}${offset}`
+}
+
+/** «117 байт», «22,3 КБ» */
+export function formatBytes(size: number): string {
+  if (size < 1024) return `${size} ${plural(size, ['байт', 'байта', 'байт'])}`
+  const kib = size / 1024
+  if (kib < 1024) return `${kib.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} КБ`
+  return `${(kib / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`
+}
+
+/** Digits grouped as Russian text does: «977 000». */
+export function formatNumber(value: number): string {
+  return value.toLocaleString('ru-RU')
+}

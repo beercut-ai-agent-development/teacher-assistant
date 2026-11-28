@@ -164,6 +164,43 @@
       "value": "\"JetBrains Mono Variable\", ui-monospace, monospace",
       "source": "dial",
       "on": "code"
+    },
+    {
+      "thing": "corners",
+      "value": "square",
+      "source": "dial",
+      "on": "card",
+      "when": "elevation:low"
+    },
+    {
+      "thing": "font-family",
+      "value": "\"Literata Variable\", Georgia, serif",
+      "source": "property",
+      "on": "card",
+      "when": "elevation:low"
+    },
+    {
+      "thing": "--font-family-body",
+      "value": "\"Literata Variable\", Georgia, serif",
+      "source": "token",
+      "on": "card",
+      "when": "elevation:low"
+    },
+    {
+      "thing": "background-color",
+      "value": "#FFFFFF",
+      "source": "property",
+      "on": "card",
+      "when": "elevation:low",
+      "mode": "light"
+    },
+    {
+      "thing": "background-color",
+      "value": "#232B3F",
+      "source": "property",
+      "on": "card",
+      "when": "elevation:low",
+      "mode": "dark"
     }
   ],
   "lifted": [],
