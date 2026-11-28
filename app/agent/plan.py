@@ -2,13 +2,14 @@
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
+from app.agent.drafting import FORMAT_NAMES
 from app.agent.prompts import WEEKDAYS, CurrentDraft
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.sources.text import stem_tokens
@@ -147,9 +148,9 @@ _NA = re.compile(r"\s+на\s+", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!;](?=\s|$)|\n")
 _COMMAND_LINK = r"(?:а\s+потом|и\s+потом|и\s+затем|затем|потом|и)"
 _COMMAND_TAIL = re.compile(
-    rf"(?:\s+{_COMMAND_LINK}\s+|\s*,\s+(?:{_COMMAND_LINK}\s+)?)"
-    r"(?:опублик|публик|размест|выложи|постав|сохран|отправ|подготов|покаж)\w*.*$",
-    re.IGNORECASE | re.DOTALL,
+    rf"(?:\s+{_COMMAND_LINK}\s+|\s*,\s+(?P<linked>{_COMMAND_LINK}\s+)?)"
+    r"(?P<verb>(?:опублик|публик|размест|выложи|постав|сохран|отправ|подготов|покаж)\w*)",
+    re.IGNORECASE,
 )
 
 PREVIOUS_LIMIT = 4  # earlier teacher messages the planner sees
@@ -272,8 +273,16 @@ _COURSE_REPLY_FILLERS = frozenset(
 )
 
 
+_NEGATION = re.compile(r"(?<!\w)не(?!\w)", re.IGNORECASE)
+
+
 def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str] | None:
-    """The course a clarification reply names, if it names one course and asks nothing else."""
+    """The course a clarification reply names, if it names one course and asks nothing else.
+
+    A reply with «не» names no course: «Не анализ данных» refuses one.
+    """
+    if _NEGATION.search(text):
+        return None
     folded = text.strip().casefold()
     stems = set(stem_tokens(text)) - _COURSE_REPLY_FILLERS
     matches = [
@@ -285,11 +294,43 @@ def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str]
     return matches[0] if len(matches) == 1 else None
 
 
+def _past_or_participle(word: str) -> bool:
+    """«подготовил», «создан», «подготовленный»: a form of a verb that asks for nothing."""
+    word = word.lower()
+    return word.endswith(_NOT_A_REQUEST_ENDINGS) or "нн" in word
+
+
+_SIDE_FILLERS = _COURSE_REPLY_FILLERS | frozenset(stem_tokens("требование формат файл"))
+_SIDE_WORDS = {"перв": 0, "1": 0, "втор": 1, "2": 1}
+
+
+def match_side(text: str, formats: Sequence[Collection[str]]) -> int | None:
+    """The side (0 or 1) a reply to the conflict question chooses, if it only chooses one.
+
+    `formats` are the file formats each side names; a format word chooses the side it belongs
+    to only when the other side does not name it. Negation and any other word give None.
+    """
+    if _NEGATION.search(text):
+        return None
+    stems = set(stem_tokens(text)) - _SIDE_FILLERS
+    sides: set[int] = set()
+    for stem in stems:
+        if stem in _SIDE_WORDS:
+            sides.add(_SIDE_WORDS[stem])
+        elif stem in FORMAT_NAMES:
+            owners = [side for side, named in enumerate(formats) if stem in named]
+            if len(owners) != 1:
+                return None
+            sides.add(owners[0])
+        else:
+            return None
+    return sides.pop() if len(sides) == 1 else None
+
+
 def _is_creation_request(word: str, following: str) -> bool:
     return (
         word.startswith(_CREATION_CUES)
-        and not word.endswith(_NOT_A_REQUEST_ENDINGS)
-        and "нн" not in word
+        and not _past_or_participle(word)
         and not following.startswith(("срок", "дедлайн"))  # «Сделай срок …» sets a deadline
     )
 
@@ -315,6 +356,16 @@ def _quoted(text: str, start: int) -> tuple[str, int] | None:
     return None if end == -1 else (text[start + 1 : end], end + 1)
 
 
+def _without_command(text: str) -> str:
+    """`text` cut before a new command; after a bare comma a participle is not one
+    («на Б, подготовленный текст»)."""
+    for tail in _COMMAND_TAIL.finditer(text):
+        bare_comma = tail[0].lstrip().startswith(",") and tail["linked"] is None
+        if not (bare_comma and _past_or_participle(tail["verb"])):
+            return text[: tail.start()]
+    return text
+
+
 def replacement_request(text: str) -> tuple[str, str] | None:
     """(old, new) of a request «замени X на Y» in the teacher's own words, if there is one."""
     verb = _REPLACE_VERB.search(text)
@@ -335,6 +386,6 @@ def replacement_request(text: str) -> tuple[str, str] | None:
     else:
         rest = text[na.end() :]
         end = _SENTENCE_END.search(rest)
-        new = _COMMAND_TAIL.sub("", rest if end is None else rest[: end.start()])
+        new = _without_command(rest if end is None else rest[: end.start()])
     old, new = old.strip(), new.strip()
     return (old, new) if old and new else None

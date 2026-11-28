@@ -147,19 +147,29 @@ def base_document(
     return []
 
 
-def find_requirements(
-    hits: Sequence[SectionHit | Section], base_sections: Sequence[Section]
-) -> Requirements:
+def _by_role(sections: Sequence[Section]) -> dict[str, Section]:
+    """The first section of each role, in document order."""
     by_role: dict[str, Section] = {}
-    for section in base_sections:
+    for section in sections:
         role = _role(section.section_title)
         if role is not None:
             by_role.setdefault(role, section)
+    return by_role
+
+
+def find_requirements(
+    hits: Sequence[SectionHit | Section],
+    base_sections: Sequence[Section],
+    *,
+    format_override: Section | None = None,
+) -> Requirements:
+    """`format_override` is the format section the teacher chose over the base one (D5)."""
+    by_role = _by_role(base_sections)
     if "task" in by_role:
         return Requirements(
             document_title=base_sections[0].document_title,
             task=by_role["task"],
-            format=by_role.get("format"),
+            format=format_override or by_role.get("format"),
             criteria=by_role.get("criteria"),
             fallback=None,
         )
@@ -251,7 +261,8 @@ def _lines(text: str) -> list[str]:
     return [line for line in map(_bullet, text.splitlines()) if line]
 
 
-def _first_sentence(text: str) -> str:
+def first_sentence(text: str) -> str:
+    """The first sentence as one line, list marker and inline code marks removed."""
     text = " ".join(text.split())
     found = _FIRST_SENTENCE.match(text)
     return _bullet(found[0] if found else text)
@@ -265,11 +276,13 @@ def slides_plan(
     base_sections: Sequence[Section],
     context: Sequence[Section],
     points: Sequence[str],
+    format_override: Section | None = None,
 ) -> tuple[PresentationPlan, list[Section]]:
     """The deck and the sections quoted on it, in slide order and each once.
 
     Everything is quoted from the materials except the model's three points; an empty section
-    falls back to the next rule, so no slide is ever empty.
+    falls back to the next rule, so no slide is ever empty. `format_override` is the format
+    section the teacher chose over the base one (D5).
     """
     title = _bullet(topic) or DEFAULT_TOPIC
     quoted: list[Section] = []
@@ -278,7 +291,7 @@ def slides_plan(
     goals = _lines(goals_section.text) if goals_section is not None else []
     if goals:
         quoted.append(goals_section)
-    elif intro is not None and (first := _first_sentence(intro.text)):
+    elif intro is not None and (first := first_sentence(intro.text)):
         goals = [first]
         quoted.append(intro)
     else:
@@ -289,22 +302,21 @@ def slides_plan(
             example = found[1]
             quoted.append(section)
             break
-    by_role: dict[str, Section] = {}
-    for section in base_sections:
-        role = _role(section.section_title)
-        if role is not None:
-            by_role.setdefault(role, section)
+    by_role = _by_role(base_sections)
+    if format_override is not None:
+        by_role["format"] = format_override
     practice = _lines(by_role["task"].text) if "task" in by_role else []
     if practice:
         quoted.append(by_role["task"])
     else:
         practice = [NO_TASK]
-    if "format" in by_role and (first := _first_sentence(by_role["format"].text)):
+    if "format" in by_role and (first := first_sentence(by_role["format"].text)):
         practice.append(first)
         quoted.append(by_role["format"])
     deck = PresentationPlan(
         title=title,
-        subtitle=_bullet(f"{course_title}, группа {group}" if group else course_title),
+        subtitle=_bullet(", ".join(filter(None, [course_title, group and f"группа {group}"])))
+        or title,
         goals=goals,
         explanation=list(points),
         example=example,
@@ -312,6 +324,52 @@ def slides_plan(
     )
     unique = list({section.anchor: section for section in quoted}.values())
     return deck, unique
+
+
+# Submission file formats named in a section (D5); a bare «SQL» is the course's subject, not a
+# file, so SQL counts only as «SQL-файл» or «.sql».
+_FORMAT_MARKERS = (
+    ("sql", re.compile(r"(?<!\w)sql-файл|\.sql(?!\w)", re.IGNORECASE)),
+    ("pdf", re.compile(r"(?<!\w)pdf(?!\w)", re.IGNORECASE)),
+    ("csv", re.compile(r"(?<!\w)csv(?!\w)", re.IGNORECASE)),
+    ("docx", re.compile(r"(?<!\w)docx(?!\w)", re.IGNORECASE)),
+    ("zip", re.compile(r"(?<!\w)zip(?!\w)", re.IGNORECASE)),
+)
+FORMAT_NAMES = frozenset(name for name, _ in _FORMAT_MARKERS)
+
+
+def submission_formats(text: str) -> set[str]:
+    """The file formats `text` names: sql, pdf, csv, docx, zip."""
+    return {name for name, marker in _FORMAT_MARKERS if marker.search(text)}
+
+
+def _about_submission(section: Section | SectionHit) -> bool:
+    return any(
+        cue in part.lower()
+        for part in (section.section_title, section.text)
+        for cue in ("сда", "формат")
+    )
+
+
+def format_conflict(
+    sections: Sequence[Section | SectionHit],
+) -> tuple[Section | SectionHit, Section | SectionHit] | None:
+    """The first pair, in the given order, of sections of one course that speak about
+    submission and name different file formats; None when the materials agree."""
+    named = [
+        (section, formats)
+        for section in sections
+        if _about_submission(section) and (formats := submission_formats(section.text))
+    ]
+    for index, (first, first_formats) in enumerate(named):
+        for second, second_formats in named[index + 1 :]:
+            if (
+                first.anchor != second.anchor
+                and first.course_id == second.course_id
+                and first_formats != second_formats
+            ):
+                return first, second
+    return None
 
 
 class LineEdit(BaseModel):

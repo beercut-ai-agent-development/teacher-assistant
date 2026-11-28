@@ -16,6 +16,7 @@ from app.agent.plan import (
     ground_plan,
     make_plan,
     match_course,
+    match_side,
     replacement_request,
 )
 from app.agent.prompts import CurrentDraft
@@ -268,6 +269,8 @@ OFFERED = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "tit
         ("Давай анализ данных", "da"),
         ("по курсу Анализ данных", "da"),
         ("про анализ данных", "da"),
+        ("Не анализ данных", None),
+        ("нет, не анализ данных", None),
     ],
 )
 def test_match_course(text, expected):
@@ -342,6 +345,9 @@ def test_asks_to_add(text, expected):
         ("Замени два на три, опубликуй", ("два", "три")),
         ("Замени два на три, а потом опубликуй", ("два", "три")),
         ("Замени Иванов, Петров на Сидоров", ("Иванов, Петров", "Сидоров")),
+        ("Замени А на Б, подготовленный текст", ("А", "Б, подготовленный текст")),
+        ("Замени А на Б, подготовленный текст, и опубликуй", ("А", "Б, подготовленный текст")),
+        ("Замени А на Б, подготовь объявление", ("А", "Б")),
     ],
 )
 def test_replacement_request(text, expected):
@@ -363,3 +369,45 @@ def test_first_json_object_skips_an_unbalanced_start():
 def test_first_json_object_without_an_object_is_none():
     assert first_json_object("нет объекта") is None
     assert first_json_object("[1, 2]") is None
+
+
+SIDES = ({"sql"}, {"pdf"})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("первое", 0),
+        ("Второе", 1),
+        ("первый", 0),
+        ("второй", 1),
+        ("первая", 0),
+        ("вторая", 1),
+        ("1", 0),
+        ("2", 1),
+        ("[1]", 0),
+        ("[2]", 1),
+        ("PDF", 1),
+        ("pdf", 1),
+        ("SQL-файл", 0),
+        (".pdf", 1),
+        ("второе, пожалуйста", 1),
+        ("давай PDF", 1),
+        ("пусть будет первое", 0),
+        ("второе требование", 1),
+        ("CSV", None),
+        ("первое или второе", None),
+        ("первое, но PDF", None),
+        ("не первое", None),
+        ("Подготовь задание по JOIN для ИС-21", None),
+        ("Что у меня завтра?", None),
+        ("", None),
+    ],
+)
+def test_match_side(text, expected):
+    assert match_side(text, SIDES) == expected
+
+
+def test_match_side_needs_a_format_of_exactly_one_side():
+    assert match_side("PDF", ({"pdf", "sql"}, {"pdf"})) is None
+    assert match_side("SQL", ({"pdf", "sql"}, {"pdf"})) == 0

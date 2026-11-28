@@ -112,7 +112,7 @@ def test_a_long_example_is_cut():
     block = "\n".join(f"{n:02d} " + "x" * 300 for n in range(60))
     deck = open_deck(render_presentation(deck_plan(example=block), SOURCES, "", "sage"))
     paragraphs = deck.slides[2].placeholders[1].text_frame.paragraphs[3:]
-    assert len(paragraphs) <= 13 and paragraphs[-1].text == "…"
+    assert len(paragraphs) == 9 and paragraphs[-1].text == "…"
     assert all(len(run.text) <= 101 for p in paragraphs for run in p.runs)
     assert paragraphs[0].text == "00 " + "x" * 97 + "…"
 

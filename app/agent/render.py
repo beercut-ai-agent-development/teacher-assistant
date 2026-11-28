@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.agent.drafting import first_sentence
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -19,6 +20,9 @@ DEADLINE_NOTICES = {
     "23:59. Проверьте срок.",
     "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
     "Укажите его явно, например: 06.12.2026 18:00.",
+    # No tool reports this code: the turn adds the text itself (spec 3.5).
+    "deadline_earlier": "Срок назван в прошлом сообщении. Повторите его в этом сообщении, "
+    "и я сохраню его.",
 }
 FALLBACK_SECTIONS = 3  # sections shown without the model's retelling
 OFFLINE_NOTE = (
@@ -226,6 +230,24 @@ def slides_ready(name: str, count: int) -> str:
         f"Презентация готова: {name}, слайдов: {count}."
         " Скачайте её кнопкой под ответом или в разделе «Файлы»."
     )
+
+
+def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -> str:
+    """The question of D5: two submission formats in the materials, the teacher chooses."""
+    return "\n".join(
+        [
+            "В материалах курса два разных требования к формату сдачи:",
+            *(
+                f"[{n}] {section.ref().title}: {first_sentence(section.text)}"
+                for n, section in enumerate((first, second), start=1)
+            ),
+            "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу.",
+        ]
+    )
+
+
+def chosen_requirement(number: int) -> str:
+    return f"Действующим вы назвали требование [{number}]."
 
 
 def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:
