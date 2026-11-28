@@ -17,7 +17,7 @@ import { useMe, useSchedule } from '../../api/queries'
 import type { CourseInfo, Lesson, SchedulePeriod } from '../../api/types'
 import { ScreenFrame } from '../../app/ScreenFrame'
 import { formatDayShort, formatTime, plural } from '../../app/format'
-import { PHONE_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
+import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 
 const PERIODS: { value: SchedulePeriod; label: string }[] = [
   { value: 'today', label: 'Сегодня' },
@@ -27,6 +27,7 @@ const PERIODS: { value: SchedulePeriod; label: string }[] = [
 ]
 
 const ALL = 'all'
+const PANEL_ID = 'schedule-period-panel'
 
 type LessonRow = Lesson & Record<string, unknown>
 
@@ -90,16 +91,16 @@ const wideColumns: TableColumn<LessonRow>[] = [
   },
 ]
 
-// At phone width one row carries everything, so the table never scrolls sideways.
+// In a narrow column one row carries everything, so the table never scrolls sideways.
 const narrowColumns: TableColumn<LessonRow>[] = [
   {
     key: 'starts_at',
     header: 'Когда',
-    width: pixel(104),
+    width: pixel(120),
     renderCell: lesson => (
       <VStack gap={0.5}>
         <Text weight="medium" hasTabularNumbers>
-          {formatTime(lesson.starts_at)}
+          {formatTime(lesson.starts_at)}–{formatTime(lesson.ends_at)}
         </Text>
         <Text type="supporting" color="secondary">
           {formatDayShort(lesson.starts_at)}
@@ -115,7 +116,7 @@ const narrowColumns: TableColumn<LessonRow>[] = [
       <VStack gap={0.5}>
         <Text weight="medium">{lesson.topic}</Text>
         <Text type="supporting" color="secondary">
-          {lesson.course_title}, {lesson.group_id}, ауд. {lesson.room}
+          {lesson.kind}, {lesson.course_title}, {lesson.group_id}, ауд. {lesson.room}
         </Text>
       </VStack>
     ),
@@ -126,7 +127,8 @@ export function SchedulePage() {
   const [period, setPeriod] = useState<SchedulePeriod>('today')
   const [courseId, setCourseId] = useState<string | null>(null)
   const [groupId, setGroupId] = useState<string | null>(null)
-  const isNarrow = useMediaPreference(PHONE_QUERY)
+  // Below `lg` the content column beside the navigation is too narrow for five columns.
+  const isNarrow = useMediaPreference(NARROW_QUERY)
 
   const me = useMe()
   const courses = me.data?.courses ?? []
@@ -166,9 +168,14 @@ export function SchedulePage() {
           onChange={value => setGroupId(value && value !== ALL ? value : null)}
         />
       </HStack>
-      <TabList value={period} onChange={value => setPeriod(value as SchedulePeriod)} isFullBleed overflow="auto">
+      <TabList
+        role="tablist"
+        value={period}
+        onChange={value => setPeriod(value as SchedulePeriod)}
+        isFullBleed
+        overflow="auto">
         {PERIODS.map(p => (
-          <Tab key={p.value} value={p.value} label={p.label} />
+          <Tab key={p.value} value={p.value} label={p.label} panelId={PANEL_ID} />
         ))}
       </TabList>
     </VStack>
@@ -177,7 +184,7 @@ export function SchedulePage() {
   let content
   if (schedule.isPending) {
     content = (
-      <VStack gap={3} padding={6} aria-busy="true" aria-label="Загружаю расписание">
+      <VStack gap={3} padding={6} role="status" aria-busy="true" aria-label="Загружаю расписание">
         <Skeleton height={48} />
         <Skeleton height={48} />
         <Skeleton height={48} />
@@ -206,25 +213,30 @@ export function SchedulePage() {
     )
   } else {
     content = (
-      <Table<LessonRow>
-        data={rows}
-        columns={isNarrow ? narrowColumns : wideColumns}
-        idKey="id"
-        density="spacious"
-        dividers="rows"
-        verticalAlign="top"
-        hasHover
-        emptyState={
-          <EmptyState
-            headingLevel={2}
-            icon={<Icon icon={CalendarIcon} size="lg" />}
-            title="На этот период занятий нет"
-            description={courseId || groupId ? 'Попробуйте другой период или снимите фильтры.' : 'Попробуйте другой период.'}
-          />
-        }
-      />
+      // The inline padding plus the cells' own padding put the first column on the header's text line.
+      <VStack paddingInline={4}>
+        <Table<LessonRow>
+          data={rows}
+          columns={isNarrow ? narrowColumns : wideColumns}
+          idKey="id"
+          density="spacious"
+          dividers="rows"
+          verticalAlign="top"
+          hasHover
+          emptyState={
+            <EmptyState
+              headingLevel={2}
+              icon={<Icon icon={CalendarIcon} size="lg" />}
+              title="На этот период занятий нет"
+              description={courseId || groupId ? 'Попробуйте другой период или снимите фильтры.' : 'Попробуйте другой период.'}
+            />
+          }
+        />
+      </VStack>
     )
   }
+
+  const periodLabel = PERIODS.find(p => p.value === period)?.label ?? ''
 
   return (
     <ScreenFrame
@@ -234,7 +246,9 @@ export function SchedulePage() {
       }
       toolbar={toolbar}
       contentPadding={0}>
-      {content}
+      <VStack id={PANEL_ID} role="tabpanel" aria-label={`Расписание: ${periodLabel}`}>
+        {content}
+      </VStack>
     </ScreenFrame>
   )
 }

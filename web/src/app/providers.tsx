@@ -15,8 +15,9 @@ function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        // A 4xx answer will not change on retry; a dropped connection or a 5xx may.
-        retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 1,
+        // An answer the server explained with a code (503 source_unavailable included) is shown
+        // at once; only a dropped connection or an unreadable answer is tried once more.
+        retry: (count, error) => !(error instanceof ApiError && error.isFromServer) && count < 1,
         refetchOnWindowFocus: false,
       },
     },

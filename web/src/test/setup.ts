@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
+import { sessionValue } from '../api/storage'
 
 // jsdom lacks these browser APIs that Astryx and the motion code read.
 if (!window.matchMedia) {
@@ -30,9 +31,11 @@ globalThis.IntersectionObserver ??= NoopObserver as unknown as typeof Intersecti
 
 afterEach(() => {
   cleanup()
-  sessionStorage.clear()
-  localStorage.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+  sessionValue.clearMemory()
+  localStorage.clear()
 })
 
 // jsdom has no WebGL or 2D canvas; the background component checks for a null context.

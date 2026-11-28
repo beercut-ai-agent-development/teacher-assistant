@@ -1,5 +1,6 @@
 // The one way the application talks to the backend: JSON over fetch, the bearer token from
 // sessionStorage, errors as ApiError. Nothing here logs the token or puts it in a URL.
+import { sessionValue } from './storage'
 import type { ErrorBody } from './types'
 
 const TOKEN_KEY = 'kafedra.session.token'
@@ -7,13 +8,13 @@ const TOKEN_KEY = 'kafedra.session.token'
 /** The bearer token of the signed-in teacher, kept for the browser tab only. */
 export const tokenStore = {
   get(): string | null {
-    return sessionStorage.getItem(TOKEN_KEY)
+    return sessionValue.get(TOKEN_KEY)
   },
   set(token: string) {
-    sessionStorage.setItem(TOKEN_KEY, token)
+    sessionValue.set(TOKEN_KEY, token)
   },
   clear() {
-    sessionStorage.removeItem(TOKEN_KEY)
+    sessionValue.remove(TOKEN_KEY)
   },
 }
 
@@ -22,20 +23,32 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly details: Record<string, unknown>
+  /** True when the server itself sent the code; false for a dropped connection or an unreadable answer. */
+  readonly isFromServer: boolean
 
-  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: Record<string, unknown> = {},
+    isFromServer = false,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.details = details
+    this.isFromServer = isFromServer
   }
 }
 
-let unauthorizedHandler: (() => void) | null = null
+let unauthorizedHandler: ((sentToken: string) => void) | null = null
 
-/** The session registers its sign-out here; it runs when an authorized request gets a 401. */
-export function setUnauthorizedHandler(handler: (() => void) | null) {
+/**
+ * The session registers its sign-out here. It runs when an authorized request gets a 401 and
+ * receives the token that request carried, so a late 401 for an old token can be ignored.
+ */
+export function setUnauthorizedHandler(handler: ((sentToken: string) => void) | null) {
   unauthorizedHandler = handler
 }
 
@@ -62,6 +75,7 @@ async function readError(response: Response): Promise<ApiError> {
           error.code,
           typeof error.message === 'string' && error.message ? error.message : fallback.message,
           error.details ?? {},
+          true,
         )
       }
     } catch {
@@ -92,7 +106,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 
   if (!response.ok) {
     const error = await readError(response)
-    if (response.status === 401 && token) unauthorizedHandler?.()
+    if (response.status === 401 && token) unauthorizedHandler?.(token)
     throw error
   }
   return response
@@ -102,7 +116,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const response = await send(method, path, body)
   if (response.status === 204) return undefined as T
   const text = await response.text()
-  return (text ? JSON.parse(text) : undefined) as T
+  if (!text) return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new ApiError(response.status, 'invalid_response', 'Сервер прислал ответ, который не удалось прочитать.')
+  }
+}
+
+/** A file name safe to save: no folders, no parent references, no control characters. */
+export function safeFilename(name: string, fallback = 'file'): string {
+  const cleaned = name
+    .replace(/[\\/]/g, '_')
+    .replace(/\.\.+/g, '.')
+    // oxlint-disable-next-line no-control-regex -- removing control characters is the point
+    .replace(/[\u0000-\u001f]/g, '')
+    .trim()
+    .replace(/^\.+/, '')
+  return cleaned || fallback
 }
 
 /** The file name from `Content-Disposition`, preferring the RFC 5987 UTF-8 form. */
@@ -117,8 +148,8 @@ export function filenameFromDisposition(header: string | null): string | null {
     }
   }
   const plain = /filename\s*=\s*("([^"]*)"|[^;]+)/i.exec(header)
-  if (plain) return (plain[2] ?? plain[1]).trim()
-  return null
+  const name = plain ? (plain[2] ?? plain[1]).trim() : ''
+  return name || null
 }
 
 export const api = {
@@ -130,7 +161,8 @@ export const api = {
   async download(path: string): Promise<{ blob: Blob; filename: string }> {
     const response = await send('GET', path)
     const blob = await response.blob()
-    const fallback = path.split('/').filter(Boolean).pop() ?? 'file'
-    return { blob, filename: filenameFromDisposition(response.headers.get('Content-Disposition')) ?? fallback }
+    const fallback = path.split(/[?#]/)[0].split('/').filter(Boolean).pop() ?? 'file'
+    const named = filenameFromDisposition(response.headers.get('Content-Disposition')) ?? fallback
+    return { blob, filename: safeFilename(named, safeFilename(fallback)) }
   },
 }

@@ -3,7 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, setUnauthorizedHandler, tokenStore } from '../api/client'
-import { queryKeys } from '../api/queries'
+import { sessionValue } from '../api/storage'
+import { sessionKeys } from '../api/queries'
 import type { LoginRequest, LoginResponse, TeacherInfo } from '../api/types'
 
 const TEACHER_KEY = 'kafedra.session.teacher'
@@ -18,7 +19,7 @@ export interface Session {
 const SessionContext = createContext<Session | null>(null)
 
 function readTeacher(): TeacherInfo | null {
-  const raw = sessionStorage.getItem(TEACHER_KEY)
+  const raw = sessionValue.get(TEACHER_KEY)
   if (!raw) return null
   try {
     return JSON.parse(raw) as TeacherInfo
@@ -34,7 +35,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => {
     tokenStore.clear()
-    sessionStorage.removeItem(TEACHER_KEY)
+    sessionValue.remove(TEACHER_KEY)
     setToken(null)
     setTeacher(null)
     // Server state belongs to the teacher who signed out.
@@ -47,8 +48,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (accessCode) body.access_code = accessCode
       const response = await api.post<LoginResponse>('/api/auth/demo-login', body)
       tokenStore.set(response.token)
-      sessionStorage.setItem(TEACHER_KEY, JSON.stringify(response.teacher))
-      queryClient.setQueryData(queryKeys.me, { teacher: response.teacher, courses: response.courses })
+      sessionValue.set(TEACHER_KEY, JSON.stringify(response.teacher))
+      queryClient.setQueryData(sessionKeys.me, { teacher: response.teacher, courses: response.courses })
       setToken(response.token)
       setTeacher(response.teacher)
       return response
@@ -57,7 +58,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   )
 
   useEffect(() => {
-    setUnauthorizedHandler(signOut)
+    // A 401 signs out only the session that sent the request: a late answer to a request made
+    // under an earlier token must not end a session that has just started.
+    setUnauthorizedHandler(sentToken => {
+      if (sentToken === tokenStore.get()) signOut()
+    })
     return () => setUnauthorizedHandler(null)
   }, [signOut])
 
