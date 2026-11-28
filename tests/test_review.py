@@ -79,6 +79,15 @@ UNCONFIRMED_WORKS = {
         " ON c.id = o.customer_id AND o.amount > 0;",
         0,
     ),
+    "implicit comma join": (
+        "SELECT o.id, c.name FROM orders AS o, customers AS c WHERE c.id = o.customer_id;",
+        0,
+    ),
+    "explicit cross join": (
+        "SELECT o.id, c.name FROM orders AS o CROSS JOIN customers AS c"
+        " WHERE c.id = o.customer_id;",
+        0,
+    ),
     "inside a cte": (
         "WITH t AS (SELECT c.id, o.id AS order_id FROM customers AS c"
         " LEFT JOIN orders AS o ON o.customer_id = c.id) SELECT * FROM t;",
@@ -94,6 +103,14 @@ def test_a_join_the_code_cannot_confirm_is_left_to_the_teacher(criteria, case):
     assert item.points is None and item.found is None
     assert item.fragment and "JOIN" in item.fragment
     assert item.advice == UNCONFIRMED
+
+
+def test_an_implicit_comma_join_is_quoted_with_its_condition(criteria):  # wave 3
+    work = "SELECT o.id, c.name FROM orders o, customers c WHERE c.id = o.customer_id;"
+    inner, left, _ = check_submission(work, criteria).criteria
+    assert (inner.criterion, inner.points, inner.found) == ("INNER JOIN", None, None)
+    assert "customers AS c" in inner.fragment and "WHERE c.id = o.customer_id" in inner.fragment
+    assert (left.points, left.found) == (0, False)
 
 
 def test_comparison_next_to_an_unconfirmed_join_is_left_to_the_teacher(criteria):

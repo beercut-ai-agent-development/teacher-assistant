@@ -38,9 +38,19 @@ def _missing(field: str) -> RequestValidationError:
 
 async def _read_capped(request: Request) -> bytes:
     """The request body, refused with 413 as soon as it is known to exceed the cap."""
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-        raise ApiError(413, "submission_too_large")
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        declared = declared.strip()
+        # ASCII digits only: `str.isdigit` also accepts «²», which `int` refuses.
+        if not (declared.isascii() and declared.isdigit()):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Заголовок Content-Length должен быть целым числом.",
+                {"field": "content-length"},
+            )
+        if int(declared) > MAX_BODY_BYTES:
+            raise ApiError(413, "submission_too_large")
     body = bytearray()
     # A chunked body without Content-Length is stopped by the running count.
     async for chunk in request.stream():
@@ -118,6 +128,13 @@ def _text(data: bytes) -> str:
 
 def _name(name: str | None) -> str:
     cleaned = (name or "").strip()[:MAX_NAME_LENGTH]
+    try:
+        # JSON may carry a lone surrogate (\ud800), which no UTF-8 column can store.
+        cleaned.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ApiError(
+            422, "validation_error", "Имя работы должно быть текстом.", {"field": "name"}
+        ) from None
     return cleaned or DEFAULT_NAME
 
 

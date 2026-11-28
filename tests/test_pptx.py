@@ -2,10 +2,19 @@ from io import BytesIO
 
 import pytest
 from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.dml import MSO_FILL
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.oxml.ns import qn
 from pydantic import ValidationError
 
-from app.export.pptx import PresentationPlan, file_name, render_presentation, slide_count
+from app.export.pptx import (
+    TEMPLATES_DIR,
+    PresentationPlan,
+    file_name,
+    render_presentation,
+    slide_count,
+)
 
 SOURCES = [
     ("db/praktika-4#celi", "Практика 4. Соединения таблиц (JOIN) — Цели"),
@@ -75,11 +84,18 @@ def test_every_text_is_editable_and_there_are_no_pictures():
                     assert paragraph.text == "".join(run.text for run in paragraph.runs)
 
 
+def example_shape(slide):
+    (shape,) = [s for s in slide.shapes if s.has_text_frame and not s.is_placeholder]
+    return shape
+
+
 def test_example_lines_are_monospace():
     deck = open_deck(render_presentation(deck_plan(), SOURCES, "", "sage"))
     body = deck.slides[2].placeholders[1].text_frame.paragraphs
-    assert all(p.runs[0].font.name == "Courier New" for p in body[3:])
+    assert [p.text for p in body] == deck_plan().explanation
     assert body[0].runs[0].font.name is None
+    code = example_shape(deck.slides[2]).text_frame.paragraphs
+    assert all(p.runs[0].font.name == "Courier New" for p in code)
 
 
 def test_without_an_example_the_slide_has_the_points_only():
@@ -111,7 +127,7 @@ def test_long_bullets_get_a_smaller_font():
 def test_a_long_example_is_cut():
     block = "\n".join(f"{n:02d} " + "x" * 300 for n in range(60))
     deck = open_deck(render_presentation(deck_plan(example=block), SOURCES, "", "sage"))
-    paragraphs = deck.slides[2].placeholders[1].text_frame.paragraphs[3:]
+    paragraphs = example_shape(deck.slides[2]).text_frame.paragraphs
     assert len(paragraphs) == 9 and paragraphs[-1].text == "…"
     assert all(len(run.text) <= 101 for p in paragraphs for run in p.runs)
     assert paragraphs[0].text == "00 " + "x" * 97 + "…"
@@ -149,3 +165,80 @@ def test_plan_limits():
 )
 def test_file_name(topic, group, name):
     assert file_name(topic, group) == name
+
+
+def template_style(template, idx):
+    """(colour, font) of the first level of a placeholder of the template's content layout."""
+    layout = Presentation(str(TEMPLATES_DIR / f"{template}.pptx")).slide_layouts.get_by_name(
+        "Title and Body"
+    )
+    (rpr,) = layout.placeholders[idx]._element.xpath("./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr")
+    color = rpr.find(qn("a:solidFill")).find(qn("a:srgbClr")).get("val")
+    return RGBColor.from_string(color), rpr.find(qn("a:latin")).get("typeface")
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+def test_title_slide_uses_the_template_colours_and_font(template):  # wave 4a
+    slide = open_deck(render_presentation(deck_plan(), SOURCES, "", template)).slides[0]
+    title_style, body_style = template_style(template, 0), template_style(template, 1)
+    assert title_style != body_style
+    for shape, (color, font) in (
+        (slide.placeholders[0], title_style),
+        (slide.placeholders[1], body_style),
+    ):
+        (paragraph,) = shape.text_frame.paragraphs
+        (run,) = paragraph.runs
+        assert (run.font.color.rgb, run.font.name) == (color, font)
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+def test_the_example_is_one_tinted_monospace_block(template):  # wave 4b
+    deck = open_deck(render_presentation(deck_plan(), SOURCES, "", template))
+    slide = deck.slides[2]
+    body = slide.placeholders[1]
+    code = example_shape(slide)
+    assert [p.text for p in code.text_frame.paragraphs] == EXAMPLE.splitlines()
+    assert code.top >= body.top + body.height and code.top + code.height <= deck.slide_height
+    assert (code.left, code.width) == (body.left, body.width)
+    assert code.fill.type == MSO_FILL.SOLID
+    background = deck.slide_master.background.fill.fore_color.rgb
+    assert code.fill.fore_color.rgb != background
+    color, _ = template_style(template, 1)
+    sizes = set()
+    for paragraph in code.text_frame.paragraphs:
+        assert paragraph.space_before == 0 and paragraph.space_after == 0
+        assert paragraph.line_spacing == 1.0
+        (run,) = paragraph.runs
+        assert run.font.name == "Courier New" and run.font.color.rgb == color
+        sizes.add(run.font.size)
+    assert len(sizes) == 1
+
+
+def test_items_under_a_line_with_a_colon_are_second_level():  # wave 4c
+    practice = [
+        "Напишите два запроса к базе shop:",
+        "- INNER JOIN: список заказов.",
+        "- LEFT JOIN: список клиентов.",
+        "Добавьте пояснение: сравните результаты.",
+        "- Отдельный пункт без вводной строки.",
+        "Один SQL-файл practice4.sql.",
+    ]
+    deck = open_deck(render_presentation(deck_plan(practice=practice), SOURCES, "", "sage"))
+    paragraphs = deck.slides[3].placeholders[1].text_frame.paragraphs
+    assert [(p.text, p.level) for p in paragraphs] == [
+        ("Напишите два запроса к базе shop:", 0),
+        ("INNER JOIN: список заказов.", 1),
+        ("LEFT JOIN: список клиентов.", 1),
+        ("Добавьте пояснение: сравните результаты.", 0),
+        ("Отдельный пункт без вводной строки.", 0),
+        ("Один SQL-файл practice4.sql.", 0),
+    ]
+
+
+def test_list_marks_are_dropped_on_the_practice_slide_only():  # fix 6
+    sources = [("db/vvedenie#intro", "1. Введение — Цели"), ("db/x#a", "- Раздел")]
+    goals = ["Цели занятия:", "- Первая цель."]
+    deck = open_deck(render_presentation(deck_plan(goals=goals), sources, "", "sage"))
+    assert texts(deck.slides[1])[1:] == goals
+    assert [p.level for p in deck.slides[1].placeholders[1].text_frame.paragraphs] == [0, 0]
+    assert texts(deck.slides[4])[1:] == ["1. Введение — Цели", "- Раздел"]

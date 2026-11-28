@@ -343,8 +343,9 @@ def test_slides_plan_quotes_the_materials(deps):
     assert deck.example == INNER_JOIN_EXAMPLE
     assert deck.practice == [
         "Напишите два запроса к базе shop:",
-        "INNER JOIN: список заказов с именем клиента (таблицы orders и customers).",
-        "LEFT JOIN: список всех клиентов с их заказами, включая клиентов без заказов.",
+        # List items keep a mark, so the deck nests them under the line with the colon.
+        "- INNER JOIN: список заказов с именем клиента (таблицы orders и customers).",
+        "- LEFT JOIN: список всех клиентов с их заказами, включая клиентов без заказов.",
         "Добавьте пояснение: сравните результаты двух запросов и объясните, почему число строк"
         " различается.",
         "Один SQL-файл practice4.sql с двумя запросами.",
@@ -516,6 +517,43 @@ def test_format_conflict_needs_two_submission_sections_of_one_course():
     assert drafting.format_conflict([sql, not_submission]) is None
     assert drafting.format_conflict([sql, other_course]) is None
     assert drafting.format_conflict([sql, same, pdf]) == (sql, pdf)
+
+
+LECTURE_FORMATS = "Слайды лекции выложены в формате PDF, примеры JOIN в формате CSV."
+
+
+@pytest.mark.parametrize(
+    ("title", "text", "speaks"),
+    [
+        ("Материалы лекции", LECTURE_FORMATS, False),  # wave 8: «формат» alone is no cue
+        ("Формат", "Файлы в формате PDF.", False),
+        ("Формат сдачи", "Только PDF.", True),  # the title is about submission
+        ("Сдача работы", "Один SQL-файл practice4.sql.", True),
+        ("Материалы", "Работы присылайте в формате PDF.", True),
+        ("Материалы", "Отчёт загружается в формате DOCX.", True),
+        ("Материалы", "Архив отправьте как ZIP.", True),
+        ("Материалы", "Что сдавать: CSV-файл summary.csv.", True),
+        ("Требования", "Работы принимаются в формате PDF.", True),  # fix 3
+        ("Требования", "Отчёт оформляется в формате PDF.", True),  # fix 3
+        # The known limit: a format demanded with no submission word is not seen.
+        ("Требования", "Файл должен быть в формате PDF.", False),
+        # The submission word must be in the sentence that names the format.
+        ("Материалы", "Работы сдаются в срок. Слайды выложены в формате PDF.", False),
+        ("Материалы", "Работа сдаётся вовремя. Пример: файл demo.sql.", False),
+    ],
+)
+def test_a_section_speaks_about_submission_only_with_a_submission_word(title, text, speaks):
+    assert drafting.names_submission_format(_note("x", title, text)) is speaks
+
+
+def test_a_lecture_naming_formats_is_no_conflict_but_the_demo_pair_is(deps, clock):
+    base = deps.materials.document_sections("db", "praktika-4")
+    fmt = drafting.find_requirements([], base).format
+    lecture = _doc_section("lekciya-4", "Лекция 4. Соединения таблиц", "Материалы", LECTURE_FORMATS)
+    assert drafting.format_conflict([fmt, lecture]) is None
+    set_pdf_conflict(deps.conn, clock, True)
+    (addendum,) = deps.materials.document_sections("db", "praktika-4-format-pdf")
+    assert drafting.format_conflict([fmt, lecture, addendum]) == (fmt, addendum)
 
 
 def test_chosen_format_section_replaces_the_base_one(deps):

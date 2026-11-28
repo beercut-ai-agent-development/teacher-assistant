@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from app.access import AccessDenied
+from app.agent import render
 from app.drafts import DraftNotFound
 from app.files import FileNotFound
 from app.publication import PublicationError
@@ -49,6 +50,10 @@ _PUBLICATION_STATUS = {
     "already_published": 409,
 }
 _HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
+_SOURCE_UNAVAILABLE = {
+    "schedule": render.SCHEDULE_UNAVAILABLE,
+    "materials": render.MATERIALS_UNAVAILABLE,
+}
 
 
 class ApiError(Exception):
@@ -110,7 +115,9 @@ async def _file_not_found(_: Request, exc: Exception) -> JSONResponse:
 
 async def _source_unavailable(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, SourceUnavailable)
-    return error_response(503, "source_unavailable", details={"source": exc.source})
+    # The same sentence the agent gives for this source's outage.
+    message = _SOURCE_UNAVAILABLE.get(exc.source)
+    return error_response(503, "source_unavailable", message, {"source": exc.source})
 
 
 async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
