@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Помощник преподавателя",
+    "slug": "kafedra-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "kafedra",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "dev.kafedra.mobile",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "CFBundleDevelopmentRegion": "ru",
+        "CFBundleLocalizations": ["ru"]
+      }
+    },
+    "android": {
+      "package": "dev.kafedra.mobile",
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#2A3FC0",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 120
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/golos-text/400Regular/GolosText_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/golos-text/500Medium/GolosText_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/golos-text/600SemiBold/GolosText_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/literata/400Regular/Literata_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/literata/500Medium/Literata_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/literata/600SemiBold/Literata_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/jetbrains-mono/400Regular/JetBrainsMono_400Regular.ttf"
+          ]
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

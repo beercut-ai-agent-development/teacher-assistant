@@ -1,0 +1,13 @@
+import { Stack } from 'expo-router'
+
+import { stackHeader } from '@/navigation/stack-header'
+import { useTheme } from '@/theme'
+
+export default function DraftsLayout() {
+  const theme = useTheme()
+  return (
+    <Stack screenOptions={{ header: stackHeader, contentStyle: { backgroundColor: theme.colors.paper } }}>
+      <Stack.Screen name="index" options={{ title: 'Черновики' }} />
+    </Stack>
+  )
+}
