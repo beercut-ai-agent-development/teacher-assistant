@@ -5,7 +5,7 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pydantic import ValidationError
 
-from app.export.pptx import PresentationPlan, file_name, render_presentation
+from app.export.pptx import PresentationPlan, file_name, render_presentation, slide_count
 
 SOURCES = [
     ("db/praktika-4#celi", "Практика 4. Соединения таблиц (JOIN) — Цели"),
@@ -108,6 +108,26 @@ def test_long_bullets_get_a_smaller_font():
     assert long_size < short_size
 
 
+def test_a_long_example_is_cut():
+    block = "\n".join(f"{n:02d} " + "x" * 300 for n in range(60))
+    deck = open_deck(render_presentation(deck_plan(example=block), SOURCES, "", "sage"))
+    paragraphs = deck.slides[2].placeholders[1].text_frame.paragraphs[3:]
+    assert len(paragraphs) <= 13 and paragraphs[-1].text == "…"
+    assert all(len(run.text) <= 101 for p in paragraphs for run in p.runs)
+    assert paragraphs[0].text == "00 " + "x" * 97 + "…"
+
+
+def test_special_characters_stay_intact():
+    text = "a < b && c\tтаб"
+    deck = open_deck(render_presentation(deck_plan(goals=[text]), SOURCES, "", "sage"))
+    assert texts(deck.slides[1])[1] == text
+
+
+def test_slide_count():
+    assert slide_count(render_presentation(deck_plan(), SOURCES, "", "sage")) == 5
+    assert slide_count(render_presentation(deck_plan(), [], "", "sage")) == 4
+
+
 def test_plan_limits():
     with pytest.raises(ValidationError):
         deck_plan(goals=["x" * 241])
@@ -123,6 +143,8 @@ def test_plan_limits():
         ("SQL JOIN", None, "SQL JOIN.pptx"),
         ('Практика 4: "JOIN" / LEFT?', None, "Практика 4 JOIN LEFT.pptx"),
         ("///", None, "Презентация.pptx"),
+        ("Т" * 100, "ИС-21", "Т" * 73 + ", ИС-21.pptx"),
+        ("Т" * 100, None, "Т" * 80 + ".pptx"),
     ],
 )
 def test_file_name(topic, group, name):

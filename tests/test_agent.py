@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from io import BytesIO
 
+import pytest
 from pptx import Presentation
 
 from app.agent import render
@@ -12,7 +13,7 @@ from app.agent.compose import (
     SLIDES_SYSTEM,
     SMALL_TALK_SYSTEM,
 )
-from app.agent.drafting import numbered_lines
+from app.agent.drafting import NO_TASK, numbered_lines
 from app.agent.offline import OfflineLLM
 from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
 from app.agent.reply import TIME_LIMIT_TEXT
@@ -1328,8 +1329,18 @@ def test_slides_from_course_materials(deps):  # S9
         "Презентация готова: SQL JOIN, ИС-21.pptx, слайдов: 5. Скачайте её кнопкой под ответом"
         " или в разделе «Файлы»."
     )
-    assert reply.text.split("\n\n")[-1].startswith("Источники:\n[1] ")
-    assert [s.anchor for s in reply.sources][0] == "db/praktika-4#intro"
+    quoted = [
+        "db/praktika-4#celi",
+        "db/lekciya-4#inner-join",
+        "db/praktika-4#zadanie",
+        "db/praktika-4#format-sdachi",
+    ]
+    assert [s.anchor for s in reply.sources] == quoted
+    titles = [deps.materials.get_section(anchor).ref().title for anchor in quoted]
+    assert sources == titles
+    assert reply.text.split("\n\n")[-1] == "\n".join(
+        ["Источники:", *(f"[{n}] {t}" for n, t in enumerate(titles, start=1))]
+    )
     audit = deps.conn.execute(
         "SELECT COUNT(*) FROM audit_log WHERE tool = 'export_presentation'"
     ).fetchone()[0]
@@ -1364,6 +1375,7 @@ def test_slides_are_not_a_draft_and_nothing_is_published(deps):
     reply = ask(agent, deps, cid, "Сделай слайды по JOIN для ИС-21 и опубликуй")
     assert len(reply.files) == 1 and reply.preview is None and previews(deps) == 0
     assert "prepare_publication" not in [s.tool for s in reply.trace]
+    assert render.NOT_PUBLISHABLE in (reply.text)
     assert deps.conversations.get_state(cid)["last_draft_id"] == draft.id
     assert reply.draft_id is None
 
@@ -1388,3 +1400,78 @@ def test_offline_model_builds_a_deck(deps):
     stored, deck = deck_of(deps, reply)
     assert stored.name.endswith(", ИС-21.pptx") and len(deck.slides) == 5
     assert reply.text.endswith(render.OFFLINE_NOTE)
+
+
+PRACTICE_MD_HEAD = "# Практика 4. Соединения таблиц (JOIN)\n\n"
+PRACTICE_INTRO = (
+    "Практическое занятие по теме «SQL JOIN» курса «Базы данных». Рассчитано на одну пару.\n\n"
+)
+PRACTICE_TASK = "## Задание\n\nНапишите два запроса к базе `shop` с JOIN.\n\n"
+PRACTICE_FORMAT = "## Формат сдачи\n\nОдин SQL-файл `practice4.sql`.\n\n"
+
+
+def replace_practice(deps, markdown):
+    deps.materials.upsert_document(
+        course_id="db",
+        slug="praktika-4",
+        title="Практика 4. Соединения таблиц (JOIN)",
+        kind="practice",
+        markdown=markdown,
+    )
+
+
+def deck_texts(deps, reply):
+    _, deck = deck_of(deps, reply)
+    return [slide_texts(slide) for slide in list(deck.slides)[1:]]
+
+
+@pytest.mark.parametrize(
+    ("markdown", "goals", "practice"),
+    [
+        (  # empty goals: the intro's first sentence
+            PRACTICE_MD_HEAD + PRACTICE_INTRO + "## Цели\n\n" + PRACTICE_TASK + PRACTICE_FORMAT,
+            ["Практическое занятие по теме «SQL JOIN» курса «Базы данных»."],
+            ["Напишите два запроса к базе shop с JOIN.", "Один SQL-файл practice4.sql."],
+        ),
+        (  # no intro and empty goals: the topic line
+            PRACTICE_MD_HEAD + "## Цели\n\n   \n\n" + PRACTICE_TASK + PRACTICE_FORMAT,
+            ["Тема занятия: SQL JOIN"],
+            ["Напишите два запроса к базе shop с JOIN.", "Один SQL-файл practice4.sql."],
+        ),
+        (  # an empty task and no format: the fixed line
+            PRACTICE_MD_HEAD + PRACTICE_INTRO + "## Цели\n\n- JOIN.\n\n## Задание\n\n"
+            "## Критерии и шкала\n\nМаксимум JOIN.\n",
+            ["JOIN."],
+            [NO_TASK],
+        ),
+    ],
+)
+def test_empty_sections_never_break_the_deck(deps, markdown, goals, practice):
+    replace_practice(deps, markdown)
+    agent, _ = make_agent([s9_plan(), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "ok" and len(reply.files) == 1
+    texts = deck_texts(deps, reply)
+    assert texts[0] == goals and texts[2] == practice
+
+
+def test_special_characters_in_materials_reach_the_deck_intact(deps):
+    replace_practice(
+        deps,
+        PRACTICE_MD_HEAD + PRACTICE_INTRO + "## Цели\n\n- a < b && c\tтаб JOIN\n\n" + PRACTICE_TASK,
+    )
+    agent, _ = make_agent([s9_plan(), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "ok"
+    assert deck_texts(deps, reply)[0] == ["a < b && c\tтаб JOIN"]
+
+
+def test_slides_with_a_draft_and_a_publish_request_keep_publishing(deps):
+    agent, _ = make_agent(
+        [s9_plan(make=["slides", "assignment"], publish=True), points_reply(), said(SUGGESTION)]
+    )
+    reply = ask(
+        agent, deps, deps.conversations.create(TEACHER), "Сделай слайды и задание, опубликуй"
+    )
+    assert len(reply.files) == 1 and [s.tool for s in reply.trace][-1] == "prepare_publication"
+    assert render.NOT_PUBLISHABLE not in (reply.text)

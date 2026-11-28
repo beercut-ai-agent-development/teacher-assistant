@@ -33,7 +33,7 @@ LESSON_PLAN_FIELDS = {
 SUGGESTIONS = (
     "- Проверьте решение на небольшом примере данных.\n- Сверьте результат с требованиями задания."
 )
-SLIDES_POINTS = {
+SLIDES_REPLY = {
     "points": [
         "Тема занятия разобрана в материалах курса.",
         "Пример ниже показывает, как применить тему на практике.",
@@ -272,7 +272,7 @@ _ANSWERS = {
     compose.ADDITION_SYSTEM: _addition,
     compose.REVISION_SYSTEM: _revision,
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
-    compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_POINTS, ensure_ascii=False),
+    compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
 }
 
 

@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.agent.drafting import STAGE_TITLES, LessonPlanFields, LineEdit
+from app.agent.drafting import STAGE_TITLES, LessonPlanFields, LineEdit, shorten
 from app.agent.grounding import stated_dates
 from app.agent.plan import first_json_object
 from app.agent.render import lesson_line
@@ -67,7 +67,6 @@ SLIDES_SYSTEM = """Ты помогаешь преподавателю вуза �
 Правила: опирайся только на разделы из блока data. Каждый тезис — одно предложение до 160 символов. Не называй даты, сроки и баллы."""  # noqa: E501
 
 SLIDES_POINTS = 3
-SLIDES_POINT_CHARS = 160
 
 _FIELD_NAMES = list(LessonPlanFields.model_fields)
 
@@ -245,7 +244,10 @@ def announcement(
 def slides_points(
     llm: LLMClient, *, sections: Sequence[Section], constrained: bool = True
 ) -> list[str]:
-    """Three short points that explain the topic; anything else is `bad_response`."""
+    """Three short points that explain the topic; a long point is cut by the server.
+
+    A wrong count, a non-string or an empty point is `bad_response`.
+    """
     response_format = SLIDES_RESPONSE_FORMAT if constrained else None
     response = llm.complete(
         _request(SLIDES_SYSTEM, _sections_block(sections)),
@@ -257,9 +259,9 @@ def slides_points(
     if not isinstance(points, list) or len(points) != SLIDES_POINTS:
         raise LLMError("bad_response")
     stripped = [point.strip() if isinstance(point, str) else "" for point in points]
-    if not all(0 < len(point) <= SLIDES_POINT_CHARS for point in stripped):
+    if not all(stripped):
         raise LLMError("bad_response")
-    return stripped
+    return [shorten(point) for point in stripped]
 
 
 def _edit_request(request: str, body: str) -> str:

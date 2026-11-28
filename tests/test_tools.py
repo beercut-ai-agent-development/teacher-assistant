@@ -4,6 +4,7 @@ import pytest
 
 from app.agent.tools import build_registry, wrap_untrusted
 from app.demo.flags import set_demo_flag
+from app.export.pptx import slide_count
 from tests.helpers import ctx, draft_args
 
 
@@ -342,6 +343,7 @@ def test_export_presentation_stores_a_file(deps):
     assert r.status == "ok" and r.file_id is not None and r.draft_id is None
     stored = deps.files.get(file_id=r.file_id, teacher_id="teacher-demo")
     assert stored.name == "SQL JOIN, ИС-21.pptx" and stored.kind == "pptx"
+    assert r.data["slides"] == slide_count(stored.content) == 5
     assert [s.anchor for s in r.sources] == ["db/praktika-4#celi"]
     assert deps.audit.list()[0].tool == "export_presentation"
 
@@ -354,3 +356,10 @@ def test_export_presentation_rejects_unknown_sources(deps):
     )
     assert (r.status, r.detail_code) == ("invalid", "unknown_source")
     assert deps.files.list(teacher_id="teacher-demo") == []
+
+
+def test_export_presentation_without_sources_has_no_sources_slide(deps):
+    r = build_registry().execute(
+        ctx(deps, "Сделай слайды"), "export_presentation", {"course": "db", "plan": DECK}
+    )
+    assert r.status == "ok" and r.data["slides"] == 4 and r.sources == []

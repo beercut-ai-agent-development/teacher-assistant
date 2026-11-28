@@ -30,7 +30,9 @@ Bullet = Annotated[
 TITLE_LAYOUT = "Title Slide"
 BODY_LAYOUT = "Title and Body"
 CODE_FONT = "Courier New"
-SLIDE_COUNT = 5  # the title slide, goals, explanation, practice and sources
+EXAMPLE_LINES = 12  # a longer example is cut and the line «…» added
+EXAMPLE_LINE_CHARS = 100  # a longer example line is cut and «…» added
+NAME_CHARS = 80  # the file name before `.pptx`
 
 # The body placeholder of both templates in points (width less the bullet indent, height with
 # a margin), the font sizes tried, largest first, and average character widths in em.
@@ -53,9 +55,21 @@ class PresentationPlan(BaseModel):
 
 
 def file_name(topic: str, group: str | None) -> str:
-    """`{topic}.pptx`, or `{topic}, {group}.pptx`; unsafe characters become one space."""
-    safe = " ".join(_UNSAFE_NAME.sub(" ", topic).split()) or "Презентация"
-    return f"{safe}, {group}.pptx" if group else f"{safe}.pptx"
+    """`{topic}.pptx`, or `{topic}, {group}.pptx`; unsafe characters become one space and the
+    topic is cut so the name before `.pptx` has at most 80 characters."""
+    suffix = f", {group}" if group else ""
+    safe = " ".join(_UNSAFE_NAME.sub(" ", topic).split())
+    safe = safe[: NAME_CHARS - len(suffix)].rstrip() or "Презентация"
+    return f"{safe}{suffix}.pptx"
+
+
+def _example_lines(example: str) -> list[str]:
+    """At most 12 lines of the example, each at most 100 characters, cut lines marked «…»."""
+    lines = [
+        line if len(line) <= EXAMPLE_LINE_CHARS else f"{line[:EXAMPLE_LINE_CHARS]}…"
+        for line in example.splitlines()
+    ]
+    return lines if len(lines) <= EXAMPLE_LINES else [*lines[:EXAMPLE_LINES], "…"]
 
 
 def _font_size(texts: Sequence[str], code: Sequence[str] = ()) -> int:
@@ -105,30 +119,39 @@ def _body_slide(
             run.font.color.rgb = RGBColor.from_string(link_color)
 
 
+def slide_count(content: bytes) -> int:
+    """The number of slides in a rendered deck."""
+    return len(Presentation(BytesIO(content)).slides)
+
+
 def render_presentation(
     plan: PresentationPlan,
     sources: Sequence[tuple[str, str]],
     origin: str,
     template: TemplateName = "sage",
 ) -> bytes:
-    """The deck as PPTX bytes; `sources` are (anchor, title) pairs linked under `origin`."""
+    """The deck as PPTX bytes; `sources` are (anchor, title) pairs linked under `origin`.
+
+    Without sources the deck has no sources slide.
+    """
     deck = Presentation(str(TEMPLATES_DIR / f"{template}.pptx"))
     deck.core_properties.title = plan.title
     title_slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(TITLE_LAYOUT))
     title_slide.shapes.title.text = plan.title
     title_slide.placeholders[1].text = plan.subtitle
     _body_slide(deck, "Цели", plan.goals)
-    code = plan.example.splitlines() if plan.example else []
+    code = _example_lines(plan.example) if plan.example else []
     _body_slide(deck, "Объяснение с примером", plan.explanation, code=code)
     _body_slide(deck, "Практическое задание", plan.practice)
-    base = origin.rstrip("/")
-    _body_slide(
-        deck,
-        "Источники",
-        [label for _, label in sources],
-        links=[f"{base}/api/sources?{urlencode({'anchor': anchor})}" for anchor, _ in sources],
-        link_color=LINK_COLORS[template],
-    )
+    if sources:
+        base = origin.rstrip("/")
+        _body_slide(
+            deck,
+            "Источники",
+            [label for _, label in sources],
+            links=[f"{base}/api/sources?{urlencode({'anchor': anchor})}" for anchor, _ in sources],
+            link_color=LINK_COLORS[template],
+        )
     output = BytesIO()
     deck.save(output)
     return output.getvalue()
