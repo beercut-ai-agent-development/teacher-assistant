@@ -8,7 +8,7 @@ from app.clock import Clock
 from app.ids import new_id
 from app.llm.client import ChatMessage
 
-STATE_KEYS = frozenset({"last_draft_id", "last_preview_id", "awaiting_preview_id"})
+STATE_KEYS = frozenset({"last_draft_id", "last_preview_id", "awaiting_preview_id", "pending_plan"})
 
 
 class ConversationStore:

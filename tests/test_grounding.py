@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
-from app.agent.grounding import ground_deadline, stated_dates, stated_times
+from app.agent.grounding import asks_deadline, ground_deadline, stated_dates, stated_times
 from app.clock import TZ
 
 TODAY = date(2026, 12, 2)
@@ -89,3 +89,17 @@ def test_time_must_be_stated_with_the_date():  # I5
         "deadline_time_defaulted",
     )
     assert ground_deadline(_deadline(7, 18, 0), texts, TODAY) == (None, "deadline_ignored")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Какой дедлайн практики для ИС-21?", True),
+        ("Какие сроки сдачи?", True),
+        ("Когда сдавать практику?", True),
+        ("Что сдавать по JOIN?", False),
+        ("Что у меня сегодня?", False),
+    ],
+)
+def test_asks_deadline(text, expected):
+    assert asks_deadline(text) is expected

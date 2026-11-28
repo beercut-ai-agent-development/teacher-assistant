@@ -58,6 +58,7 @@ class LLMClient(Protocol):
         tools: list[ToolSpec] | None = None,
         max_tokens: int | None = None,
         temperature: float = 0.0,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse: ...
 
 
@@ -172,6 +173,7 @@ class GatewayLLM:
         tools: list[ToolSpec] | None = None,
         max_tokens: int | None = None,
         temperature: float = 0.0,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         if not self._configured or self._client is None:
             raise LLMError("not_configured")
@@ -183,6 +185,8 @@ class GatewayLLM:
         }
         if tools:
             kwargs["tools"] = [_tool_to_wire(t) for t in tools]
+        if response_format is not None:
+            kwargs["response_format"] = response_format
         return _parse_completion(self._create_with_retries(kwargs))
 
     def _create_with_retries(self, kwargs: dict[str, Any]) -> Any:
@@ -221,6 +225,7 @@ class ScriptedLLM:
     def __init__(self, script: Sequence[ScriptItem]) -> None:
         self._script = list(script)
         self.calls: list[tuple[list[ChatMessage], list[ToolSpec] | None]] = []
+        self.response_formats: list[dict[str, Any] | None] = []
 
     def complete(
         self,
@@ -229,8 +234,10 @@ class ScriptedLLM:
         tools: list[ToolSpec] | None = None,
         max_tokens: int | None = None,
         temperature: float = 0.0,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         self.calls.append((list(messages), list(tools) if tools is not None else None))
+        self.response_formats.append(response_format)
         if not self._script:
             raise AssertionError("script exhausted")
         item = self._script.pop(0)
