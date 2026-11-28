@@ -26,7 +26,9 @@ def test_schedule_unavailable_is_503_then_recovers(api):
     client, _ = api()
     headers = login(client)
     r = client.post("/api/demo/flags", json={"schedule_down": True}, headers=headers)
-    assert r.json() == {"flags": {"schedule_down": True, "materials_down": False}}
+    assert r.json() == {
+        "flags": {"schedule_down": True, "materials_down": False, "pdf_conflict": False}
+    }
     r = client.get("/api/schedule", headers=headers)
     assert r.status_code == 503
     error = r.json()["error"]

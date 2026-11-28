@@ -10,6 +10,9 @@ dependencies = [
     "pydantic-settings",
     "openai",
     "snowballstemmer",
+    "python-pptx>=1.0.2",
+    "sqlglot>=30.35.0",
+    "python-multipart>=0.0.34",
 ]
 
 [dependency-groups]

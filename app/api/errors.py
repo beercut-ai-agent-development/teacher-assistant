@@ -9,8 +9,10 @@ from starlette.exceptions import HTTPException
 
 from app.access import AccessDenied
 from app.drafts import DraftNotFound
+from app.files import FileNotFound
 from app.publication import PublicationError
 from app.sources.schedule import SourceUnavailable
+from app.submissions import SubmissionNotFound
 
 MESSAGES: dict[str, str] = {
     "unauthorized": "Требуется вход: токен отсутствует или недействителен.",
@@ -21,6 +23,10 @@ MESSAGES: dict[str, str] = {
     "preview_not_found": "Предпросмотр публикации не найден.",
     "conversation_not_found": "Диалог не найден.",
     "document_not_found": "Документ не найден.",
+    "submission_not_found": "Работа не найдена.",
+    "submission_too_large": "Работа больше 64 КБ.",
+    "submission_not_text": "Работа должна быть текстом в кодировке UTF-8.",
+    "file_not_found": "Файл не найден.",
     "source_not_found": "Раздел источника не найден: возможно, заголовок изменился.",
     "stale_confirmation": "Подтверждение относится к устаревшей версии черновика. "
     "Ничего не опубликовано.",
@@ -94,6 +100,14 @@ async def _draft_not_found(_: Request, exc: Exception) -> JSONResponse:
     return error_response(404, "draft_not_found")
 
 
+async def _submission_not_found(_: Request, exc: Exception) -> JSONResponse:
+    return error_response(404, "submission_not_found")
+
+
+async def _file_not_found(_: Request, exc: Exception) -> JSONResponse:
+    return error_response(404, "file_not_found")
+
+
 async def _source_unavailable(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, SourceUnavailable)
     return error_response(503, "source_unavailable", details={"source": exc.source})
@@ -123,6 +137,8 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AccessDenied, _access_denied)
     app.add_exception_handler(PublicationError, _publication_error)
     app.add_exception_handler(DraftNotFound, _draft_not_found)
+    app.add_exception_handler(SubmissionNotFound, _submission_not_found)
+    app.add_exception_handler(FileNotFound, _file_not_found)
     app.add_exception_handler(SourceUnavailable, _source_unavailable)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(HTTPException, _http_error)

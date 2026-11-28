@@ -263,6 +263,14 @@ class DraftService:
             created_at=row["created_at"],
         )
 
+    def versions(self, *, draft_id: str, teacher_id: str) -> list[DraftVersion]:
+        """Every version of the teacher's draft, newest first; `DraftNotFound` for another's."""
+        draft = self.get(draft_id=draft_id, teacher_id=teacher_id)
+        return [
+            self.get_version(draft_id=draft_id, version=version)
+            for version in range(draft.current.version, 0, -1)
+        ]
+
     def list(self, *, teacher_id: str, kind: DraftKind | None = None) -> list[Draft]:
         query = "SELECT * FROM drafts WHERE teacher_id = ?"
         params: list[str] = [teacher_id]
