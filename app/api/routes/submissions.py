@@ -1,6 +1,7 @@
 """Student works uploaded by the teacher: JSON text or a multipart file on the same path."""
 
 import json
+import unicodedata
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
@@ -41,8 +42,9 @@ async def _read_capped(request: Request) -> bytes:
     declared = request.headers.get("content-length")
     if declared is not None:
         declared = declared.strip()
-        # ASCII digits only: `str.isdigit` also accepts «²», which `int` refuses.
-        if not (declared.isascii() and declared.isdigit()):
+        # ASCII digits only: `str.isdigit` also accepts «²», which `int` refuses. More than
+        # 12 digits is no real length, and a very long one is more than `int` will read.
+        if not (declared.isascii() and declared.isdigit()) or len(declared) > 12:
             raise ApiError(
                 422,
                 "validation_error",
@@ -127,7 +129,10 @@ def _text(data: bytes) -> str:
 
 
 def _name(name: str | None) -> str:
-    cleaned = (name or "").strip()[:MAX_NAME_LENGTH]
+    # The name is shown in the title «Отзыв: {name}»: whitespace becomes one space and other
+    # control characters are dropped.
+    visible = "".join(ch for ch in name or "" if ch.isspace() or unicodedata.category(ch) != "Cc")
+    cleaned = " ".join(visible.split())[:MAX_NAME_LENGTH]
     try:
         # JSON may carry a lone surrogate (\ud800), which no UTF-8 column can store.
         cleaned.encode("utf-8")
