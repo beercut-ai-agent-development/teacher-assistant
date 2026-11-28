@@ -4,11 +4,12 @@ quoted from course materials.
 Pure functions: no database access and no model calls (`base_document` gets a loader).
 """
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from app.sources.materials import Section, SectionHit
 
@@ -218,3 +219,31 @@ def context_sections(
         context.append(section)
         total += len(section.text)
     return context
+
+
+class DraftEdit(BaseModel):
+    find: str = ""  # the fragment to replace or delete; empty means «append»
+    text: str = ""  # the new text; empty with a non-empty `find` deletes the fragment
+
+    @field_validator("find", "text")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+
+_EXTRA_EMPTY_LINES = re.compile(r"\n{3,}")
+
+
+def apply_edit(body: str, edit: DraftEdit) -> str | None:
+    """The body with the edit applied, or None when the fragment to replace is not in it."""
+    if not edit.find:
+        edited = f"{body.rstrip()}\n\n{edit.text}"
+    elif edit.find in body:
+        edited = body.replace(edit.find, edit.text, 1)
+    else:
+        pattern = r"\s+".join(re.escape(word) for word in edit.find.split())
+        match = re.search(pattern, body)
+        if match is None:
+            return None
+        edited = body[: match.start()] + edit.text + body[match.end() :]
+    return _EXTRA_EMPTY_LINES.sub("\n\n", edited).strip()

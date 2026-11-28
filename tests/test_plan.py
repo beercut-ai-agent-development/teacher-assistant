@@ -9,6 +9,7 @@ from app.agent.plan import (
     PLAN_RULES,
     PlannerContext,
     TurnPlan,
+    asks_to_create,
     build_planner_messages,
     ground_plan,
     make_plan,
@@ -122,11 +123,16 @@ def test_context_without_courses_and_groups():
 def test_previous_messages_are_the_last_four_trimmed_to_300():
     text = system_text(context(previous=["m1", "m2", "m3", "m4", "x" * 400]))
     lines = text.splitlines()
-    start = lines.index("Предыдущие сообщения преподавателя:")
+    start = lines.index(
+        "Предыдущие сообщения преподавателя (уже выполнены, не планируй их заново):"
+    )
     assert lines[start + 1 :] == ["- m2", "- m3", "- m4", "- " + "x" * 300]
     assert "- m1" not in lines
 
-    assert "Предыдущие сообщения преподавателя:" not in system_text(context(previous=[]))
+    assert (
+        "Предыдущие сообщения преподавателя (уже выполнены, не планируй их заново):"
+        not in system_text(context(previous=[]))
+    )
 
 
 def test_plan_is_read_from_json_with_text_around():
@@ -243,3 +249,22 @@ OFFERED = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "tit
 def test_match_course(text, expected):
     course = match_course(text, OFFERED)
     assert (course["id"] if course is not None else None) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Подготовь задание по агрегации", True),
+        ("Нужна практика по JOIN: план пары и домашка", True),
+        ("Напиши объявление для ИС-21", True),
+        ("Составь план занятия", True),
+        ("Сделай слайды", True),
+        ("Срок сдачи 06.12.2026 в 18:00, опубликуй задание", False),
+        ("Опубликуй", False),
+        ("Измени текст задания: добавь требование назвать файл по фамилии", False),
+        ("Что у меня сегодня?", False),
+        ("", False),
+    ],
+)
+def test_asks_to_create(text, expected):
+    assert asks_to_create(text) is expected

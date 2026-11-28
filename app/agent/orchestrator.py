@@ -6,19 +6,18 @@ from collections.abc import Callable
 from typing import Literal
 
 from app.access import AccessDenied
+from app.agent import render
 from app.agent.deps import AgentDeps
 from app.agent.intents import detect_confirmation, is_explicit_confirmation
+from app.agent.reply import AgentReply, TraceStep, append_step
 from app.agent.tools import AUDIT_STATUS, ToolRegistry
-from app.agent.turn import AgentReply, TraceStep, TurnRunner, append_step
+from app.agent.turn import TurnRunner
 from app.clock import TZ
-from app.drafts import DraftKind
 from app.ids import new_id
 from app.llm.client import LLMClient
 from app.publication import PreviewStatus, Publication, PublicationError, PublicationPreview
 
 logger = logging.getLogger("app.agent")
-
-_KIND_LABELS = {DraftKind.ASSIGNMENT: "задание", DraftKind.ANNOUNCEMENT: "объявление"}
 
 CONFIRMATION_QUESTION = (
     "Ничего не опубликовано. Чтобы опубликовать именно эту версию, ответьте «Подтверждаю». "
@@ -56,7 +55,7 @@ def _preview_block(preview: PublicationPreview) -> str:
 
 
 def _published_text(publication: Publication, course_title: str) -> str:
-    kind = _KIND_LABELS.get(publication.kind, str(publication.kind))
+    kind = render.KIND_NAMES[publication.kind]
     text = (
         f"Опубликовано. Запись {publication.id}: {kind} для группы {publication.group_id}, "
         f"курс «{course_title}»."
@@ -105,12 +104,17 @@ class Agent:
         preview_id = state.get("awaiting_preview_id")
         if decision is not None and preview_id is not None:
             self._resolve_preview(deps, teacher_id, reply, decision, preview_id)
-        elif not (
-            is_explicit_confirmation(text)
-            and self._answer_unawaited_confirmation(
+            answered_without_model = True
+        else:
+            answered_without_model = is_explicit_confirmation(
+                text
+            ) and self._answer_unawaited_confirmation(
                 deps, teacher_id, reply, state.get("last_preview_id")
             )
-        ):
+        if answered_without_model:
+            # Like any new turn, this one withdraws a clarifying question that was pending.
+            deps.conversations.update_state(conversation_id, pending_plan=None)
+        else:
             # A fresh runner per turn: it counts this turn's model requests.
             runner = TurnRunner(
                 llm=self._llm,

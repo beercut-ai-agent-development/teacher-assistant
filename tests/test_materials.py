@@ -97,3 +97,14 @@ def test_document_sections_respect_the_materials_down_flag(conn, clock):
     set_demo_flag(conn, "materials_down", True)
     with pytest.raises(SourceUnavailable):
         MaterialsStore(conn, clock).document_sections("db", "praktika-4")
+
+
+def test_intro_section_is_titled_as_the_document(conn, clock):
+    store = MaterialsStore(conn, clock)
+    intro = store.get_section("db/praktika-4#intro")
+    assert intro.ref().title == "Практика 4. Соединения таблиц (JOIN)"
+    hit = store.search(course_ids=["db"], query="JOIN", limit=5)[0]
+    assert hit.anchor == "db/praktika-4#intro"
+    assert hit.ref().title == "Практика 4. Соединения таблиц (JOIN)"
+    task = store.get_section("db/praktika-4#zadanie")
+    assert task.ref().title == "Практика 4. Соединения таблиц (JOIN) — Задание"

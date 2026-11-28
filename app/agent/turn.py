@@ -4,18 +4,16 @@ The planner sees only the teacher's words and the server's state; source texts r
 only after the plan is fixed, so they cannot choose an action.
 """
 
-import logging
 import time
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
-from typing import Any, Literal
-
-from pydantic import BaseModel
+from typing import Any
 
 from app.agent import compose, render
 from app.agent.deps import AgentDeps
 from app.agent.drafting import (
     MIN_LESSON_MINUTES,
+    apply_edit,
     assignment_body,
     base_document,
     context_sections,
@@ -24,79 +22,39 @@ from app.agent.drafting import (
     stage_durations,
 )
 from app.agent.grounding import asks_deadline, stated_dates
-from app.agent.plan import PlannerContext, TurnPlan, ground_plan, make_plan, match_course
+from app.agent.plan import (
+    PlannerContext,
+    TurnPlan,
+    asks_to_create,
+    ground_plan,
+    make_plan,
+    match_course,
+)
 from app.agent.prompts import CurrentDraft
+from app.agent.reply import (
+    TIME_LIMIT_TEXT,
+    AgentReply,
+    TraceStep,
+    append_step,
+    llm_unavailable_text,
+)
 from app.agent.tools import (
     ToolContext,
     ToolRegistry,
     ToolResult,
     accessible_courses,
+    course_groups,
     resolve_course,
 )
-from app.clock import TZ
+from app.clock import TZ, parse_local_datetime
 from app.drafts import Draft, DraftKind, DraftNotFound
 from app.llm.client import ChatMessage, LLMClient, LLMError, LLMResponse, ToolSpec
-from app.publication import Publication, PublicationPreview
 from app.sources.materials import Section, SectionHit, SourceRef
+from app.sources.schedule import SourceUnavailable
 
-logger = logging.getLogger("app.agent")
-
-NOT_CONFIGURED_TEXT = "Модель не настроена: задайте ключ GIGACHAT_API_KEY в окружении сервера."
-TIME_LIMIT_TEXT = (
-    "Запрос занял слишком много времени и остановлен. "
-    "Сохранённые черновики на месте, повторите запрос."
-)
-
-_KIND_LABELS = {
-    DraftKind.ASSIGNMENT: "задание",
-    DraftKind.ANNOUNCEMENT: "объявление",
-    DraftKind.LESSON_PLAN: "план занятия",
-    DraftKind.FEEDBACK: "отзыв",
-}
 _DRAFT_ORDER = ("lesson_plan", "announcement", "assignment")  # the assignment becomes current
 _GROUNDING_PREVIOUS = 4  # the planner sees the last four earlier messages; grounding reads them
 _FALLBACK_SECTIONS = 3
-
-
-class TraceStep(BaseModel):
-    tool: str
-    status: str
-    detail_code: str | None = None
-    sources: list[SourceRef] = []
-
-
-class AgentReply(BaseModel):
-    conversation_id: str
-    request_id: str
-    trace_id: str
-    status: Literal["ok", "llm_unavailable", "time_limit"] = "ok"
-    text: str
-    trace: list[TraceStep] = []
-    sources: list[SourceRef] = []  # set by the turn's branch, de-duplicated by anchor
-    draft_id: str | None = None
-    preview: PublicationPreview | None = None
-    publication: Publication | None = None
-
-
-def _llm_unavailable_text(code: str) -> str:
-    if code == "not_configured":
-        return NOT_CONFIGURED_TEXT
-    return (
-        f"Модель сейчас недоступна ({code}). "
-        "Данные и черновики сохранены, повторите запрос чуть позже."
-    )
-
-
-def append_step(reply: AgentReply, step: TraceStep) -> None:
-    """Add a step to the trace and log it: identifiers and codes only, never texts."""
-    reply.trace.append(step)
-    logger.info(
-        "tool request_id=%s tool=%s status=%s detail=%s",
-        reply.request_id,
-        step.tool,
-        step.status,
-        step.detail_code,
-    )
 
 
 class _TimeLimit(Exception):
@@ -176,19 +134,6 @@ class TurnRunner:
         return turn.preview_id
 
 
-def _course_groups(deps: AgentDeps, course_ids: list[str]) -> dict[str, list[str]]:
-    groups: dict[str, list[str]] = {course_id: [] for course_id in course_ids}
-    if course_ids:
-        rows = deps.conn.execute(
-            "SELECT course_id, group_id FROM course_groups"
-            f" WHERE course_id IN ({', '.join('?' * len(course_ids))}) ORDER BY group_id",
-            course_ids,
-        ).fetchall()
-        for row in rows:
-            groups[row["course_id"]].append(row["group_id"])
-    return groups
-
-
 def _lesson_date(lesson: dict[str, Any]) -> date:
     return datetime.strptime(lesson["date"], "%d.%m.%Y").date()
 
@@ -216,7 +161,7 @@ class _Turn:
         self.cid = reply.conversation_id
         self.today = deps.clock.now().astimezone(TZ).date()
         self.courses = accessible_courses(deps, teacher_id)
-        self.groups = _course_groups(deps, [c["id"] for c in self.courses])
+        self.groups = course_groups(deps, [c["id"] for c in self.courses])
         self.parts: list[str] = []
         self.preview_id: str | None = None
         self.plan = TurnPlan()
@@ -285,7 +230,26 @@ class _Turn:
         except LLMError as exc:
             self._unavailable(exc)
             return None
-        return ground_plan(plan, [text, *previous[-_GROUNDING_PREVIOUS:]])
+        plan = ground_plan(plan, [text, *previous[-_GROUNDING_PREVIOUS:]])
+        return self._only_what_was_asked(plan, text)
+
+    def _only_what_was_asked(self, plan: TurnPlan, text: str) -> TurnPlan:
+        """Drop what the model repeats from the context (spec 3.5).
+
+        A deadline, publication or edit without a creation cue in the current message is about
+        the current draft, not a new one; a deadline equal to the current draft's is an echo.
+        """
+        if (plan.deadline or plan.publish or plan.edit) and not asks_to_create(text):
+            plan = plan.model_copy(update={"make": []})
+        draft = self._current_draft()
+        if plan.deadline and draft is not None and draft.current.deadline is not None:
+            try:
+                echoed = parse_local_datetime(plan.deadline) == draft.current.deadline
+            except ValueError:
+                echoed = False  # the tool reports a deadline it cannot read
+            if echoed:
+                plan = plan.model_copy(update={"deadline": ""})
+        return plan
 
     def _current_draft(self) -> Draft | None:
         draft_id = self.deps.conversations.get_state(self.cid).get("last_draft_id")
@@ -304,7 +268,7 @@ class _Turn:
         current = draft.current
         return CurrentDraft(
             id=draft.id,
-            kind=_KIND_LABELS[draft.kind],
+            kind=render.KIND_NAMES[draft.kind],
             course=titles.get(draft.course_id, draft.course_id),
             group=current.group_id,
             version=current.version,
@@ -419,7 +383,7 @@ class _Turn:
 
     def _unavailable(self, exc: LLMError) -> None:
         self.reply.status = "llm_unavailable"
-        self.parts.append(_llm_unavailable_text(exc.code))
+        self.parts.append(llm_unavailable_text(exc.code))
 
     def _ungrounded(
         self, text: str, section_texts: Sequence[str], lessons: Sequence[dict[str, Any]]
@@ -513,28 +477,37 @@ class _Turn:
             period = "next" if self.plan.schedule == "none" else self.plan.schedule
             schedule = self._schedule(period)
             lessons = schedule.data.get("lessons", []) if schedule.status == "ok" else []
-        lesson = lessons[0] if lessons else None
-        query = self.plan.search or (lesson["topic"] if lesson else self.question)
+        query = self.plan.search or (lessons[0]["topic"] if lessons else self.question)
         hits: list[SectionHit] = []
         if "lesson_plan" in make or "assignment" in make:
             found = self._search(query)
             if found is None:
                 return
             hits = found
-        if self.course is None:
+        if self.course is None and len(self.courses) == 1:
+            self.course = self.courses[0]
+        course = self.course
+        if course is None:
             self._ask_course(self.courses)
             return
-        base = base_document(hits, self.deps.materials.document_sections)
+        # The course may have been settled after the schedule: only its lessons count.
+        lessons = [lesson for lesson in lessons if lesson["course_id"] == course["id"]]
+        lesson = lessons[0] if lessons else None
+        try:
+            base = base_document(hits, self.deps.materials.document_sections)
+        except SourceUnavailable:
+            self.parts.append(render.MATERIALS_UNAVAILABLE)
+            return
         context = context_sections(hits, base)
         for kind in _DRAFT_ORDER:
             if kind not in make:
                 continue
             if kind == "lesson_plan":
-                go_on = self._lesson_plan(schedule, lesson, context)
+                go_on = self._lesson_plan(course, schedule, lesson, context)
             elif kind == "announcement":
-                go_on = self._announcement(lessons)
+                go_on = self._announcement(course, lessons)
             else:
-                go_on = self._assignment(hits, base, lesson, query)
+                go_on = self._assignment(course, hits, base, lesson, query)
             if not go_on:
                 break
         if self.plan.publish and self.saved:
@@ -543,17 +516,20 @@ class _Turn:
             self.reply.sources = self.draft_sources
             self.parts.append(render.sources_block(list(enumerate(self.draft_sources, start=1))))
 
-    def _draft_group(self, lesson: dict[str, Any] | None) -> str | None:
+    def _draft_group(self, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
         if lesson is not None:
             return lesson["group"]
         if self.group is not None:
             return self.group
-        assert self.course is not None
-        groups = self.groups[self.course["id"]]
+        groups = self.groups[course["id"]]
         return groups[0] if len(groups) == 1 else None
 
     def _lesson_plan(
-        self, schedule: ToolResult | None, lesson: dict[str, Any] | None, context: list[Section]
+        self,
+        course: dict[str, str],
+        schedule: ToolResult | None,
+        lesson: dict[str, Any] | None,
+        context: list[Section],
     ) -> bool:
         """Save the lesson plan; False if the model failed and the other drafts must wait."""
         if schedule is not None and schedule.status == "unavailable":
@@ -579,6 +555,7 @@ class _Turn:
         written = "\n".join(fields.model_dump().values())
         if not self._date_guard(written, [s.text for s in context], [lesson]):
             self._save(
+                course,
                 "lesson_plan",
                 group=lesson["group"],
                 title=f"План занятия: {lesson['topic']}",
@@ -587,14 +564,13 @@ class _Turn:
             )
         return True
 
-    def _announcement(self, lessons: list[dict[str, Any]]) -> bool:
-        assert self.course is not None
-        group = self._draft_group(None)
+    def _announcement(self, course: dict[str, str], lessons: list[dict[str, Any]]) -> bool:
+        group = self._draft_group(course, None)
         try:
             body = compose.announcement(
                 self.llm,
                 request=self.question,
-                course_title=self.course["title"],
+                course_title=course["title"],
                 group=group,
                 lessons=lessons,
             )
@@ -603,6 +579,7 @@ class _Turn:
             return False
         if not self._date_guard(body, [], lessons):
             self._save(
+                course,
                 "announcement",
                 group=group,
                 title=f"Объявление для группы {group}" if group else "Объявление",
@@ -613,6 +590,7 @@ class _Turn:
 
     def _assignment(
         self,
+        course: dict[str, str],
         hits: list[SectionHit],
         base: list[Section],
         lesson: dict[str, Any] | None,
@@ -635,8 +613,9 @@ class _Turn:
             else:
                 suggestions = written
         self._save(
+            course,
             "assignment",
-            group=self._draft_group(lesson),
+            group=self._draft_group(course, lesson),
             title=title,
             body=assignment_body(requirements, suggestions),
             deadline=self.plan.deadline or None,
@@ -646,18 +625,26 @@ class _Turn:
             self.parts.append(note)
         return True
 
-    def _save(self, kind: str, *, group: str | None, title: str, body: str, **extra: Any) -> None:
-        assert self.course is not None
+    def _save(
+        self,
+        course: dict[str, str],
+        kind: str,
+        *,
+        group: str | None,
+        title: str,
+        body: str,
+        **extra: Any,
+    ) -> None:
         result = self._tool(
             "save_draft",
             kind=kind,
-            course=self.course["id"],
+            course=course["id"],
             group=group,
             title=title,
             body=body,
             **extra,
         )
-        if result.status != "ok":
+        if result.status != "ok" or result.draft_id is None:
             self.parts.append(render.tool_problem(result))
             return
         # Read the draft back: the tool may have defaulted or ignored the deadline.
@@ -667,7 +654,7 @@ class _Turn:
             render.draft_saved(
                 kind=draft.kind,
                 version=current.version,
-                course_title=self.course["title"],
+                course_title=course["title"],
                 group=current.group_id,
                 title=current.title,
                 body=current.body,
@@ -678,7 +665,10 @@ class _Turn:
             self.parts.append(render.DEADLINE_MISSING)
         self.saved = True
         seen = {source.anchor for source in self.draft_sources}
-        self.draft_sources += [s for s in result.sources if s.anchor not in seen]
+        for source in result.sources:
+            if source.anchor not in seen:
+                seen.add(source.anchor)
+                self.draft_sources.append(source)
 
     # --- 4.6 the current draft ----------------------------------------------------------------
 
@@ -692,12 +682,23 @@ class _Turn:
             return
         body: str | None = None
         if self.plan.edit:
+            current_body = draft.current.body
             try:
-                body = compose.revision(self.llm, request=self.question, body=draft.current.body)
+                edit = compose.revision(
+                    self.llm,
+                    request=self.question,
+                    body=current_body,
+                    constrained=self.constrained,
+                )
             except LLMError as exc:
                 self._unavailable(exc)
                 return
-            if self._date_guard(body, [draft.current.body], []):
+            if self._date_guard(edit.text, [current_body], []):
+                return
+            # The server applies the edit, so the rest of the text stays verbatim.
+            body = apply_edit(current_body, edit)
+            if body is None:
+                self.parts.append(render.EDIT_NOT_FOUND)
                 return
         if body is not None or self.plan.deadline:
             result = self._tool("update_draft", body=body, deadline=self.plan.deadline or None)

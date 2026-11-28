@@ -187,16 +187,24 @@ def _resolve_course(ctx: ToolContext, value: str) -> dict[str, str]:
     return course
 
 
-def _resolve_group(ctx: ToolContext, course_ids: list[str], value: str) -> str:
-    """Match a group of the given courses case-insensitively; return its canonical id."""
-    groups: list[str] = []
+def course_groups(deps: AgentDeps, course_ids: list[str]) -> dict[str, list[str]]:
+    """The groups of each course, from `course_groups`, each list ordered by group id."""
+    groups: dict[str, list[str]] = {course_id: [] for course_id in course_ids}
     if course_ids:
-        rows = ctx.deps.conn.execute(
-            "SELECT DISTINCT group_id FROM course_groups"
+        rows = deps.conn.execute(
+            "SELECT course_id, group_id FROM course_groups"
             f" WHERE course_id IN ({', '.join('?' * len(course_ids))}) ORDER BY group_id",
             course_ids,
         ).fetchall()
-        groups = [row["group_id"] for row in rows]
+        for row in rows:
+            groups[row["course_id"]].append(row["group_id"])
+    return groups
+
+
+def _resolve_group(ctx: ToolContext, course_ids: list[str], value: str) -> str:
+    """Match a group of the given courses case-insensitively; return its canonical id."""
+    by_course = course_groups(ctx.deps, course_ids)
+    groups = sorted({group for course in by_course.values() for group in course})
     needle = value.strip().casefold()
     for group in groups:
         if group.casefold() == needle:

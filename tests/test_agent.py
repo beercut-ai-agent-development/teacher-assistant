@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 from app.agent import render
@@ -8,6 +9,7 @@ from app.clock import TZ
 from app.demo.flags import set_demo_flag
 from app.drafts import DraftKind
 from app.llm.client import LLMError
+from app.sources.schedule import SourceUnavailable
 from tests.helpers import ask, lesson_fields, make_agent, plan, said
 
 TEACHER = "teacher-demo"
@@ -35,6 +37,10 @@ def s3_script():
         lesson_fields(),
         said(SUGGESTION),
     ]
+
+
+def edit_reply(find="", text=""):
+    return json.dumps({"find": find, "text": text}, ensure_ascii=False)
 
 
 def steps(reply):
@@ -468,7 +474,9 @@ def test_deadline_and_publication_of_the_current_draft(deps):  # S5, S7
 
 
 def test_edit_creates_a_new_version_and_old_confirmation_is_stale(deps):  # S6
-    agent, _, cid, _ = deadline_and_preview(deps, [plan(edit=True), said("Новый текст задания")])
+    agent, _, cid, _ = deadline_and_preview(
+        deps, [plan(edit=True), said(edit_reply(text="Новый текст задания"))]
+    )
     assert "отменена" in ask(agent, deps, cid, "Отмена").text
     edited = ask(agent, deps, cid, "Измени текст: добавь требование назвать файл по фамилии")
     assert steps(edited) == [("update_draft", "ok")]
@@ -500,16 +508,6 @@ def test_revision_failure_changes_nothing(deps):
     agent, _ = make_agent([plan(edit=True), LLMError("timeout")])
     reply = ask(agent, deps, cid, "Добавь пункт про оформление")
     assert reply.status == "llm_unavailable" and "timeout" in reply.text
-    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
-
-
-def test_revision_with_an_invented_date_changes_nothing(deps):  # Review Focus 3
-    cid = deps.conversations.create(TEACHER)
-    draft = current_draft(deps, cid)
-    agent, _ = make_agent([plan(edit=True, publish=True), said("Сдать до 20.12.2026.")])
-    reply = ask(agent, deps, cid, "Добавь срок в текст и опубликуй")
-    assert reply.text == render.DATE_GUARD_DRAFT.format(dates="20.12.2026")
-    assert reply.trace == [] and reply.preview is None
     assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
 
 
@@ -588,9 +586,8 @@ def test_planner_sees_only_teacher_messages(deps):
         ask(agent, deps, cid, text)
     planner = llm.calls[3][0]
     assert planner[-1].content == "Сообщение: Спасибо"
-    assert "Предыдущие сообщения преподавателя:\n- Привет\n- Что у меня сегодня?" in (
-        planner[0].content
-    )
+    header = "Предыдущие сообщения преподавателя (уже выполнены, не планируй их заново):"
+    assert f"{header}\n- Привет\n- Что у меня сегодня?" in planner[0].content
     assert not any("Здравствуйте" in m.content or "Занятия на" in m.content for m in planner)
 
 
@@ -723,3 +720,235 @@ def test_preview_turn_ends_with_the_server_written_preview(deps):  # M2
         "Ничего не опубликовано. Чтобы опубликовать именно эту версию, ответьте «Подтверждаю». "
         "Чтобы отменить, ответьте «Отмена»."
     )
+
+
+# --- creation only on the teacher's own request (spec 3.5) --------------------------------------
+
+DEADLINE = datetime(2026, 12, 6, 18, 0, tzinfo=TZ)
+
+
+def kinds(deps):
+    return [kind for _, kind in drafts_of(deps)]
+
+
+def test_publish_request_does_not_recreate_the_draft(deps):  # the real-model failure
+    agent, llm = make_agent(
+        [
+            plan(make=["announcement"], group="ИС-21", search="практика"),
+            said("Уважаемые студенты! Практика 4 декабря пройдёт в аудитории А-101."),
+            plan(
+                make=["announcement"],
+                publish=True,
+                course="Базы данных",
+                group="ИС-21",
+                search="практика 4 декабря А-101",
+            ),
+        ]
+    )
+    cid = deps.conversations.create(TEACHER)
+    saved = ask(agent, deps, cid, ANNOUNCEMENT_TEXT)
+    calls = len(llm.calls)
+    reply = ask(agent, deps, cid, "Опубликуй")
+    assert steps(reply) == [("prepare_publication", "ok")] and len(llm.calls) == calls + 1
+    assert kinds(deps) == ["announcement"]
+    body = deps.drafts.get(draft_id=saved.draft_id, teacher_id=TEACHER).current.body
+    assert reply.preview.body == body
+
+
+def test_deadline_request_updates_the_current_draft_even_if_the_model_asks_to_create(deps):
+    agent, llm = make_agent(
+        [
+            *s3_script(),
+            plan(
+                make=["assignment"],
+                deadline="06.12.2026 18:00",
+                publish=True,
+                course="Базы данных",
+                group="ИС-21",
+                search="JOIN",
+            ),
+        ]
+    )
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, S3_TEXT)
+    calls = len(llm.calls)
+    reply = ask(agent, deps, cid, DEADLINE_TEXT)
+    assert steps(reply) == [("update_draft", "ok"), ("prepare_publication", "ok")]
+    assert kinds(deps).count("assignment") == 1 and len(llm.calls) == calls + 1
+
+
+def test_creation_with_a_cue_still_creates(deps):
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid)
+    agent, _ = make_agent(
+        [
+            plan(make=["assignment"], search="JOIN", group="ИС-21", publish=True),
+            said(SUGGESTION),
+        ]
+    )
+    reply = ask(agent, deps, cid, "Подготовь ещё одно задание по JOIN для ИС-21 и опубликуй")
+    assert [s.tool for s in reply.trace][:2] == ["search_course", "save_draft"]
+    assert kinds(deps) == ["assignment", "assignment"]
+
+
+def test_publish_without_a_draft_never_creates_one(deps):
+    agent, _ = make_agent([plan(make=["announcement"], publish=True)])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Опубликуй")
+    assert [(s.tool, s.status, s.detail_code) for s in reply.trace] == [
+        ("prepare_publication", "invalid", "draft_required")
+    ]
+    assert reply.text == render.NO_DRAFT and drafts_of(deps) == []
+
+
+def test_echoed_deadline_is_not_an_update(deps):
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid, deadline=DEADLINE)
+    agent, _ = make_agent([plan(publish=True, deadline="06.12.2026 18:00")])
+    reply = ask(agent, deps, cid, "Опубликуй")
+    assert steps(reply) == [("prepare_publication", "ok")]
+    assert "Черновик обновлён" not in reply.text
+
+
+# --- edits applied by the server (spec 5.3) ---------------------------------------------------
+
+
+def test_edit_appends_the_fragment_and_keeps_the_rest_verbatim(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([plan(edit=True), said(edit_reply(text="Файл назовите по фамилии."))])
+    reply = ask(agent, deps, cid, "Добавь требование назвать файл по фамилии")
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body == "Два запроса\n\nФайл назовите по фамилии."
+    assert current.version == 2 and steps(reply) == [("update_draft", "ok")]
+    assert "Черновик обновлён: задание, версия" in reply.text
+    assert "Файл назовите по фамилии." in reply.text
+
+
+def test_edit_replaces_a_quoted_fragment(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body="Напишите два запроса. Добавьте пояснение.\nКонец.")
+    agent, _ = make_agent(
+        [
+            plan(edit=True),
+            said(
+                edit_reply(find="Добавьте пояснение.", text="Добавьте пояснение к каждому запросу.")
+            ),
+        ]
+    )
+    ask(agent, deps, cid, "Уточни, что пояснение нужно к каждому запросу")
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body == "Напишите два запроса. Добавьте пояснение к каждому запросу.\nКонец."
+
+
+def test_edit_fragment_not_found_changes_nothing(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, deadline=DEADLINE)
+    agent, _ = make_agent(
+        [plan(edit=True, publish=True), said(edit_reply(find="Нет такого текста", text="x"))]
+    )
+    reply = ask(agent, deps, cid, "Замени последний пункт и опубликуй")
+    assert reply.text == render.EDIT_NOT_FOUND
+    assert reply.trace == [] and reply.preview is None
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+def test_edit_with_an_invented_date_changes_nothing(deps):  # Review Focus 3
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent(
+        [plan(edit=True, publish=True), said(edit_reply(text="Сдать до 20.12.2026."))]
+    )
+    reply = ask(agent, deps, cid, "Добавь срок в текст и опубликуй")
+    assert reply.text == render.DATE_GUARD_DRAFT.format(dates="20.12.2026")
+    assert reply.trace == [] and reply.preview is None
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+# --- review findings of Task 4 ----------------------------------------------------------------
+
+
+def test_deterministic_turn_withdraws_a_pending_clarification(deps):  # M1
+    agent, llm, cid, _ = publish_flow(
+        deps,
+        [plan(search="что сдавать JOIN"), plan(), said("Уточните, пожалуйста.")],
+    )
+    ask(agent, deps, cid, "Что сдавать по JOIN?")
+    assert "pending_plan" in deps.conversations.get_state(cid)
+    calls = len(llm.calls)
+    answered = ask(agent, deps, cid, "Подтверждаю")
+    assert len(llm.calls) == calls and answered.trace[0].tool == "confirm_publication"
+    assert "pending_plan" not in deps.conversations.get_state(cid)
+    ask(agent, deps, cid, "Базы данных")
+    assert len(llm.calls) == calls + 2
+    assert llm.calls[calls][0][-1].content == "Сообщение: Базы данных"
+
+
+def test_single_course_teacher_is_not_asked_for_a_course(deps):  # M2
+    agent, _ = make_agent(
+        [plan(make=["announcement"]), said("Уважаемые студенты! Завтра принесите ноутбуки.")]
+    )
+    cid = deps.conversations.create("teacher-guest")
+    reply = agent.handle(
+        deps=deps,
+        teacher_id="teacher-guest",
+        conversation_id=cid,
+        text="Напиши объявление: завтра принести ноутбуки",
+        request_id="req_guest",
+    )
+    assert steps(reply) == [("save_draft", "ok")]
+    draft = deps.drafts.get(draft_id=reply.draft_id, teacher_id="teacher-guest")
+    assert draft.kind == DraftKind.ANNOUNCEMENT and draft.course_id == "da"
+    assert "pending_plan" not in deps.conversations.get_state(cid)
+
+
+def test_materials_outage_while_reading_the_base_document_is_reported(deps, monkeypatch):  # M3
+    def down(course_id, slug):
+        raise SourceUnavailable("materials")
+
+    monkeypatch.setattr(deps.materials, "document_sections", down)
+    agent, llm = make_agent([plan(search="JOIN", group="ИС-21", make=["assignment"])])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Подготовь задание по JOIN, ИС-21")
+    assert render.MATERIALS_UNAVAILABLE in reply.text
+    assert drafts_of(deps) == [] and len(llm.calls) == 1
+
+
+def test_lesson_plan_uses_a_lesson_of_the_drafts_course(deps):  # M4
+    agent, _ = make_agent(
+        [
+            plan(schedule="week", search="JOIN", course="Анализ данных", make=["lesson_plan"]),
+            lesson_fields(),
+        ]
+    )
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create(TEACHER),
+        "Подготовь план занятия по JOIN на неделю, курс Анализ данных",
+    )
+    draft = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER)
+    assert (draft.kind, draft.course_id, draft.current.group_id) == (
+        DraftKind.LESSON_PLAN,
+        "da",
+        "ПИ-22",
+    )
+
+
+def test_lesson_plan_with_an_invented_date_is_not_saved(deps):  # M5
+    agent, _ = make_agent(
+        [
+            plan(search="JOIN", group="ИС-21", make=["lesson_plan"]),
+            lesson_fields(wrapup="Сдать задание до 20.12.2026."),
+        ]
+    )
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Подготовь план занятия для ИС-21")
+    assert reply.text == render.DATE_GUARD_DRAFT.format(dates="20.12.2026")
+    assert drafts_of(deps) == []
+
+
+def test_sources_have_no_anchor_twice(deps):  # M6
+    agent, _ = make_agent(s3_script())
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S3_TEXT)
+    anchors = [s.anchor for s in reply.sources]
+    assert len(anchors) > 3 and len(set(anchors)) == len(anchors)
+    listed = reply.text.split("\n\n")[-1].splitlines()[1:]
+    assert len(listed) == len(anchors)

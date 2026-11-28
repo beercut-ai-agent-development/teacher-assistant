@@ -24,6 +24,13 @@ class SourceRef(BaseModel):
     title: str
 
 
+def _source_title(section: "Section | SectionHit") -> str:
+    """«Document — Section»; an intro section titled as its document is the document alone."""
+    if section.section_title == section.document_title:
+        return section.document_title
+    return f"{section.document_title} — {section.section_title}"
+
+
 class Section(BaseModel):
     anchor: str
     course_id: str
@@ -33,7 +40,7 @@ class Section(BaseModel):
     text: str
 
     def ref(self) -> SourceRef:
-        return SourceRef(anchor=self.anchor, title=f"{self.document_title} — {self.section_title}")
+        return SourceRef(anchor=self.anchor, title=_source_title(self))
 
 
 class SectionHit(BaseModel):
@@ -45,7 +52,7 @@ class SectionHit(BaseModel):
     score: float
 
     def ref(self) -> SourceRef:
-        return SourceRef(anchor=self.anchor, title=f"{self.document_title} — {self.section_title}")
+        return SourceRef(anchor=self.anchor, title=_source_title(self))
 
 
 class DocumentInfo(BaseModel):

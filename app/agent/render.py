@@ -39,12 +39,16 @@ DATE_GUARD_DRAFT = (
 SUGGESTIONS_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому задание сохранено без предложений."
 )
+EDIT_NOT_FOUND = (
+    "В черновике не найден фрагмент, который нужно заменить."
+    " Процитируйте его точнее или измените черновик вручную."
+)
 SUGGESTIONS_SKIPPED_DATES = (
     "Модель добавила в предложения дату, которой нет в материалах,"
     " поэтому задание сохранено без предложений."
 )
 
-_KIND_NAMES = {
+KIND_NAMES = {
     DraftKind.LESSON_PLAN: "план занятия",
     DraftKind.ASSIGNMENT: "задание",
     DraftKind.ANNOUNCEMENT: "объявление",
@@ -173,7 +177,7 @@ def draft_saved(
 ) -> str:
     group_text = f"группа {group}" if group else "группа не указана"
     head = [
-        f"Черновик сохранён: {_KIND_NAMES[kind]}, версия {version}."
+        f"Черновик сохранён: {KIND_NAMES[kind]}, версия {version}."
         f" Курс «{course_title}», {group_text}.",
         f"Заголовок: {title}",
         *_deadline_line(deadline),
@@ -184,7 +188,7 @@ def draft_saved(
 def draft_updated(
     *, kind: DraftKind, version: int, body: str | None, deadline: datetime | None
 ) -> str:
-    head = [f"Черновик обновлён: {_KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
+    head = [f"Черновик обновлён: {KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
     text = "\n".join(head)
     return f"{text}\n\n{body}" if body is not None else text
 

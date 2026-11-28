@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.agent.drafting import STAGE_TITLES, LessonPlanFields
+from app.agent.drafting import STAGE_TITLES, DraftEdit, LessonPlanFields
 from app.agent.grounding import stated_dates
 from app.agent.plan import first_json_object
 from app.agent.render import lesson_line
@@ -19,7 +19,7 @@ ANSWER_SYSTEM = """Ты ассистент преподавателя вуза. 
 Правила:
 1. Используй только то, что написано в разделах. Ничего не добавляй от себя.
 2. После каждого утверждения ставь номер раздела в квадратных скобках, например [1].
-3. Если в разделах нет ответа на вопрос или на его часть, прямо напиши, чего нет в материалах, и попроси уточнить.
+3. Если в разделах нет ответа на вопрос или на его часть, прямо напиши, чего нет в материалах. Ты говоришь с самим преподавателем: не советуй ему обратиться к преподавателю.
 4. Не называй даты, сроки и баллы, которых нет в разделах.
 5. Если разделы противоречат друг другу, не выбирай сам: приведи оба варианта с номерами разделов и спроси, какой считать действующим.
 6. Отвечай по-русски, кратко: 1–4 предложения или короткий список."""  # noqa: E501
@@ -46,8 +46,16 @@ SUGGESTIONS_SYSTEM = """Ты помогаешь преподавателю ву�
 ANNOUNCEMENT_SYSTEM = """Ты помогаешь преподавателю вуза написать объявление для студентов. Напиши текст объявления по просьбе преподавателя.
 Правила: используй только факты из просьбы преподавателя и из блока data, если он есть. Не добавляй даты, время, аудитории и сроки, которых там нет. 2–5 предложений, обращение к студентам на «вы», без подписи. Верни только текст объявления."""  # noqa: E501
 
-REVISION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Внеси правку, о которой просит преподаватель, и верни полный новый текст.
-Правила: меняй только то, о чём просит преподаватель; остальной текст оставь дословно. Не добавляй даты, сроки и баллы, которых нет в тексте и в просьбе. Верни только текст черновика, без пояснений."""  # noqa: E501
+REVISION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Опиши правку одним JSON-объектом без текста вокруг.
+Поля:
+- find: фрагмент текущего текста, который нужно заменить или удалить, скопированный дословно. Пустая строка, если преподаватель просит что-то добавить.
+- text: новый текст. Если find пуст, он дописывается в конец черновика. Иначе он встаёт на место фрагмента; пустая строка удаляет фрагмент.
+Правила: меняй только то, о чём просит преподаватель. Не добавляй даты, сроки и баллы, которых нет в тексте и в просьбе. Не пересказывай остальной текст черновика."""  # noqa: E501
+
+EDIT_REPAIR_PROMPT = (
+    "Ответ не соответствует формату. Верни один JSON-объект"
+    " со строковыми полями find и text; хотя бы одно из них непустое."
+)
 
 SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, подготовить публикацию после подтверждения преподавателя.
 Сейчас данных из источников нет. Не сообщай фактов о расписании, материалах, сроках и оценках. Ответь коротко по-русски; если просьба неясна, попроси уточнить."""  # noqa: E501
@@ -63,6 +71,20 @@ LESSON_PLAN_RESPONSE_FORMAT: dict[str, Any] = {
             "type": "object",
             "properties": {name: {"type": "string"} for name in _FIELD_NAMES},
             "required": _FIELD_NAMES,
+            "additionalProperties": False,
+        },
+    },
+}
+
+REVISION_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "draft_edit",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"find": {"type": "string"}, "text": {"type": "string"}},
+            "required": ["find", "text"],
             "additionalProperties": False,
         },
     },
@@ -189,10 +211,35 @@ def announcement(
     return _text(llm, _request(ANNOUNCEMENT_SYSTEM, "\n".join(lines)), 400)
 
 
-def revision(llm: LLMClient, *, request: str, body: str) -> str:
-    """The full draft text with the teacher's requested change applied."""
+def _parse_edit(content: str) -> DraftEdit | None:
+    obj = first_json_object(content)
+    if obj is None:
+        return None
+    try:
+        edit = DraftEdit.model_validate(obj)
+    except ValidationError:
+        return None
+    return edit if edit.find or edit.text else None
+
+
+def revision(llm: LLMClient, *, request: str, body: str, constrained: bool = True) -> DraftEdit:
+    """The teacher's requested change as an edit the server applies, with one repair request."""
     user = f"Просьба преподавателя: {request}\n{wrap_untrusted(body)}"
-    return _text(llm, _request(REVISION_SYSTEM, user), 1500)
+    messages = _request(REVISION_SYSTEM, user)
+    response_format = REVISION_RESPONSE_FORMAT if constrained else None
+    content = llm.complete(messages, max_tokens=600, response_format=response_format).content or ""
+    edit = _parse_edit(content)
+    if edit is not None:
+        return edit
+    messages += [
+        ChatMessage(role="assistant", content=content),
+        ChatMessage(role="user", content=EDIT_REPAIR_PROMPT),
+    ]
+    content = llm.complete(messages, max_tokens=600, response_format=response_format).content or ""
+    edit = _parse_edit(content)
+    if edit is None:
+        raise LLMError("bad_response")
+    return edit
 
 
 def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage]) -> str:

@@ -1,7 +1,7 @@
 import pytest
 
 from app.agent import drafting
-from app.agent.drafting import LessonPlanFields, Requirements
+from app.agent.drafting import DraftEdit, LessonPlanFields, Requirements, apply_edit
 from app.sources.materials import Section
 
 LESSON_1 = {
@@ -217,3 +217,25 @@ def test_context_sections_cut_long_texts():
     long = _section("zadanie", "Задание", "я" * 2000)
     (only,) = drafting.context_sections([long], [long])
     assert only.text == "я" * 1200
+
+
+def test_edit_appends_after_an_empty_line():
+    assert apply_edit("А\nБ\n", DraftEdit(text=" В ")) == "А\nБ\n\nВ"
+
+
+def test_edit_replaces_the_first_exact_occurrence():
+    assert apply_edit("x и x", DraftEdit(find="x", text="y")) == "y и x"
+
+
+def test_edit_deletes_a_fragment_and_collapses_empty_lines():
+    assert apply_edit("А\n\nБ\n\nВ", DraftEdit(find="Б", text="")) == "А\n\nВ"
+
+
+def test_edit_finds_a_fragment_despite_whitespace_differences():
+    body = "Максимум — 10 баллов, шкала 6\n+ 4:\n- 6 баллов"
+    edited = apply_edit(body, DraftEdit(find="шкала  6 + 4", text="шкала 5 + 5"))
+    assert edited == "Максимум — 10 баллов, шкала 5 + 5:\n- 6 баллов"
+
+
+def test_edit_of_a_missing_fragment_is_none():
+    assert apply_edit("Текст черновика.", DraftEdit(find="Другой текст", text="x")) is None

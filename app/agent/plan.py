@@ -1,6 +1,7 @@
 """Turn plan: one flat JSON object the model fills per turn from the teacher's words."""
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -116,6 +117,23 @@ PLAN_RESPONSE_FORMAT: dict[str, Any] = {
     },
 }
 
+_CREATION_CUES = (
+    "подготов",
+    "состав",
+    "созда",
+    "сдела",
+    "напиш",
+    "напис",
+    "сгенерир",
+    "придума",
+    "разработ",
+    "наброса",
+    "оформ",
+    "нужн",
+    "нужен",
+)
+_WORD = re.compile(r"\w+")
+
 _PREVIOUS_LIMIT = 4
 _PREVIOUS_CHARS = 300
 
@@ -156,7 +174,7 @@ def build_planner_messages(context: PlannerContext, text: str) -> list[ChatMessa
     ]
     previous = list(context.previous)[-_PREVIOUS_LIMIT:]
     if previous:
-        lines.append("Предыдущие сообщения преподавателя:")
+        lines.append("Предыдущие сообщения преподавателя (уже выполнены, не планируй их заново):")
         lines.extend(f"- {message[:_PREVIOUS_CHARS]}" for message in previous)
     system = f"{PLAN_RULES}\n\n" + "\n".join(lines)
     return [
@@ -239,3 +257,8 @@ def match_course(text: str, courses: Sequence[dict[str, str]]) -> dict[str, str]
         or (stems and stems <= set(stem_tokens(course["title"])))
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def asks_to_create(text: str) -> bool:
+    """Whether the message itself asks to make something: a word starts with a creation cue."""
+    return any(word.startswith(_CREATION_CUES) for word in _WORD.findall(text.lower()))

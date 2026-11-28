@@ -314,6 +314,10 @@ def test_constants_of_the_table():
     assert render.SUGGESTIONS_SKIPPED.format(code="timeout") == (
         "Модель сейчас недоступна (timeout), поэтому задание сохранено без предложений."
     )
+    assert render.EDIT_NOT_FOUND == (
+        "В черновике не найден фрагмент, который нужно заменить."
+        " Процитируйте его точнее или измените черновик вручную."
+    )
     assert render.SUGGESTIONS_SKIPPED_DATES == (
         "Модель добавила в предложения дату, которой нет в материалах,"
         " поэтому задание сохранено без предложений."

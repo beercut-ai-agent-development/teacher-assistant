@@ -1,0 +1,58 @@
+"""The reply of one agent turn, its trace, and the turn texts the server writes."""
+
+import logging
+from typing import Literal
+
+from pydantic import BaseModel
+
+from app.publication import Publication, PublicationPreview
+from app.sources.materials import SourceRef
+
+logger = logging.getLogger("app.agent")
+
+NOT_CONFIGURED_TEXT = "Модель не настроена: задайте ключ GIGACHAT_API_KEY в окружении сервера."
+TIME_LIMIT_TEXT = (
+    "Запрос занял слишком много времени и остановлен. "
+    "Сохранённые черновики на месте, повторите запрос."
+)
+
+
+class TraceStep(BaseModel):
+    tool: str
+    status: str
+    detail_code: str | None = None
+    sources: list[SourceRef] = []
+
+
+class AgentReply(BaseModel):
+    conversation_id: str
+    request_id: str
+    trace_id: str
+    status: Literal["ok", "llm_unavailable", "time_limit"] = "ok"
+    text: str
+    trace: list[TraceStep] = []
+    sources: list[SourceRef] = []  # set by the turn's branch, de-duplicated by anchor
+    draft_id: str | None = None
+    preview: PublicationPreview | None = None
+    publication: Publication | None = None
+
+
+def llm_unavailable_text(code: str) -> str:
+    if code == "not_configured":
+        return NOT_CONFIGURED_TEXT
+    return (
+        f"Модель сейчас недоступна ({code}). "
+        "Данные и черновики сохранены, повторите запрос чуть позже."
+    )
+
+
+def append_step(reply: AgentReply, step: TraceStep) -> None:
+    """Add a step to the trace and log it: identifiers and codes only, never texts."""
+    reply.trace.append(step)
+    logger.info(
+        "tool request_id=%s tool=%s status=%s detail=%s",
+        reply.request_id,
+        step.tool,
+        step.status,
+        step.detail_code,
+    )

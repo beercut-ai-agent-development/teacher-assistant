@@ -6,9 +6,11 @@ import pytest
 from app.agent.compose import (
     ANNOUNCEMENT_SYSTEM,
     ANSWER_SYSTEM,
+    EDIT_REPAIR_PROMPT,
     FIELDS_REPAIR_PROMPT,
     LESSON_PLAN_RESPONSE_FORMAT,
     LESSON_PLAN_SYSTEM,
+    REVISION_RESPONSE_FORMAT,
     REVISION_SYSTEM,
     SMALL_TALK_SYSTEM,
     SUGGESTIONS_SYSTEM,
@@ -21,7 +23,7 @@ from app.agent.compose import (
     suggestions,
     ungrounded_dates,
 )
-from app.agent.drafting import LessonPlanFields
+from app.agent.drafting import DraftEdit, LessonPlanFields
 from app.agent.render import lesson_line
 from app.llm.client import ChatMessage, LLMError, LLMResponse, ScriptedLLM
 from app.sources.materials import Section
@@ -146,10 +148,9 @@ def test_sections_cannot_close_the_data_block():
         lambda llm: announcement(
             llm, request="Принесите ноутбуки", course_title="Базы данных", group="ИС-21"
         ),
-        lambda llm: revision(llm, request="Короче", body="Текст черновика."),
         lambda llm: small_talk(llm, history=[ChatMessage(role="user", content="Привет")]),
     ],
-    ids=["answer", "suggestions", "announcement", "revision", "small_talk"],
+    ids=["answer", "suggestions", "announcement", "small_talk"],
 )
 def test_empty_reply_is_bad_response(call):
     with pytest.raises(LLMError) as error:
@@ -259,14 +260,59 @@ def test_announcement_request():
     assert_in_order(user, ["Просьба преподавателя:", "<data>", lesson_line(LESSON), "</data>"])
 
 
-def test_revision_request():
-    llm = scripted("Новый текст.")
-    assert revision(llm, request="Сократи", body="Текущий текст черновика.") == "Новый текст."
+EDIT_REPLY = '{"find":"","text":"Файл назовите по фамилии."}'
+
+
+def test_revision_request_and_result():
+    llm = scripted(EDIT_REPLY)
+    edit = revision(llm, request="Добавь про имя файла", body="Текущий текст черновика.")
+    assert edit == DraftEdit(find="", text="Файл назовите по фамилии.")
     system, user = system_and_user(llm)
     assert system == REVISION_SYSTEM
     assert_in_order(
-        user, ["Просьба преподавателя: Сократи", "<data>", "Текущий текст черновика.", "</data>"]
+        user,
+        [
+            "Просьба преподавателя: Добавь про имя файла",
+            "<data>",
+            "Текущий текст черновика.",
+            "</data>",
+        ],
     )
+    assert llm.response_formats == [REVISION_RESPONSE_FORMAT]
+
+    loose = scripted(EDIT_REPLY)
+    revision(loose, request="Добавь", body="Текст.", constrained=False)
+    assert loose.response_formats == [None]
+
+
+def test_revision_schema_requires_find_and_text():
+    spec = REVISION_RESPONSE_FORMAT["json_schema"]
+    assert REVISION_RESPONSE_FORMAT["type"] == "json_schema"
+    assert spec["name"] == "draft_edit" and spec["strict"] is True
+    schema = spec["schema"]
+    assert schema["type"] == "object"
+    assert schema["properties"] == {"find": {"type": "string"}, "text": {"type": "string"}}
+    assert schema["required"] == ["find", "text"]
+    assert schema["additionalProperties"] is False
+
+
+def test_revision_is_repaired_once():
+    llm = scripted("готово", EDIT_REPLY)
+    edit = revision(llm, request="Добавь", body="Текст.")
+    assert edit.text == "Файл назовите по фамилии."
+    first, second = request(llm, 0), request(llm, 1)
+    assert second[: len(first)] == first
+    assert [(m.role, m.content) for m in second[len(first) :]] == [
+        ("assistant", "готово"),
+        ("user", EDIT_REPAIR_PROMPT),
+    ]
+
+
+def test_revision_with_both_fields_blank_is_a_failure():
+    blank = '{"find":" ","text":""}'
+    with pytest.raises(LLMError) as error:
+        revision(scripted(blank, blank), request="Добавь", body="Текст.")
+    assert error.value.code == "bad_response"
 
 
 def test_small_talk_request():

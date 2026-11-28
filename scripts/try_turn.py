@@ -2,8 +2,8 @@
 
 Each argument is one teacher message; they form one conversation:
 
-    uv run python scripts/try_turn.py "Что у меня сегодня?"
-    uv run python scripts/try_turn.py --no-schema "Что сдавать по JOIN?" "Анализ данных"
+    PYTHONPATH=. uv run python scripts/try_turn.py "Что у меня сегодня?"
+    PYTHONPATH=. uv run python scripts/try_turn.py --no-schema "Что сдавать?" "Анализ данных"
 
 Every model request is one request against the team's quota, so the script prints how many
 requests and tokens the conversation cost. The key is read from `.env` and never printed.
@@ -94,7 +94,7 @@ def main() -> int:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(name)s %(message)s", stream=sys.stderr)
-    for noisy in ("httpx", "httpcore", "openai"):
+    for noisy in ("httpx", "httpx2", "httpcore", "openai"):
         # Request logs of the HTTP stack stay off: nothing but our own lines is printed.
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
