@@ -166,6 +166,28 @@ class MaterialsStore:
         conn.execute("RELEASE upsert_document")
         return anchors
 
+    def delete_document(self, *, course_id: str, slug: str) -> None:
+        """Remove the document with its sections and their full-text rows; no-op if absent."""
+        conn = self._conn
+        conn.execute("SAVEPOINT delete_document")
+        try:
+            conn.execute(
+                "DELETE FROM sections_fts WHERE anchor IN"
+                " (SELECT anchor FROM sections WHERE course_id = ? AND document_slug = ?)",
+                (course_id, slug),
+            )
+            conn.execute(
+                "DELETE FROM sections WHERE course_id = ? AND document_slug = ?", (course_id, slug)
+            )
+            conn.execute(
+                "DELETE FROM documents WHERE course_id = ? AND slug = ?", (course_id, slug)
+            )
+        except BaseException:
+            conn.execute("ROLLBACK TO delete_document")
+            conn.execute("RELEASE delete_document")
+            raise
+        conn.execute("RELEASE delete_document")
+
     def get_markdown(self, course_id: str, slug: str) -> str | None:
         row = self._conn.execute(
             "SELECT markdown FROM documents WHERE course_id = ? AND slug = ?", (course_id, slug)

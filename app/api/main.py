@@ -10,6 +10,7 @@ from app.agent.tools import build_registry
 from app.api.deps import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.api.errors import install_error_handlers
 from app.api.routes import api_router
+from app.api.routes.model import ModelUsage
 from app.clock import make_clock
 from app.config import Settings, get_settings
 from app.db.connection import connect, init_schema
@@ -45,6 +46,7 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
     app = FastAPI(title="Помощник преподавателя")
     app.state.settings = settings
     app.state.clock = make_clock(settings)
+    app.state.model_usage = ModelUsage(settings)
     # Startup runs eagerly, so `TestClient(app)` works without a lifespan context.
     _prepare_database(settings, app)
     app.state.agent = Agent(
