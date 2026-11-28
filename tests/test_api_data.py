@@ -193,3 +193,31 @@ def test_document_with_intro_and_intro_heading_gets_unique_anchors(api):  # I6
         "db/pamyatka#a-2",
         "db/pamyatka#a-2-2",
     ]
+
+
+def test_materials_routes_honour_the_outage_switch(api):  # wave 1
+    client, _ = api()
+    headers = login(client)
+    doc = client.get("/api/materials/db/metodichka", headers=headers).json()
+    client.post("/api/demo/flags", json={"materials_down": True}, headers=headers)
+    for r in (
+        client.get("/api/materials", headers=headers),
+        client.get("/api/materials/db/metodichka", headers=headers),
+        client.put(
+            "/api/materials/db/metodichka", json={"markdown": doc["markdown"]}, headers=headers
+        ),
+        client.get("/api/sources", params={"anchor": KRITERII}, headers=headers),
+    ):
+        assert r.status_code == 503, r.text
+        assert r.json()["error"] == {
+            "code": "source_unavailable",
+            "message": "Материалы курсов сейчас недоступны. Повторите запрос позже.",
+            "details": {"source": "materials"},
+        }
+    # The stand's own routes are not materials: they keep working during the outage.
+    r = client.post("/api/demo/flags", json={"pdf_conflict": True}, headers=headers)
+    assert r.status_code == 200 and r.json()["flags"]["pdf_conflict"] is True
+    assert client.get("/api/demo/flags", headers=headers).status_code == 200
+    client.post("/api/demo/flags", json={"materials_down": False}, headers=headers)
+    assert client.get("/api/materials", headers=headers).status_code == 200
+    assert client.get("/api/materials/db/metodichka", headers=headers).json() == doc

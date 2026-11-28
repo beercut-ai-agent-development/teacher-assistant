@@ -221,8 +221,13 @@ def _announcement(turn: _Turn, course: dict[str, str], lessons: list[dict[str, A
             lessons=lessons,
         )
     except LLMError as exc:
-        turn._unavailable(exc)
-        return False
+        if exc.code != "needs_model":
+            turn._unavailable(exc)
+            return False
+        # The offline stand-in has no text to announce: ask for it, the other kinds go on.
+        turn.reply.status = "llm_unavailable"
+        turn.parts.append(render.ANNOUNCEMENT_NEEDS_TEXT)
+        return True
     if not turn._date_guard(body, [], lessons):
         _save(
             turn,

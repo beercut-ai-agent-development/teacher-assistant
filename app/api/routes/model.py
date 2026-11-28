@@ -49,7 +49,10 @@ def _number(value: Any) -> int | float | None:
 
 
 class ModelUsage:
-    """The gateway's `GET /usage`, cached per app; a failure gives null numbers, never an error."""
+    """The gateway's `GET /usage`, cached per app; a failure gives null numbers, never an error.
+
+    With `llm_offline` on the gateway is not asked: the numbers are null.
+    """
 
     def __init__(self, settings: Settings, fetch: Fetch = fetch_usage) -> None:
         self._settings = settings
@@ -67,7 +70,8 @@ class ModelUsage:
     def _load(self) -> ModelUsageResponse:
         key = self._settings.gigachat_api_key
         numbers: dict[str, int | float | None] = dict.fromkeys(_FIELDS.values())
-        if key is not None:
+        # Offline mode never reaches the network, not even for the quota.
+        if key is not None and not self._settings.llm_offline:
             try:
                 payload = self.fetch(self._settings.gigachat_base_url, key.get_secret_value())
                 if isinstance(payload, dict):

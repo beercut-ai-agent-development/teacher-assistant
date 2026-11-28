@@ -23,20 +23,22 @@ def review(turn: _Turn, submission_id: str) -> bool:
     """Check the work by the rubric of its assignment and save a `feedback` draft.
 
     The server finds the assignment and decides the points; the model only writes a short
-    comment over the server's findings. False (with the server's text added) when the
-    assignment was not found.
+    comment over the server's findings. False (with the server's text added) only when the
+    assignment was not found: an outage, a failed search or a question about the course keeps
+    the work pending, so a later message still continues this review.
     """
     work = turn.deps.submissions.get(submission_id=submission_id, teacher_id=turn.teacher_id)
     hits = turn._search(
         turn.plan.search or turn.question, empty_text=render.REVIEW_NEEDS_ASSIGNMENT
     )
     if hits is None:
-        return False
+        # The search step `_search` just traced tells a search that found nothing apart.
+        return turn.reply.trace[-1].status != "empty"
     try:
         base = base_document(hits, turn.deps.materials.document_sections)
     except SourceUnavailable:
         turn.parts.append(render.MATERIALS_UNAVAILABLE)
-        return False
+        return True
     requirements = find_requirements(hits, base)
     task, criteria = requirements.task, requirements.criteria
     if task is None or criteria is None:
