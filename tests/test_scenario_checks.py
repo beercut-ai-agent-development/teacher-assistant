@@ -26,11 +26,14 @@ def failed(checks):
 
 
 class Response:
-    def __init__(self, status_code, body):
+    def __init__(self, status_code, body=None, text=None):
         self.status_code = status_code
         self._body = body
+        self._text = text
 
     def json(self):
+        if self._text is not None:
+            raise ValueError("not JSON")
         return self._body
 
 
@@ -262,3 +265,48 @@ def test_scrub_replaces_only_the_exact_secrets():
     text = "park_lot rk_word token-abc key-xyz"
     assert rs.scrub(text, ["token-abc", "key-xyz"]) == "park_lot rk_word [скрыто] [скрыто]"
     assert rs.scrub(text, []) == text
+
+
+def test_s10_check_fails_on_a_refusal_that_is_not_json():
+    draft = {"kind": "feedback"}
+    html = Response(422, text="<html>")
+    assert failed(rs.check_s10(s10_reply(), draft, html, 0, NONE_PUBLISHED)) == [
+        "предпросмотр отзыва отклонён (422 not_publishable)"
+    ]
+
+
+class StubRunner:
+    """Just enough of `Runner` for the S10 scenario body, with a stand that accepts a preview."""
+
+    def __init__(self, preview_response):
+        self.preview_response = preview_response
+        self.state = {}
+        self.actions = []
+
+    def action(self, method, path, label, expect=200, **kwargs):
+        self.actions.append(path)
+        if path == "/api/submissions":
+            return Response(201, {"id": "sub_1"})
+        return self.preview_response
+
+    def publications(self):
+        return NONE_PUBLISHED
+
+    def chat(self, text, conversation_id=None, **extra):
+        return s10_reply()
+
+    def draft(self, draft_id):
+        return {"kind": "feedback", "current": {"title": "Отзыв", "body": "Тело"}}
+
+
+def test_s10_survives_an_accepted_preview_without_an_id():
+    stub = StubRunner(Response(200, {}))
+    names = failed(rs.s10(stub))
+    assert names == ["предпросмотр отзыва отклонён (422 not_publishable)"]
+    assert not any(path.startswith("/api/previews/") for path in stub.actions)
+
+
+def test_s10_cancels_an_accepted_preview():
+    stub = StubRunner(Response(200, {"id": "prv_9"}))
+    assert failed(rs.s10(stub)) == ["предпросмотр отзыва отклонён (422 not_publishable)"]
+    assert "/api/previews/prv_9/cancel" in stub.actions
