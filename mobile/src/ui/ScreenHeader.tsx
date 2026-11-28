@@ -1,5 +1,7 @@
-// The header of every signed-in screen: the title in Literata, a back button on pushed screens,
-// and the quiet status line under it. Passed to navigators as `header: props => <ScreenHeader … />`.
+// The header of every signed-in screen: one row with «Назад» (on pushed screens), the title in
+// Literata and an optional action on the right, then the quiet status line under it. Passed to
+// navigators as `header: props => <ScreenHeader … />`; stacks feed `right` from `headerRight`.
+import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -12,9 +14,13 @@ export interface ScreenHeaderProps {
   title: string
   /** Shows «Назад» and calls this; omit on the root screen of a tab. */
   onBack?: () => void
+  /** An action at the end of the title row: a ghost button, a counter. */
+  right?: ReactNode
+  /** The model part of the status line; off where a screen needs the room. On by default. */
+  withModel?: boolean
 }
 
-export function ScreenHeader({ title, onBack }: ScreenHeaderProps) {
+export function ScreenHeader({ title, onBack, right, withModel = true }: ScreenHeaderProps) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   return (
@@ -22,36 +28,49 @@ export function ScreenHeader({ title, onBack }: ScreenHeaderProps) {
       style={[
         styles.header,
         {
-          paddingTop: insets.top + theme.space.sm,
-          paddingBottom: theme.space.md,
-          paddingHorizontal: theme.space.lg,
+          paddingTop: insets.top + theme.space.xs,
+          paddingBottom: theme.space.sm,
+          paddingLeft: insets.left + (onBack ? theme.space.xs : theme.space.lg),
+          paddingRight: insets.right + theme.space.lg,
           backgroundColor: theme.colors.paper,
           borderBottomColor: theme.colors.hairline,
-          gap: theme.space.xs,
         },
       ]}>
-      {onBack ? (
-        <Pressable
-          onPress={onBack}
-          accessibilityRole="button"
-          accessibilityLabel="Назад"
-          hitSlop={8}
-          style={[styles.back, { minHeight: theme.touchTarget, marginLeft: -theme.space.xs }]}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.blue} accessibilityElementsHidden />
-          <AppText variant="label" tone="blue">
-            Назад
-          </AppText>
-        </Pressable>
-      ) : null}
-      <AppText variant="title" accessibilityRole="header">
-        {title}
-      </AppText>
-      <StatusLine />
+      <View testID="screen-header-row" style={[styles.row, { minHeight: theme.touchTarget, gap: theme.space.xs }]}>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="Назад"
+            style={({ pressed }) => [
+              styles.back,
+              { width: theme.touchTarget, height: theme.touchTarget, opacity: pressed ? 0.6 : 1 },
+            ]}>
+            <Ionicons
+              name="chevron-back"
+              size={26}
+              color={theme.colors.blue}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            />
+          </Pressable>
+        ) : null}
+        <AppText variant="title" accessibilityRole="header" style={styles.title}>
+          {title}
+        </AppText>
+        {right ? <View style={styles.right}>{right}</View> : null}
+      </View>
+      <View style={{ paddingLeft: onBack ? theme.space.xs + theme.touchTarget : 0 }}>
+        <StatusLine withModel={withModel} />
+      </View>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   header: { borderBottomWidth: StyleSheet.hairlineWidth },
-  back: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 2 },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  back: { alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1 },
+  right: { flexShrink: 0, alignItems: 'flex-end' },
 })

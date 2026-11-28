@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import * as SecureStore from 'expo-secure-store'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { api, getAuthToken, setAuthToken, setUnauthorizedHandler } from '@/api/client'
+import { api, clearDownloads, getAuthToken, setAuthToken, setUnauthorizedHandler } from '@/api/client'
 import { sessionKeys } from '@/api/queries'
 import type { LoginRequest, LoginResponse, TeacherInfo } from '@/api/types'
 
@@ -48,6 +48,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [isRestoring, setIsRestoring] = useState(true)
   // A sign-in that finished while the stored token was still being read must win over it.
   const signedInDuringRestore = useRef(false)
+  // The keychain delete of the last sign-out; a sign-in waits for it, or a late delete would
+  // erase the token it has just written.
+  const forgetting = useRef<Promise<void>>(Promise.resolve())
 
   useEffect(() => {
     let alive = true
@@ -73,9 +76,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setAuthToken(null)
     setToken(null)
     setTeacher(null)
-    void forget()
-    // Server state belongs to the teacher who signed out.
+    forgetting.current = forget()
+    // Server state and saved files belong to the teacher who signed out.
     queryClient.removeQueries({ predicate: query => query.queryKey[0] !== 'health' })
+    clearDownloads()
   }, [queryClient])
 
   const signIn = useCallback(
@@ -84,6 +88,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (code) body.access_code = code
       const response = await api.post<LoginResponse>('/api/auth/demo-login', body)
       signedInDuringRestore.current = true
+      await forgetting.current
       await SecureStore.setItemAsync(TOKEN_KEY, response.token)
       await SecureStore.setItemAsync(TEACHER_KEY, JSON.stringify(response.teacher))
       setAuthToken(response.token)

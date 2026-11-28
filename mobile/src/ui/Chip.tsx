@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet } from 'react-native'
+import { Pressable, StyleSheet, View } from 'react-native'
 
 import { useTheme } from '@/theme'
 import { AppText } from './AppText'
@@ -11,33 +11,41 @@ export interface ChipProps {
   accessibilityLabel?: string
 }
 
-/** A filter chip: 36 pt drawn, 44 pt to the finger. */
+/**
+ * A filter chip: a 36 pt pill drawn inside a 44 pt touch area. The area is the pressable itself
+ * (not a hit slop), so a horizontal scroll row cannot clip it.
+ */
 export function Chip({ label, isSelected, onPress, accessibilityLabel }: ChipProps) {
   const theme = useTheme()
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={4}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: isSelected }}
-      style={({ pressed }) => [
-        styles.chip,
-        {
-          minHeight: 36,
-          paddingHorizontal: theme.space.md,
-          borderRadius: theme.radius.pill,
-          borderColor: isSelected ? theme.colors.blue : theme.colors.border,
-          backgroundColor: isSelected ? theme.colors.blue : pressed ? theme.colors.surface : theme.colors.paper,
-        },
-      ]}>
-      <AppText variant="label" tone={isSelected ? 'onBlue' : 'ink'}>
-        {label}
-      </AppText>
+      style={[styles.area, { minHeight: theme.touchTarget }]}>
+      {({ pressed }) => (
+        <View
+          style={[
+            styles.chip,
+            {
+              minHeight: theme.touchTarget - 8,
+              paddingHorizontal: theme.space.md,
+              borderRadius: theme.radius.pill,
+              borderColor: isSelected ? theme.colors.blue : theme.colors.controlBorder,
+              backgroundColor: isSelected ? theme.colors.blue : pressed ? theme.colors.surface : theme.colors.paper,
+            },
+          ]}>
+          <AppText variant="label" tone={isSelected ? 'onBlue' : 'ink'}>
+            {label}
+          </AppText>
+        </View>
+      )}
     </Pressable>
   )
 }
 
 const styles = StyleSheet.create({
+  area: { justifyContent: 'center' },
   chip: { borderWidth: StyleSheet.hairlineWidth * 2, justifyContent: 'center', alignItems: 'center' },
 })

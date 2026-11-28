@@ -22,7 +22,12 @@ export default function AppTabsLayout() {
   return (
     <Tabs
       screenOptions={{
-        header: ({ options, route }) => <ScreenHeader title={options.title ?? route.name} />,
+        header: ({ options, route }) => (
+          <ScreenHeader
+            title={options.title ?? route.name}
+            right={options.headerRight?.({ tintColor: theme.colors.blue, canGoBack: false })}
+          />
+        ),
         sceneStyle: { backgroundColor: theme.colors.paper },
         tabBarActiveTintColor: theme.colors.blue,
         tabBarInactiveTintColor: theme.colors.graphite,

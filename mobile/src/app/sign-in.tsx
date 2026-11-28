@@ -16,7 +16,7 @@ import { AppText, Button } from '@/ui'
 const PRODUCT_NAME = 'Помощник преподавателя'
 
 function StatusDot({ color }: { color: string }) {
-  return <View style={[styles.dot, { backgroundColor: color }]} accessibilityElementsHidden />
+  return <View style={[styles.dot, { backgroundColor: color }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
 }
 
 function StandStatus() {
@@ -73,8 +73,8 @@ function RoleCard({ role, isSelected, onSelect }: { role: DemoRole; isSelected: 
         <Ionicons
           name={isSelected ? 'radio-button-on' : 'radio-button-off'}
           size={22}
-          color={isSelected ? theme.colors.blue : theme.colors.border}
-          accessibilityElementsHidden
+          color={isSelected ? theme.colors.blue : theme.colors.controlBorder}
+          accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         />
       </View>
       <View style={{ gap: theme.space.xxs }}>
@@ -122,7 +122,7 @@ export default function SignInScreen() {
     <ScrollView
       style={{ backgroundColor: theme.colors.paper }}
       contentContainerStyle={{
-        paddingTop: insets.top + theme.space.xxl,
+        paddingTop: insets.top + theme.space.xl,
         paddingBottom: insets.bottom + theme.space.xl,
         paddingHorizontal: theme.space.xl,
         gap: theme.space.xl,
@@ -132,7 +132,7 @@ export default function SignInScreen() {
       <View style={{ gap: theme.space.md }}>
         <View
           style={[styles.mark, { backgroundColor: theme.colors.blue, borderRadius: theme.radius.control }]}
-          accessibilityElementsHidden>
+          accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Ionicons name="school-outline" size={22} color={theme.colors.onBlue} />
         </View>
         <Animated.View entering={FadeIn.duration(500)}>
@@ -144,6 +144,8 @@ export default function SignInScreen() {
           Готовит планы занятий, задания, объявления и слайды по материалам ваших курсов и публикует их только после
           вашего подтверждения.
         </AppText>
+        {/* The server's state stays in view above the form, without scrolling. */}
+        <StandStatus />
       </View>
 
       <View
@@ -198,7 +200,7 @@ export default function SignInScreen() {
               {
                 color: theme.colors.ink,
                 backgroundColor: theme.colors.paper,
-                borderColor: codeError ? theme.colors.redPen : theme.colors.border,
+                borderColor: codeError ? theme.colors.redPen : theme.colors.controlBorder,
                 borderRadius: theme.radius.control,
                 minHeight: theme.touchTarget,
                 paddingHorizontal: theme.space.md,
@@ -239,7 +241,6 @@ export default function SignInScreen() {
         <Button label="Войти" isFullWidth isLoading={isSubmitting} onPress={() => void submit()} />
       </View>
 
-      <StandStatus />
     </ScrollView>
   )
 }

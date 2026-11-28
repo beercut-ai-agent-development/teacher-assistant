@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react'
+import type { ComponentProps } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 
@@ -22,7 +22,6 @@ export interface ButtonProps {
   accessibilityHint?: string
   style?: StyleProp<ViewStyle>
   testID?: string
-  children?: ReactNode
 }
 
 /** A button of at least 44 pt that names its action; a working state instead of double sends. */
@@ -71,9 +70,9 @@ export function Button({
       ]}>
       <View style={styles.content}>
         {isLoading ? (
-          <ActivityIndicator size="small" color={textColor} accessibilityElementsHidden />
+          <ActivityIndicator size="small" color={textColor} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         ) : icon ? (
-          <Ionicons name={icon} size={18} color={textColor} accessibilityElementsHidden />
+          <Ionicons name={icon} size={18} color={textColor} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         ) : null}
         <AppText variant="label" style={{ color: textColor, textAlign: 'center' }}>
           {label}

@@ -1,5 +1,7 @@
-// The two demo teachers of the stand (app/demo/data/base.json) and their rights, shown on the
-// sign-in cards before any request is made. The server is the authority after sign-in.
+// The two demo teachers of the stand and their rights, shown on the sign-in cards before any
+// request is made. Source of these facts: `app/demo/data/base.json` (`teachers`, `courses`,
+// `course_groups`, `teacher_courses`); `roles-test.ts` compares them with that file, so a change of
+// the demo set fails the tests instead of drifting silently. The server is the authority after sign-in.
 export interface DemoRole {
   id: string
   title: string

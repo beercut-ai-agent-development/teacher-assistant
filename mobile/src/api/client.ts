@@ -1,7 +1,7 @@
 // The one way the application talks to the backend: JSON over fetch with the bearer token,
 // errors as ApiError. The token is held here in memory (the session keeps the persisted copy in
 // SecureStore); nothing here logs it or puts it in a URL.
-import { File, Paths } from 'expo-file-system'
+import { Directory, File, Paths } from 'expo-file-system'
 
 import { ApiError, fallbackError, INVALID_RESPONSE_MESSAGE } from './errors'
 import type { ErrorBody } from './types'
@@ -120,6 +120,24 @@ export function filenameFromDisposition(header: string | null): string | null {
   return name || null
 }
 
+/**
+ * The folder downloaded files are written to: a folder of its own in the cache, so signing out
+ * can remove everything the previous teacher saved with one call.
+ */
+export function downloadsDirectory(): Directory {
+  return new Directory(Paths.cache, 'downloads')
+}
+
+/** Removes every downloaded file. Never throws: a file the system already removed is fine. */
+export function clearDownloads() {
+  try {
+    const folder = downloadsDirectory()
+    if (folder.exists) folder.delete()
+  } catch {
+    // Nothing to remove, or the cache is being cleaned by the system right now.
+  }
+}
+
 export interface DownloadedFile {
   /** The file written to the cache directory; pass `file.uri` to the share sheet. */
   file: File
@@ -132,14 +150,16 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
-  /** Fetches a file with the bearer header and writes it to the cache under the server's name. */
+  /** Fetches a file with the bearer header and writes it to the downloads folder under the server's name. */
   async download(path: string): Promise<DownloadedFile> {
     const response = await send('GET', path)
     const bytes = new Uint8Array(await response.arrayBuffer())
     const fallback = path.split(/[?#]/)[0].split('/').filter(Boolean).pop() ?? 'file'
     const named = filenameFromDisposition(response.headers.get('Content-Disposition')) ?? fallback
     const filename = safeFilename(named, safeFilename(fallback))
-    const file = new File(Paths.cache, filename)
+    const folder = downloadsDirectory()
+    if (!folder.exists) folder.create({ intermediates: true, idempotent: true })
+    const file = new File(folder, filename)
     file.create({ overwrite: true })
     await file.write(bytes)
     return { file, filename, mimeType: response.headers.get('Content-Type') }

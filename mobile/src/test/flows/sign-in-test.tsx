@@ -46,7 +46,7 @@ describe('sign-in', () => {
     expect(secureStoreMock.__peek(TOKEN_KEY)).toBeNull()
   })
 
-  it('shows the stand time under the form', async () => {
+  it('shows the stand time above the form', async () => {
     stubServer({ 'GET /api/health': { body: HEALTH } })
     await renderRouter('./src/app', { initialUrl: '/' })
     expect(await screen.findByText('Стенд работает, время стенда: среда, 2 декабря, 08:00')).toBeOnTheScreen()

@@ -6,14 +6,16 @@ Simulator; no Expo Go, no EAS.
 
 ## Run
 
-From the repository root, the backend in offline mode on port 8010 (no model key needed; the
-access code is a test value for the demo sign-in):
+From the repository root, the backend in offline mode on port 8010 (no model key needed):
 
 ```bash
 LLM_OFFLINE=true STAND_NOW=2026-12-02T08:00:00+09:00 DB_PATH=mobile/.tmp/dev.db \
-  DEMO_ACCESS_CODE=kafedra-dev \
   uv run uvicorn app.api.main:create_app --factory --port 8010
 ```
+
+This command sets no access code: sign in with the field «Код доступа» left empty. To try the
+code check, add `DEMO_ACCESS_CODE=kafedra-dev` (a test value) before `uv run`; the app then
+needs that code.
 
 In `mobile/` (Node 22.13+, Xcode 26.4+, CocoaPods; CocoaPods needs a UTF-8 locale):
 
@@ -21,12 +23,14 @@ In `mobile/` (Node 22.13+, Xcode 26.4+, CocoaPods; CocoaPods needs a UTF-8 local
 npm install
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 npm run ios          # npx expo run:ios --device "iPhone 17 Pro": prebuild, build, install, Metro
+# Two simulators share the name «iPhone 17 Pro» on the development Mac; pass the UDID instead:
+npx expo run:ios --device 1D725678-B9C5-45A7-84F1-7EA22384D37E
 npm start            # later runs: Metro only, the installed build reloads JS
 ```
 
 The app talks to `EXPO_PUBLIC_API_URL` (default `http://localhost:8010`). Sign in with
-«Демо-преподаватель» or «Гость» and the access code the backend was started with (leave it empty
-when the backend has no `DEMO_ACCESS_CODE`).
+«Демо-преподаватель» or «Гость»; the access code only when the backend was started with
+`DEMO_ACCESS_CODE`.
 
 ## Checks
 

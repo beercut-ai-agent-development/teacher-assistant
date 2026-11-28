@@ -28,7 +28,8 @@ const TONES: Record<TextTone, keyof Palette> = {
 const MAX_SCALE: Record<TextVariant, number> = {
   display: 1.4,
   title: 1.5,
-  heading: 2.4,
+  // 18 pt × 2 = 36 pt, the final size of a title (24 pt × 1.5): a topic never outgrows «Расписание».
+  heading: 2,
   body: 2.4,
   bodyStrong: 2.4,
   reading: 2.4,

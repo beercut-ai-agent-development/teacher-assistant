@@ -31,8 +31,13 @@ export interface Palette {
   redPenWash: string
   /** Hairline borders of sheets, dividers. */
   hairline: string
-  /** Borders of inputs and secondary buttons. */
+  /** Borders of secondary buttons and other decoration. */
   border: string
+  /**
+   * Edges that tell a control apart (input borders, an unselected radio ring, a switch track):
+   * at least 3:1 against both paper and surface (WCAG 1.4.11).
+   */
+  controlBorder: string
 }
 
 const light: Palette = {
@@ -47,9 +52,10 @@ const light: Palette = {
   onHighlighter: '#172044',
   stamp: '#1B8457',
   redPen: '#CC2F45',
-  redPenWash: '#FBEAED',
+  redPenWash: '#FCEEF0',
   hairline: '#DCE1EA',
   border: '#B9C0CF',
+  controlBorder: '#7D869C',
 }
 
 const dark: Palette = {
@@ -67,6 +73,7 @@ const dark: Palette = {
   redPenWash: '#3A1E28',
   hairline: '#2A3247',
   border: '#46506A',
+  controlBorder: '#69738F',
 }
 
 export const palettes: Record<SchemeName, Palette> = { light, dark }

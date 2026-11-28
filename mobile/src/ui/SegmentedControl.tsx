@@ -36,7 +36,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
             style={[
               styles.segment,
               {
-                minHeight: theme.touchTarget - 6,
+                minHeight: theme.touchTarget,
                 borderRadius: theme.radius.control,
                 paddingHorizontal: theme.space.md,
                 backgroundColor: selected ? theme.colors.paper : 'transparent',

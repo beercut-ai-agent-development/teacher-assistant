@@ -54,7 +54,7 @@ export function EmptyView({ title, description, icon = 'document-text-outline', 
   return (
     <Frame>
       <View testID={testID} style={{ gap: theme.space.sm }}>
-        <Ionicons name={icon} size={28} color={theme.colors.graphite} accessibilityElementsHidden />
+        <Ionicons name={icon} size={28} color={theme.colors.graphite} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         <AppText variant="heading" accessibilityRole="header">
           {title}
         </AppText>

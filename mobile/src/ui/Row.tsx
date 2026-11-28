@@ -51,7 +51,7 @@ export function Row({
       </View>
       {trailing ??
         (onPress && !isDestructive ? (
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.graphite} accessibilityElementsHidden />
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.graphite} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         ) : null)}
     </>
   )

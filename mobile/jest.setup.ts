@@ -1,8 +1,11 @@
 // Test doubles for native modules that have no JS implementation under Jest. Server responses are
 // never mocked here: each test stubs `fetch` at the boundary (see src/test/server.ts).
+import { fileSystemMock } from './src/test/file-system'
 import { secureStoreMock } from './src/test/secure-store'
 
 jest.mock('expo-secure-store', () => require('./src/test/secure-store').secureStoreMock)
+
+jest.mock('expo-file-system', () => require('./src/test/file-system').fileSystemMock)
 
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
@@ -16,4 +19,5 @@ jest.mock('react-native-reanimated/src/initializers', () => ({ initializeReanima
 
 afterEach(() => {
   secureStoreMock.__reset()
+  fileSystemMock.__reset()
 })
