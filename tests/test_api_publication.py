@@ -1,17 +1,15 @@
 import pytest
 
-from tests.helpers import call, chat, draft_args, final, login
+from tests.helpers import create_draft, login
 
 BODY = "Уникальный текст задания про JOIN"
 
 
-def setup_draft(api, **over):
-    """A client, demo-teacher headers and a draft created through POST /api/chat."""
-    client, _ = api([call("save_draft", **draft_args(body=BODY, **over)), final("Сохранено.")])
+def setup_draft(api):
+    """A client, demo-teacher headers and a draft as the agent saves it."""
+    client, _ = api()
     headers = login(client)
-    reply = chat(client, headers, "Подготовь задание по практике 4 для ИС-21")
-    assert reply["draft_id"]
-    return client, headers, reply["draft_id"]
+    return client, headers, create_draft(client, body=BODY)
 
 
 def total(client, headers):
@@ -88,14 +86,16 @@ def test_confirm_twice_returns_same_record(api):  # S7
 
 
 def test_guest_preview_is_403(api):
-    client, _ = api(
-        [
-            call("save_draft", **draft_args(course="da", group="ПИ-22", source_anchors=[])),
-            final("Сохранено."),
-        ]
-    )
+    client, _ = api()
     headers = login(client, "teacher-guest")
-    draft_id = chat(client, headers, "Подготовь задание для ПИ-22")["draft_id"]
+    draft_id = create_draft(
+        client,
+        teacher_id="teacher-guest",
+        text="Подготовь задание для ПИ-22",
+        course="da",
+        group="ПИ-22",
+        source_anchors=[],
+    )
     r = client.post(f"/api/drafts/{draft_id}/preview", headers=headers)
     assert r.status_code == 403 and r.json()["error"]["code"] == "publish_forbidden"
     r = client.get(f"/api/drafts/{draft_id}", headers=login(client))

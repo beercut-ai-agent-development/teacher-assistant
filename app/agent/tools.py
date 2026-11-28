@@ -165,18 +165,23 @@ def accessible_courses(deps: AgentDeps, teacher_id: str) -> list[dict[str, str]]
     return [{"id": row["id"], "title": row["title"]} for row in rows]
 
 
-def _resolve_course(ctx: ToolContext, value: str) -> dict[str, str]:
+def resolve_course(courses: list[dict[str, str]], value: str) -> dict[str, str] | None:
     """Match an id, a title, or a unique title substring, case-insensitively."""
-    courses = accessible_courses(ctx.deps, ctx.teacher_id)
     needle = value.strip().casefold()
     for key in ("id", "title"):
         for course in courses:
             if course[key].casefold() == needle:
                 return course
     matches = [c for c in courses if needle and needle in c["title"].casefold()]
-    if len(matches) == 1:
-        return matches[0]
-    raise _Rejected("unknown_course", {"courses": courses})
+    return matches[0] if len(matches) == 1 else None
+
+
+def _resolve_course(ctx: ToolContext, value: str) -> dict[str, str]:
+    courses = accessible_courses(ctx.deps, ctx.teacher_id)
+    course = resolve_course(courses, value)
+    if course is None:
+        raise _Rejected("unknown_course", {"courses": courses})
+    return course
 
 
 def _resolve_group(ctx: ToolContext, course_ids: list[str], value: str) -> str:

@@ -13,7 +13,6 @@ from app.config import Settings, get_settings
 from app.db.connection import connect, init_schema
 from app.demo.seed import reset_demo
 from app.llm.client import GatewayLLM, LLMClient
-from app.llm.toolcalling import make_strategy
 
 
 def _prepare_database(settings: Settings, app: FastAPI) -> None:
@@ -35,8 +34,8 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
     _prepare_database(settings, app)
     app.state.agent = Agent(
         llm=llm or GatewayLLM(settings),
-        strategy=make_strategy(settings),
         registry=build_registry(),
+        constrained=settings.llm_json_schema,
         turn_budget_seconds=settings.agent_turn_budget_seconds,
     )
 

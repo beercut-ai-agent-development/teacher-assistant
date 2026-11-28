@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
-from app.agent.prompts import _WEEKDAYS, CurrentDraft
+from app.agent.prompts import WEEKDAYS, CurrentDraft
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.sources.text import stem_tokens
 
@@ -150,7 +150,7 @@ def _draft_line(draft: CurrentDraft | None) -> str:
 
 def build_planner_messages(context: PlannerContext, text: str) -> list[ChatMessage]:
     lines = [
-        f"Сейчас {context.now:%d.%m.%Y %H:%M}, {_WEEKDAYS[context.now.weekday()]}.",
+        f"Сейчас {context.now:%d.%m.%Y %H:%M}, {WEEKDAYS[context.now.weekday()]}.",
         _courses_line(context.courses),
         _draft_line(context.draft),
     ]

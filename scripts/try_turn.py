@@ -2,10 +2,10 @@
 
 Each argument is one teacher message; they form one conversation:
 
-    uv run python scripts/try_turn.py --mode json "Что у меня сегодня?"
-    uv run python scripts/try_turn.py --mode native "Что сдавать по JOIN?" "Анализ данных"
+    uv run python scripts/try_turn.py "Что у меня сегодня?"
+    uv run python scripts/try_turn.py --no-schema "Что сдавать по JOIN?" "Анализ данных"
 
-Every model step is one request against the team's quota, so the script prints how many
+Every model request is one request against the team's quota, so the script prints how many
 requests and tokens the conversation cost. The key is read from `.env` and never printed.
 """
 
@@ -29,7 +29,6 @@ from app.db.connection import connect, init_schema
 from app.demo.seed import reset_demo
 from app.ids import new_id
 from app.llm.client import ChatMessage, GatewayLLM, LLMClient, LLMError, LLMResponse, ToolSpec
-from app.llm.toolcalling import make_strategy
 
 STAND_NOW = "2026-12-02T08:00:00+09:00"
 TEACHER_ID = "teacher-demo"
@@ -88,9 +87,8 @@ def usage(settings: Settings) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--mode", choices=["json", "native"], default="json")
-    parser.add_argument("--raw", action="store_true", help="print every raw model step")
-    parser.add_argument("--schema", action="store_true", help="json mode with a strict schema")
+    parser.add_argument("--raw", action="store_true", help="print every raw model reply")
+    parser.add_argument("--no-schema", action="store_true", help="send no strict response schemas")
     parser.add_argument("--max-requests", type=int, default=12, help="stop after this many")
     parser.add_argument("messages", nargs="+", help="teacher messages, one per turn")
     args = parser.parse_args()
@@ -104,8 +102,7 @@ def main() -> int:
         settings = Settings(
             db_path=Path(tmp) / "try.db",
             stand_now=STAND_NOW,
-            llm_tool_mode=args.mode,
-            llm_json_schema=args.schema,
+            llm_json_schema=not args.no_schema,
         )
         if settings.gigachat_api_key is None:
             print("GIGACHAT_API_KEY не задан в .env", file=sys.stderr)
@@ -119,8 +116,8 @@ def main() -> int:
         llm = RecordingLLM(GatewayLLM(settings), args.max_requests)
         agent = Agent(
             llm=llm,
-            strategy=make_strategy(settings),
             registry=build_registry(),
+            constrained=settings.llm_json_schema,
             turn_budget_seconds=settings.agent_turn_budget_seconds,
         )
         conversation_id = deps.conversations.create(TEACHER_ID)
@@ -136,7 +133,7 @@ def main() -> int:
                 request_id=new_id("req"),
             )
             print(f"\n>>> {text}")
-            print(f"status: {reply.status}; model steps: {len(llm.steps) - seen}")
+            print(f"status: {reply.status}; model requests: {len(llm.steps) - seen}")
             for step in reply.trace:
                 detail = f" ({step.detail_code})" if step.detail_code else ""
                 print(f"  tool: {step.tool} -> {step.status}{detail}")
