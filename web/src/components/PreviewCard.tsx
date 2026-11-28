@@ -1,0 +1,285 @@
+// A prepared publication: what the students will see (course, group, title, deadline, the text as
+// a sheet) with «Подтвердить публикацию» and «Отменить», and the result the server returned. Used
+// by the draft sheet and, in the conversation, as the card of a reply and in the side panel.
+//
+// The result is shown only from the server's answer: «Опубликовано» needs the record the confirm
+// call returned; `created: false` says the version was already published; `409 stale_confirmation`
+// says the version is outdated and offers the current one; `403 publish_forbidden` says the role
+// may not publish. A second click while the confirmation is in flight sends nothing.
+import { useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Link } from '@astryxdesign/core/Link'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
+import { useEntryAnimation } from '@astryxdesign/core/hooks'
+import { ApiError } from '../api/client'
+import { useCancelPreview, useConfirmPreview } from '../api/queries'
+import type { Preview, Publication } from '../api/types'
+import { formatDayTime } from '../app/format'
+import { DRAFT_KIND_LABELS } from '../app/labels'
+import { draftHref } from '../app/links'
+import { useThemeMode } from '../app/theme-mode'
+import { palette } from '../motion/palette'
+import { PHONE_QUERY, useMediaPreference, usePrefersReducedMotion } from '../motion/useMediaPreference'
+import ClickSpark from '../reactbits/ClickSpark/ClickSpark'
+import { PlainText } from './PlainText'
+import { PublicationStepper, type PublicationStage } from './PublicationStepper'
+import { Sheet } from './Sheet'
+
+/** What the server answered for this preview. */
+export type PreviewOutcome =
+  | { kind: 'published'; publication: Publication; created: boolean }
+  /** The preview was confirmed earlier (a reloaded conversation); the record is not at hand. */
+  | { kind: 'confirmed-earlier' }
+  | { kind: 'stale'; draftId: string; currentVersion: number | null }
+  | { kind: 'forbidden'; message: string }
+  | { kind: 'cancelled' }
+
+export interface PreviewCardProps {
+  preview: Preview
+  /**
+   * After `409 stale_confirmation`, «Показать актуальную версию» calls this with the draft id.
+   * Without it the button opens the draft at `/drafts/{id}`.
+   */
+  onShowCurrentVersion?: (draftId: string) => void
+  /** Called once with the server's answer, e.g. to refresh what surrounds the card. */
+  onOutcome?: (outcome: PreviewOutcome) => void
+  /** The four steps above the card; on by default. */
+  hasStepper?: boolean
+  /** Tighter layout for a side panel about 420 px wide. */
+  isCompact?: boolean
+  /** Level of the title heading in the document outline. */
+  headingLevel?: 2 | 3 | 4
+}
+
+function initialOutcome(preview: Preview): PreviewOutcome | null {
+  switch (preview.status) {
+    case 'confirmed':
+      return { kind: 'confirmed-earlier' }
+    case 'cancelled':
+      return { kind: 'cancelled' }
+    case 'stale':
+      return { kind: 'stale', draftId: preview.draft_id, currentVersion: null }
+    default:
+      return null
+  }
+}
+
+function stageOf(outcome: PreviewOutcome | null, failed: boolean): PublicationStage {
+  if (!outcome) return failed ? 'failed' : 'confirmation'
+  switch (outcome.kind) {
+    case 'published':
+    case 'confirmed-earlier':
+      return 'published'
+    case 'stale':
+      return 'stale'
+    case 'forbidden':
+      return 'forbidden'
+    case 'cancelled':
+      return 'cancelled'
+  }
+}
+
+function PublishedResult({ outcome }: { outcome: Extract<PreviewOutcome, { kind: 'published' | 'confirmed-earlier' }> }) {
+  const isReduced = usePrefersReducedMotion()
+  // The stamp presses in once; with reduced motion it only fades.
+  const entryStyle = useEntryAnimation(isReduced ? 'fadeIn' : 'scaleIn')
+  const journal = <Link href="/publications">Открыть журнал публикаций</Link>
+  if (outcome.kind === 'confirmed-earlier') {
+    return (
+      <Banner
+        status="success"
+        title="Эта версия уже опубликована"
+        description="Запись смотрите в журнале публикаций."
+        endContent={journal}
+      />
+    )
+  }
+  const { publication, created } = outcome
+  return (
+    <VStack xstyle={entryStyle ?? undefined}>
+      <Banner
+        status="success"
+        title={created ? 'Опубликовано' : 'Эта версия уже опубликована'}
+        description={
+          <VStack gap={0.5}>
+            <Text>Запись в журнале: {publication.id}</Text>
+            <Text color="secondary">
+              {created
+                ? formatDayTime(publication.published_at)
+                : `Опубликовано ${formatDayTime(publication.published_at)}. Повтор не создал новую запись.`}
+            </Text>
+          </VStack>
+        }
+        endContent={journal}
+      />
+    </VStack>
+  )
+}
+
+export function PreviewCard({
+  preview,
+  onShowCurrentVersion,
+  onOutcome,
+  hasStepper = true,
+  isCompact = false,
+  headingLevel = 3,
+}: PreviewCardProps) {
+  const navigate = useNavigate()
+  const { appearance } = useThemeMode()
+  const isReduced = usePrefersReducedMotion()
+  // On a phone the card is as tight as in a side panel, so the text keeps a readable measure.
+  const isPhone = useMediaPreference(PHONE_QUERY)
+  const isTight = isCompact || isPhone
+  const confirm = useConfirmPreview()
+  const cancel = useCancelPreview()
+  const [outcome, setOutcome] = useState<PreviewOutcome | null>(() => initialOutcome(preview))
+  const [failure, setFailure] = useState<string | null>(null)
+  // A ref, not state: two clicks in one frame must not both get through.
+  const inFlight = useRef(false)
+
+  const settle = (next: PreviewOutcome) => {
+    setOutcome(next)
+    setFailure(null)
+    onOutcome?.(next)
+  }
+
+  const handleError = (error: unknown, action: 'confirm' | 'cancel') => {
+    if (error instanceof ApiError && error.code === 'stale_confirmation') {
+      const version = error.details.current_version
+      settle({ kind: 'stale', draftId: preview.draft_id, currentVersion: typeof version === 'number' ? version : null })
+    } else if (error instanceof ApiError && error.code === 'publish_forbidden') {
+      settle({ kind: 'forbidden', message: error.message })
+    } else {
+      const message = error instanceof Error ? error.message : 'Запрос не выполнен.'
+      setFailure(action === 'confirm' ? `Публикация не подтверждена. ${message}` : `Публикация не отменена. ${message}`)
+    }
+  }
+
+  const run = (action: 'confirm' | 'cancel') => {
+    if (inFlight.current || outcome) return
+    inFlight.current = true
+    setFailure(null)
+    const done = () => {
+      inFlight.current = false
+    }
+    if (action === 'confirm') {
+      confirm.mutate(preview.id, {
+        onSuccess: result => settle({ kind: 'published', publication: result.publication, created: result.created }),
+        onError: error => handleError(error, 'confirm'),
+        onSettled: done,
+      })
+    } else {
+      cancel.mutate(preview.id, {
+        onSuccess: () => settle({ kind: 'cancelled' }),
+        onError: error => {
+          // Cancelling a confirmed preview answers 409 already_published: it is published, not cancelled.
+          if (error instanceof ApiError && error.code === 'already_published') settle({ kind: 'confirmed-earlier' })
+          else handleError(error, 'cancel')
+        },
+        onSettled: done,
+      })
+    }
+  }
+
+  const showCurrent = (draftId: string) => {
+    if (onShowCurrentVersion) onShowCurrentVersion(draftId)
+    else void navigate(draftHref(draftId))
+  }
+
+  const isBusy = confirm.isPending || cancel.isPending
+  const colors = palette[appearance]
+
+  let result = null
+  if (outcome?.kind === 'published' || outcome?.kind === 'confirmed-earlier') {
+    result = <PublishedResult outcome={outcome} />
+  } else if (outcome?.kind === 'stale') {
+    result = (
+      <Banner
+        status="error"
+        title="Версия устарела: текст меняли или публикацию отменили"
+        description={
+          outcome.currentVersion !== null
+            ? `Актуальная версия — ${outcome.currentVersion}. Ничего не опубликовано.`
+            : 'Ничего не опубликовано.'
+        }
+        endContent={
+          <Button label="Показать актуальную версию" size="sm" onClick={() => showCurrent(outcome.draftId)} />
+        }
+      />
+    )
+  } else if (outcome?.kind === 'forbidden') {
+    result = (
+      <Banner status="error" title="Нет права публиковать" description={`${outcome.message} Ничего не опубликовано.`} />
+    )
+  } else if (outcome?.kind === 'cancelled') {
+    result = (
+      <Banner
+        status="warning"
+        title="Публикация отменена"
+        description="Ничего не опубликовано. Чтобы опубликовать, подготовьте предпросмотр заново."
+      />
+    )
+  } else if (failure) {
+    result = <Banner status="error" title="Не получилось" description={failure} />
+  }
+
+  return (
+    <Card padding={isTight ? 3 : 4} width="100%">
+      <VStack role="region" aria-label="Предпросмотр публикации" gap={4}>
+        {hasStepper && <PublicationStepper stage={stageOf(outcome, Boolean(failure))} isCompact={isCompact} />}
+        <MetadataList columns={isTight ? 'single' : 'multi'}>
+          <MetadataListItem label="Курс">{preview.course_title}</MetadataListItem>
+          <MetadataListItem label="Группа">{preview.group_id}</MetadataListItem>
+          <MetadataListItem label="Срок сдачи">
+            {preview.deadline ? formatDayTime(preview.deadline) : 'Не задан'}
+          </MetadataListItem>
+          <MetadataListItem label="Что публикуется">
+            {`${DRAFT_KIND_LABELS[preview.kind]}, версия ${preview.version}`}
+          </MetadataListItem>
+        </MetadataList>
+        <Sheet padding={isTight ? 4 : 6}>
+          <VStack gap={3}>
+            <Heading level={isCompact ? 4 : 3} accessibilityLevel={headingLevel}>
+              {preview.title}
+            </Heading>
+            <PlainText text={preview.body} />
+          </VStack>
+        </Sheet>
+        {result && <VStack data-result="">{result}</VStack>}
+        {!outcome && (
+          <VStack gap={2}>
+            <HStack gap={2} wrap="wrap" vAlign="center">
+              <ClickSpark
+                isInline
+                disabled={isReduced}
+                sparkColor={[colors.stamp, colors.ballpoint]}
+                sparkCount={10}
+                sparkRadius={24}
+                duration={450}>
+                <Button
+                  label="Подтвердить публикацию"
+                  variant="primary"
+                  isLoading={confirm.isPending}
+                  isDisabled={cancel.isPending}
+                  onClick={() => run('confirm')}
+                />
+              </ClickSpark>
+              <Button label="Отменить" isLoading={cancel.isPending} isDisabled={confirm.isPending} onClick={() => run('cancel')} />
+            </HStack>
+            <Text type="supporting" color="secondary">
+              {isBusy
+                ? 'Сервер проверяет версию и записывает публикацию…'
+                : 'Пока вы не подтвердите, ничего не публикуется.'}
+            </Text>
+          </VStack>
+        )}
+      </VStack>
+    </Card>
+  )
+}

@@ -471,6 +471,17 @@ export const kafedraTheme = {
       },
       "variant:yellow": {
         "--color-text-secondary": "light-dark(#4c556c, #b3b8c9)"
+      },
+      "elevation:low": {
+        "borderRadius": "0px",
+        "fontFamily": "\"Literata Variable\", Georgia, serif",
+        "--font-family-body": "\"Literata Variable\", Georgia, serif",
+        "@light": {
+          "backgroundColor": "#FFFFFF"
+        },
+        "@dark": {
+          "backgroundColor": "#232B3F"
+        }
       }
     },
     "section": {
