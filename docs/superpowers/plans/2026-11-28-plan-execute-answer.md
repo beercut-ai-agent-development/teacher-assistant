@@ -351,3 +351,91 @@ Expected: all pass; the probe names are printed.
 git add -A app tests scripts docs README.md .env.example
 git commit -m "refactor: drop the per-step tool-calling layer; docs describe the planned turn"
 ```
+
+---
+
+### Task 6: Hardening after the real-model run
+
+Runs before Task 5 (the documents describe the final structure). Source of the findings: the real-model run of 28.11.2026 (S1–S7 and E1 through `scripts/try_turn.py`) and the Minor findings of the Task 4 review. Spec sections amended for this task: 3.2 (header of the previous-messages block), 3.5 (new), 4.1, 4.5 (steps 3 and 4), 4.6 (step 2), 5.3 (new), 6.1–6.3 (`revision`, `ANSWER_SYSTEM` rule 3), 7.2 (`EDIT_NOT_FOUND`, source titles), 2 (`reply.py`).
+
+**Files:**
+- Create: `app/agent/reply.py`
+- Modify: `app/agent/plan.py`, `app/agent/turn.py`, `app/agent/orchestrator.py`, `app/agent/compose.py`, `app/agent/drafting.py`, `app/agent/render.py`, `app/sources/materials.py`, `scripts/try_turn.py`
+- Test: `tests/test_plan.py`, `tests/test_drafting.py`, `tests/test_compose.py`, `tests/test_render.py`, `tests/test_materials.py`, `tests/test_agent.py`, `tests/test_api_chat.py`, `tests/helpers.py`
+
+**Interfaces:**
+- Consumes: everything of Tasks 1–4.
+- Produces:
+  - `plan.asks_to_create(text: str) -> bool` (spec 3.5); the previous-messages header of spec 3.2.
+  - `drafting.DraftEdit`, `drafting.apply_edit(body: str, edit: DraftEdit) -> str | None` (spec 5.3).
+  - `compose.revision(llm, *, request, body, constrained=True) -> DraftEdit`, `compose.REVISION_RESPONSE_FORMAT`, `compose.EDIT_REPAIR_PROMPT`; new `REVISION_SYSTEM` and `ANSWER_SYSTEM` texts (spec 6.2).
+  - `render.EDIT_NOT_FOUND`.
+  - `app/agent/reply.py`: `AgentReply`, `TraceStep`, `append_step`, `TIME_LIMIT_TEXT`, `NOT_CONFIGURED_TEXT`, `llm_unavailable_text(code)`; `app/agent/orchestrator.py` and `app/api/routes/chat.py` keep importing `AgentReply` from the orchestrator (no route change).
+  - `Section.ref()` and `SectionHit.ref()`: the title is the document title alone when the section title equals it.
+
+- [ ] **Step 1: Write the failing tests**
+
+`tests/test_plan.py`
+- `test_asks_to_create` (parametrised): True for «Подготовь задание по агрегации», «Нужна практика по JOIN: план пары и домашка», «Напиши объявление для ИС-21», «Составь план занятия», «Сделай слайды»; False for «Срок сдачи 06.12.2026 в 18:00, опубликуй задание», «Опубликуй», «Измени текст задания: добавь требование назвать файл по фамилии», «Что у меня сегодня?», «».
+- update the previous-messages test to the header `Предыдущие сообщения преподавателя (уже выполнены, не планируй их заново):`.
+
+`tests/test_drafting.py`
+- `test_edit_appends_after_an_empty_line`: `apply_edit("А\nБ\n", DraftEdit(text=" В "))` is `"А\nБ\n\nВ"`.
+- `test_edit_replaces_the_first_exact_occurrence`: only the first of two occurrences changes.
+- `test_edit_deletes_a_fragment_and_collapses_empty_lines`: `find="Б"`, `text=""` on `"А\n\nБ\n\nВ"` gives `"А\n\nВ"`.
+- `test_edit_finds_a_fragment_despite_whitespace_differences`: `find="шкала  6 + 4"` matches `"шкала 6\n+ 4"` in the body.
+- `test_edit_of_a_missing_fragment_is_none`.
+
+`tests/test_compose.py`
+- `test_revision_request_and_result`: reply `{"find":"","text":"Файл назовите по фамилии."}`; system `REVISION_SYSTEM`; the user message has `Просьба преподавателя: …` and the current body inside `<data>`; `llm.response_formats == [REVISION_RESPONSE_FORMAT]` (`[None]` with `constrained=False`); the result is `DraftEdit(find="", text="Файл назовите по фамилии.")`.
+- `test_revision_schema_requires_find_and_text`.
+- `test_revision_is_repaired_once`: first reply `готово`, second valid; the second call ends with the assistant reply and `EDIT_REPAIR_PROMPT`.
+- `test_revision_with_both_fields_blank_is_a_failure`: twice `{"find":" ","text":""}` raises `LLMError("bad_response")`.
+- remove `revision` from the parametrised empty-reply test if it no longer applies.
+
+`tests/test_render.py`: `EDIT_NOT_FOUND` text in the constants test.
+
+`tests/test_materials.py`: `test_intro_section_is_titled_as_the_document`: the ref of `db/praktika-4#intro` has the title `Практика 4. Соединения таблиц (JOIN)`; the ref of `db/praktika-4#zadanie` keeps `Практика 4. Соединения таблиц (JOIN) — Задание`.
+
+`tests/test_agent.py`
+- `test_publish_request_does_not_recreate_the_draft` (the real-model failure): after the announcement of `test_announcement_cycle` is saved, «Опубликуй» with `plan(make=["announcement"], publish=True, course="Базы данных", group="ИС-21", search="практика 4 декабря А-101")`; trace is `[("prepare_publication", "ok")]`; one model call in this turn; the teacher still has exactly one announcement draft; the preview body equals that draft's body.
+- `test_deadline_request_updates_the_current_draft_even_if_the_model_asks_to_create` (the real-model S5): after the S3 turn, «Срок сдачи 06.12.2026 в 18:00, опубликуй задание» with `plan(make=["assignment"], deadline="06.12.2026 18:00", publish=True, course="Базы данных", group="ИС-21", search="JOIN")`; trace `[("update_draft", "ok"), ("prepare_publication", "ok")]`; still one assignment draft; one model call.
+- `test_creation_with_a_cue_still_creates`: with a current assignment draft, «Подготовь ещё одно задание по JOIN для ИС-21 и опубликуй» with `plan(make=["assignment"], search="JOIN", group="ИС-21", publish=True)` and a suggestions reply; the trace starts with `search_course`, `save_draft`; the teacher has two assignment drafts.
+- `test_publish_without_a_draft_never_creates_one`: no draft, «Опубликуй» with `plan(make=["announcement"], publish=True)`; trace `[("prepare_publication", "invalid", "draft_required")]`; text `NO_DRAFT`; no drafts.
+- `test_echoed_deadline_is_not_an_update`: the current draft has the deadline 06.12.2026 18:00; «Опубликуй» with `plan(publish=True, deadline="06.12.2026 18:00")`; trace `[("prepare_publication", "ok")]`; the text has no `Черновик обновлён`.
+- `test_edit_appends_the_fragment_and_keeps_the_rest_verbatim` (replaces the old edit assertions; S6 keeps working): `[plan(edit=True), said('{"find":"","text":"Файл назовите по фамилии."}')]`; the new body is the old body, an empty line, the fragment; version grows by one; the text contains `Черновик обновлён: задание, версия` and the fragment.
+- `test_edit_replaces_a_quoted_fragment`: `find` is a sentence of the body.
+- `test_edit_fragment_not_found_changes_nothing`: text `EDIT_NOT_FOUND`; no `update_draft` in the trace; the version is unchanged; with `publish=True` in the plan no preview is prepared.
+- `test_edit_with_an_invented_date_changes_nothing`: `text` contains `20.12.2026`; `DATE_GUARD_DRAFT`.
+- `test_deterministic_turn_withdraws_a_pending_clarification` (Task 4 review M1): a draft with a pending preview exists; a clarification turn sets `pending_plan`; «Подтверждаю» is answered without the model; the state has no `pending_plan`; the next message «Базы данных» goes to the planner.
+- `test_single_course_teacher_is_not_asked_for_a_course` (M2): as `teacher-guest`, «Напиши объявление: завтра принести ноутбуки» with `plan(make=["announcement"])` saves an announcement of course `da` with no clarification.
+- `test_materials_outage_while_reading_the_base_document_is_reported` (M3): `document_sections` raises `SourceUnavailable("materials")` (monkeypatch); the text contains `MATERIALS_UNAVAILABLE`; no draft; no exception.
+- `test_lesson_plan_uses_a_lesson_of_the_drafts_course` (M4): «Подготовь план занятия по JOIN на неделю» with `plan(schedule="week", search="JOIN", course="Анализ данных", make=["lesson_plan"])` and a teacher message that names the course; the lesson plan is saved for course `da`, group `ПИ-22`.
+- `test_lesson_plan_with_an_invented_date_is_not_saved` (M5).
+- `test_sources_have_no_anchor_twice` (M6) for a turn that saves two drafts.
+
+- [ ] **Step 2: Run the tests and see them fail**
+
+Run: `uv run pytest tests/test_plan.py tests/test_drafting.py tests/test_compose.py tests/test_agent.py tests/test_materials.py tests/test_render.py -q`
+
+- [ ] **Step 3: Implement**
+
+- Spec 3.5 in `TurnRunner` right after `ground_plan`, not for a resumed plan.
+- Spec 4.6 step 2 with `apply_edit`.
+- Spec 4.5 steps 3 and 4 (single course; lesson of the course; `SourceUnavailable` around `base_document`).
+- `Agent.handle` clears `pending_plan` on the deterministic branch.
+- Move `AgentReply`, `TraceStep`, `append_step`, `TIME_LIMIT_TEXT`, `NOT_CONFIGURED_TEXT` and the unavailable-text function to `app/agent/reply.py`; `turn.py` and `orchestrator.py` import them from there.
+- De-duplicate `reply.sources` inside one save as well.
+- Replace the `assert` statements used for invariants in `turn.py` with explicit handling or narrowed types; use `render`'s kind names and one shared query for the groups of a course instead of the copies (Task 4 review M8, M9).
+- `scripts/try_turn.py`: the usage lines in the docstring say `PYTHONPATH=. uv run python scripts/try_turn.py …`; add `httpx2` to the loggers set to WARNING.
+
+- [ ] **Step 4: Run the whole suite and the linters**
+
+Run: `uv run pytest -q && uv run ruff check . && uv run ruff format --check .`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add app tests scripts
+git commit -m "fix: requests about the current draft never create a new one; edits are applied by the server"
+```
