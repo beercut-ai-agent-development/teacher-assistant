@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from typing import Any
 
-from app.agent import compose, render
+from app.agent import compose, formats, render
 from app.agent.deps import AgentDeps
 from app.agent.drafting import (
     MIN_LESSON_MINUTES,
@@ -17,7 +17,6 @@ from app.agent.drafting import (
     base_document,
     context_sections,
     find_requirements,
-    format_conflict,
     insert_addition,
     lesson_plan_body,
     numbered_lines,
@@ -25,7 +24,6 @@ from app.agent.drafting import (
     replace_text,
     slides_plan,
     stage_durations,
-    submission_formats,
 )
 from app.agent.grounding import asks_deadline, stated_dates
 from app.agent.plan import (
@@ -176,11 +174,6 @@ class TurnRunner:
         return turn.preview_id
 
 
-def _pair_key(anchors: Sequence[str]) -> str:
-    """The key of a pair of conflicting sections in `format_choices`: the anchors sorted."""
-    return "|".join(sorted(anchors))
-
-
 def _lesson_date(lesson: dict[str, Any]) -> date:
     return datetime.strptime(lesson["date"], "%d.%m.%Y").date()
 
@@ -297,9 +290,8 @@ class _Turn:
             side = match_side(text, pending["formats"])
             if side is None:
                 return None
-            choices = self.deps.conversations.get_state(self.cid).get("format_choices", {})
-            choices[_pair_key(pending["conflict"])] = pending["conflict"][side]
-            self.deps.conversations.update_state(self.cid, format_choices=choices)
+            anchors = pending["conflict"]
+            formats.store_choice(self.deps.conversations, self.cid, anchors, anchors[side])
             return TurnPlan.model_validate(pending["plan"])
         offered = [c for c in self.courses if c["id"] in pending["courses"]]
         course = match_course(text, offered)
@@ -363,8 +355,9 @@ class _Turn:
         named_before = any(
             stated.astimezone(TZ).date() in stated_dates(t, self.today) for t in earlier
         )
-        code = "deadline_earlier" if named_before else "deadline_ignored"
-        self.parts.append(render.DEADLINE_NOTICES[code])
+        self.parts.append(
+            render.DEADLINE_EARLIER if named_before else render.DEADLINE_NOTICES["deadline_ignored"]
+        )
         has_action = plan.make or plan.edit or plan.publish or plan.schedule != "none"
         return plan if has_action or plan.search else None
 
@@ -494,56 +487,38 @@ class _Turn:
 
     # --- D5 conflicting submission formats ----------------------------------------------------
 
-    def _chosen(self, pair: tuple[Section | SectionHit, Section | SectionHit]) -> str | None:
-        """The anchor the teacher chose for this pair earlier; else None and the question asked."""
-        choices = self.deps.conversations.get_state(self.cid).get("format_choices", {})
-        chosen = choices.get(_pair_key([section.anchor for section in pair]))
-        if chosen is None:
-            plan = self.plan
-            if self.course is not None:
-                plan = plan.model_copy(update={"course": self.course["title"]})
-            pending = {
-                "plan": plan.model_dump(),
-                "text": self.question,
-                "conflict": [section.anchor for section in pair],
-                "formats": [sorted(submission_formats(section.text)) for section in pair],
-            }
-            self.deps.conversations.update_state(self.cid, pending_plan=pending)
-            self.parts.append(render.format_conflict(*pair))
-            self.reply.sources = [section.ref() for section in pair]
-        return chosen
+    def _settle_formats(self, sections: Sequence[Section | SectionHit]) -> formats.Settled | None:
+        """The teacher's choices for the format conflicts these sections take part in (D5).
 
-    def _format_section(
-        self, base_format: Section | None, hits: Sequence[SectionHit]
-    ) -> tuple[bool, Section | None]:
-        """(go on, the format section to quote) for an assignment, slides or a review.
-
-        Besides the hits, the server looks up the base document's format in the same course by
-        itself (no trace step). No conflict gives no section to replace the base one; a conflict
-        without a stored choice asks the teacher and stops the turn; a stored choice gives the
-        chosen section.
+        None when the turn stops: a pair without a choice asks the teacher (no model request,
+        nothing created), or the materials failed. The server's lookup goes to the store, not
+        through a tool, so the trace keeps its steps.
         """
-        if base_format is None:
-            return True, None
         try:
-            found = self.deps.materials.search(
-                course_ids=[base_format.course_id],
-                query=f"формат сдачи {base_format.document_title}",
+            pairs = formats.conflicts(
+                sections,
+                lambda course_id, query: self.deps.materials.search(
+                    course_ids=[course_id], query=query
+                ),
             )
-            for other in [*hits, *found]:
-                pair = format_conflict([base_format, other])
-                if pair is not None:
-                    break
-            else:
-                return True, None
-            chosen = self._chosen(pair)
-            if chosen is None:
-                return False, None
-            section = self.deps.materials.get_section(chosen)
+            settled, open_pair = formats.settle(
+                pairs,
+                formats.stored_choices(self.deps.conversations, self.cid),
+                self.deps.materials.get_section,
+            )
         except SourceUnavailable:
             self.parts.append(render.MATERIALS_UNAVAILABLE)
-            return False, None
-        return True, section or base_format
+            return None
+        if open_pair is None:
+            return settled
+        plan = self.plan
+        if self.course is not None:
+            plan = plan.model_copy(update={"course": self.course["title"]})
+        pending = formats.pending_plan(plan.model_dump(), self.question, open_pair)
+        self.deps.conversations.update_state(self.cid, pending_plan=pending)
+        self.parts.append(render.format_conflict(*open_pair))
+        self.reply.sources = [section.ref() for section in open_pair]
+        return None
 
     def _publish(self) -> None:
         result = self._tool("prepare_publication")
@@ -612,16 +587,14 @@ class _Turn:
             if hits is not None:
                 self._answer_from(hits, lessons)
 
-    def _answer_from(self, hits: list[SectionHit], lessons: list[dict[str, Any]]) -> None:
-        facts: list[str] = []
-        chosen_number: int | None = None
-        pair = format_conflict(hits)
-        if pair is not None:
-            chosen = self._chosen(pair)
-            if chosen is None:
-                return  # the conflict question ends the turn without a model request
-            chosen_number = next(n for n, hit in enumerate(hits, start=1) if hit.anchor == chosen)
-            facts.append(render.chosen_requirement(chosen_number))
+    def _answer_from(self, found: list[SectionHit], lessons: list[dict[str, Any]]) -> None:
+        settled = self._settle_formats(found)
+        if settled is None:
+            return  # the conflict question ends the turn without a model request
+        # A rejected section reaches neither the model nor the sources.
+        hits = settled.kept(found)
+        facts = [render.chosen_requirement(title) for title in settled.titles()]
+        self.parts += facts
         if asks_deadline(self.question) and not any(
             stated_dates(hit.text, self.today) for hit in hits
         ):
@@ -638,12 +611,7 @@ class _Turn:
         if self._ungrounded(text, [hit.text for hit in hits], lessons):
             self._fallback(render.DATE_GUARD_NOTE, hits)
             return
-        cited = compose.cited_numbers(text, len(hits)) or [1]
-        if chosen_number is not None:
-            # The server's part names the chosen section, so it is listed among the sources.
-            self.parts.append(render.chosen_requirement(chosen_number))
-            cited = sorted({*cited, chosen_number})
-        numbered = [(n, hits[n - 1].ref()) for n in cited]
+        numbered = [(n, hits[n - 1].ref()) for n in compose.cited_numbers(text, len(hits)) or [1]]
         self.parts += [text, render.sources_block(numbered)]
         self.reply.sources = [ref for _, ref in numbered]
 
@@ -690,15 +658,16 @@ class _Turn:
         except SourceUnavailable:
             self.parts.append(render.MATERIALS_UNAVAILABLE)
             return
-        context = context_sections(hits, base)
-        format_override: Section | None = None
-        if {"slides", "assignment"} & set(make):
-            # Both quote the format section: two formats in the materials stop the turn (D5).
-            go_on, format_override = self._format_section(
-                find_requirements(hits, base).format, hits
-            )
-            if not go_on:
+        base_format = find_requirements(hits, base).format
+        settled = formats.Settled()
+        if {"lesson_plan", "slides", "assignment"} & set(make):
+            # Two formats in the materials stop the turn until the teacher chooses (D5).
+            settled = self._settle_formats([] if base_format is None else [base_format])
+            if settled is None:
                 return
+        hits = settled.kept(hits)
+        context = context_sections(hits, settled.kept(base))
+        format_override = settled.override(base_format)
         for kind in _CREATION_ORDER:
             if kind not in make:
                 continue
@@ -1031,8 +1000,10 @@ class _Turn:
             return False
         # The review does not quote the format, but it waits for the teacher's choice (D5):
         # the work stays pending, so the reply to the question continues this review.
-        go_on, _ = self._format_section(requirements.format, hits)
-        if not go_on:
+        if (
+            self._settle_formats([] if requirements.format is None else [requirements.format])
+            is None
+        ):
             return True
         try:
             result = check_submission(work.text, criteria)

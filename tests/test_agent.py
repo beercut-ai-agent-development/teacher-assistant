@@ -1158,7 +1158,7 @@ def test_deadline_from_an_earlier_message_is_not_saved(deps):  # F3
     saved = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER)
     assert saved.kind == DraftKind.ASSIGNMENT and saved.current.deadline is None
     # The date is in an earlier message, so the notice says where it was (issue #14).
-    assert render.DEADLINE_NOTICES["deadline_earlier"] in reply.text
+    assert render.DEADLINE_EARLIER in reply.text
     assert render.DEADLINE_NOTICES["deadline_ignored"] not in reply.text
     assert render.DEADLINE_MISSING in reply.text
 
@@ -1801,16 +1801,21 @@ def test_the_teachers_choice_resumes_the_assignment(deps, pdf_conflict, answer):
     assert state["format_choices"] == {f"{SQL_FORMAT}|{PDF_FORMAT}": PDF_FORMAT}
 
 
+PDF_TITLE = "Дополнение к практике 4 — Дополнение к практике 4. Формат сдачи"
+CHOSEN_PDF = f"Действующим вы назвали требование: {PDF_TITLE}."
+SQL_TEXT = "Один SQL-файл"
+
+
 def test_a_stored_choice_precedes_a_later_answer(deps, pdf_conflict):  # E3
     agent, llm, cid, _ = chosen_assignment(deps, "второе", [format_plan(), said(PDF_ANSWER)])
     reply = ask(agent, deps, cid, "В каком формате сдавать практику 4 по базам данных?")
-    assert reply.text.startswith(f"Действующим вы назвали требование [2].\n\n{PDF_ANSWER}")
+    assert reply.text.startswith(f"{CHOSEN_PDF}\n\n{PDF_ANSWER}")
     assert "В материалах курса два разных требования" not in reply.text
-    # The model still gets every hit and the teacher's choice as a checked fact.
+    # The rejected section reaches neither the model nor the sources.
     _, user = llm.calls[-1][0]
-    assert "Проверено сервером: Действующим вы назвали требование [2]." in user.content
-    assert "practice4.sql" in user.content and "practice4.pdf" in user.content
-    assert [s.anchor for s in reply.sources] == [PDF_FORMAT]
+    assert f"Проверено сервером: {CHOSEN_PDF}" in user.content
+    assert SQL_TEXT not in user.content and "practice4.pdf" in user.content
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
 
 
 def test_an_answer_resumed_by_the_choice_states_it(deps, pdf_conflict):  # E3
@@ -1819,10 +1824,118 @@ def test_an_answer_resumed_by_the_choice_states_it(deps, pdf_conflict):  # E3
     ask(agent, deps, cid, "В каком формате сдавать практику 4 по базам данных?")
     reply = ask(agent, deps, cid, "[2]")
     assert len(llm.calls) == 2
-    assert reply.text.startswith("Действующим вы назвали требование [2].")
+    assert reply.text.startswith(CHOSEN_PDF)
     assert "Вопрос преподавателя: В каком формате сдавать практику 4 по базам данных?" in (
         llm.calls[1][0][1].content
     )
+
+
+def choose_pdf(deps, cid):
+    deps.conversations.update_state(
+        cid, format_choices={"|".join(sorted([SQL_FORMAT, PDF_FORMAT])): PDF_FORMAT}
+    )
+
+
+def test_an_offline_answer_quotes_the_chosen_section(deps, pdf_conflict):  # E3, offline
+    cid = deps.conversations.create(TEACHER)
+    choose_pdf(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "В каком формате сдавать практику 4 по базам данных?")
+    assert reply.text.startswith(CHOSEN_PDF)
+    assert "PDF-файлом" in reply.text and SQL_TEXT not in reply.text
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+
+
+def test_a_failed_answer_after_a_choice_shows_only_kept_sections(deps, pdf_conflict):  # E3
+    cid = deps.conversations.create(TEACHER)
+    choose_pdf(deps, cid)
+    agent, _ = make_agent([format_plan(), LLMError("timeout")])
+    reply = ask(agent, deps, cid, "В каком формате сдавать практику 4 по базам данных?")
+    assert reply.status == "llm_unavailable" and reply.text.startswith(CHOSEN_PDF)
+    assert SQL_TEXT not in reply.text and "PDF-файлом" in reply.text
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+
+
+ANSWER_QUERY = "что сдавать практика 4"
+
+
+def test_the_server_looks_up_a_conflict_the_search_missed(deps, pdf_conflict):  # Review Focus 5
+    hits = deps.materials.search(course_ids=["db"], query=ANSWER_QUERY)
+    anchors = [hit.anchor for hit in hits]
+    assert PDF_FORMAT in anchors and SQL_FORMAT not in anchors  # the lookup is what finds it
+    agent, llm = make_agent([plan(search=ANSWER_QUERY, course="Базы данных")])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, "Что сдавать по практике 4 по базам данных?")
+    assert reply.text.startswith("В материалах курса два разных требования к формату сдачи:")
+    assert sorted(s.anchor for s in reply.sources) == sorted([SQL_FORMAT, PDF_FORMAT])
+    assert len(llm.calls) == 1 and steps(reply) == [("search_course", "ok")]
+
+
+def test_a_lesson_plan_waits_for_the_choice(deps, pdf_conflict):  # Review Focus 5
+    agent, llm = make_agent(
+        [plan(schedule="next", search="JOIN практика задание", group="ИС-21", make=["lesson_plan"])]
+    )
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, "Подготовь план занятия по JOIN для ИС-21")
+    assert reply.text == CONFLICT_TEXT
+    assert len(llm.calls) == 1 and drafts_of(deps) == []
+    assert [s.tool for s in reply.trace] == ["get_schedule", "search_course"]
+
+
+def test_slides_resumed_by_the_choice_quote_the_chosen_format(deps, pdf_conflict):  # E3
+    agent, _ = make_agent(
+        [
+            plan(schedule="next", search="JOIN практика задание", group="ИС-21", make=["slides"]),
+            points_reply(),
+        ]
+    )
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, "Сделай слайды по JOIN для ИС-21")
+    reply = ask(agent, deps, cid, "второе")
+    _, deck = deck_of(deps, reply)
+    practice = slide_texts(deck.slides[3])
+    assert practice[-1] == "Сдайте практику 4 одним PDF-файлом practice4.pdf."
+    assert not any("practice4.sql" in line for slide in deck.slides for line in slide_texts(slide))
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+
+
+def test_a_choice_holds_only_for_its_pair(deps, pdf_conflict):  # E3
+    cid = deps.conversations.create(TEACHER)
+    choose_pdf(deps, cid)
+    deps.materials.upsert_document(
+        course_id="db",
+        slug="praktika-4-zip",
+        title="Ещё одно дополнение к практике 4",
+        kind="note",
+        markdown="## Сдача архивом\n\nСдайте практику 4 одним ZIP-архивом.",
+    )
+    agent, llm = make_agent([assignment_plan()])
+    reply = ask(agent, deps, cid, E3_ASSIGNMENT)
+    assert reply.text.startswith("В материалах курса два разных требования к формату сдачи:")
+    assert "ZIP" in reply.text and drafts_of(deps) == []
+    pending = deps.conversations.get_state(cid)["pending_plan"]
+    assert any("praktika-4-zip" in anchor for anchor in pending["conflict"])
+
+
+def test_a_course_question_then_a_conflict_question(deps, pdf_conflict):  # S2 then E3
+    agent, llm = make_agent([plan(search=ANSWER_QUERY), said(PDF_ANSWER)])
+    cid = deps.conversations.create(TEACHER)
+    first = ask(agent, deps, cid, "Что сдавать по практике 4?")
+    assert first.text == render.clarify_course(COURSES)
+    second = ask(agent, deps, cid, "Базы данных")
+    assert second.text.startswith("В материалах курса два разных требования к формату сдачи:")
+    assert "conflict" in deps.conversations.get_state(cid)["pending_plan"]
+    third = ask(agent, deps, cid, "PDF")
+    assert third.text.startswith(CHOSEN_PDF) and len(llm.calls) == 2
+
+
+def test_without_the_addendum_answers_keep_their_trace(deps):  # S2-S4 unchanged
+    agent, llm = make_agent(
+        [plan(search=ANSWER_QUERY, course="Базы данных"), said("Сдаётся один SQL-файл [1].")]
+    )
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, "Что сдавать по практике 4 по базам данных?")
+    assert steps(reply) == [("search_course", "ok")] and len(llm.calls) == 2
+    assert reply.text.startswith("Сдаётся один SQL-файл [1].")
 
 
 def test_an_unrelated_reply_withdraws_the_conflict_question(deps, pdf_conflict):  # E3

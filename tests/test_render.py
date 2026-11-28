@@ -367,4 +367,13 @@ def test_format_conflict_text():
 
 
 def test_chosen_requirement_text():
-    assert render.chosen_requirement(2) == "Действующим вы назвали требование [2]."
+    assert render.chosen_requirement("Дополнение к практике 4 — Формат сдачи") == (
+        "Действующим вы назвали требование: Дополнение к практике 4 — Формат сдачи."
+    )
+
+
+def test_deadline_notices_hold_only_tool_codes():
+    assert set(render.DEADLINE_NOTICES) == {"deadline_time_defaulted", "deadline_ignored"}
+    assert render.DEADLINE_EARLIER == (
+        "Срок назван в прошлом сообщении. Повторите его в этом сообщении, и я сохраню его."
+    )

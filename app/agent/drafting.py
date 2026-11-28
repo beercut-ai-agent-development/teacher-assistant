@@ -343,23 +343,44 @@ def submission_formats(text: str) -> set[str]:
     return {name for name, marker in _FORMAT_MARKERS if marker.search(text)}
 
 
-def _about_submission(section: Section | SectionHit) -> bool:
-    return any(
-        cue in part.lower()
-        for part in (section.section_title, section.text)
-        for cue in ("сда", "формат")
-    )
+_SUBMISSION_CUE = re.compile(r"(?<!\w)(?:сда|формат)", re.IGNORECASE)
+# A numbered work: «практика 4», «практике 4», «тема 3», «лабораторная 2», «задание 1».
+_WORK_REFERENCE = re.compile(
+    r"(?<!\w)(практик|тем|лабораторн|задани)\w*\s+(\d+)(?!\d)", re.IGNORECASE
+)
+
+
+def names_submission_format(section: Section | SectionHit) -> bool:
+    """Whether the section speaks about submission (a word starting with «сда» or «формат» in
+    its title or text) and names a file format."""
+    about = any(_SUBMISSION_CUE.search(part) for part in (section.section_title, section.text))
+    return about and bool(submission_formats(section.text))
+
+
+def _works(section: Section | SectionHit) -> set[tuple[str, str]]:
+    """The numbered works the document title, the section title and its first sentence name."""
+    parts = (section.document_title, section.section_title, first_sentence(section.text))
+    return {
+        (noun.lower(), number) for part in parts for noun, number in _WORK_REFERENCE.findall(part)
+    }
+
+
+def _same_work(first: Section | SectionHit, second: Section | SectionHit) -> bool:
+    """False only when both sections name numbered works and share none."""
+    first_works, second_works = _works(first), _works(second)
+    return not (first_works and second_works) or bool(first_works & second_works)
 
 
 def format_conflict(
     sections: Sequence[Section | SectionHit],
 ) -> tuple[Section | SectionHit, Section | SectionHit] | None:
     """The first pair, in the given order, of sections of one course that speak about
-    submission and name different file formats; None when the materials agree."""
+    submission, name different file formats and can be about the same work; None when the
+    materials agree."""
     named = [
-        (section, formats)
+        (section, submission_formats(section.text))
         for section in sections
-        if _about_submission(section) and (formats := submission_formats(section.text))
+        if names_submission_format(section)
     ]
     for index, (first, first_formats) in enumerate(named):
         for second, second_formats in named[index + 1 :]:
@@ -367,6 +388,7 @@ def format_conflict(
                 first.anchor != second.anchor
                 and first.course_id == second.course_id
                 and first_formats != second_formats
+                and _same_work(first, second)
             ):
                 return first, second
     return None
