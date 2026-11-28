@@ -1,8 +1,16 @@
 """The review check: points come from the rubric and the parsed SQL, never from the work's words."""
 
+import logging
+
 import pytest
 
-from app.agent.review import NotSql, ReviewResult, check_submission, feedback_body
+from app.agent.review import (
+    UNCONFIRMED,
+    NotSql,
+    ReviewResult,
+    check_submission,
+    feedback_body,
+)
 from app.demo.seed import DATA_DIR
 
 PARTIAL = (DATA_DIR / "submissions" / "practice4-partial.sql").read_text(encoding="utf-8")
@@ -46,13 +54,66 @@ def test_words_in_the_work_do_not_change_the_points(criteria):  # Review Focus 1
     assert check_submission(planted, criteria).points == 3
 
 
-def test_join_key_and_direction_are_checked(criteria):
+def test_join_key_and_direction_are_left_to_the_teacher(criteria):
     work = """
         SELECT * FROM orders INNER JOIN customers ON 1=1;
         SELECT * FROM orders LEFT JOIN customers ON orders.customer_id = customers.id;
         SELECT 'INNER JOIN customers ON customers.id = orders.customer_id';
     """
-    assert check_submission(work, criteria).points == 0
+    result = check_submission(work, criteria)
+    inner, left, comparison = result.criteria
+    assert (inner.points, inner.fragment) == (None, "INNER JOIN customers ON 1 = 1")
+    assert left.points is None and left.fragment.startswith("LEFT JOIN customers")
+    assert (comparison.points, result.points, result.complete) == (0, 0, False)
+
+
+UNCONFIRMED_WORKS = {
+    "other tables": (
+        "SELECT s.name FROM students AS s INNER JOIN groups AS g ON g.id = s.group_id;",
+        0,
+    ),
+    "using": ("SELECT * FROM orders JOIN customers USING (id);", 0),
+    "unqualified": ("SELECT * FROM orders AS o JOIN customers AS c ON customer_id = id;", 0),
+    "extra and": (
+        "SELECT * FROM orders AS o INNER JOIN customers AS c"
+        " ON c.id = o.customer_id AND o.amount > 0;",
+        0,
+    ),
+    "inside a cte": (
+        "WITH t AS (SELECT c.id, o.id AS order_id FROM customers AS c"
+        " LEFT JOIN orders AS o ON o.customer_id = c.id) SELECT * FROM t;",
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(UNCONFIRMED_WORKS))
+def test_a_join_the_code_cannot_confirm_is_left_to_the_teacher(criteria, case):
+    work, index = UNCONFIRMED_WORKS[case]
+    item = check_submission(work, criteria).criteria[index]
+    assert item.points is None and item.found is None
+    assert item.fragment and "JOIN" in item.fragment
+    assert item.advice == UNCONFIRMED
+
+
+def test_comparison_next_to_an_unconfirmed_join_is_left_to_the_teacher(criteria):
+    work = COMPLETE.replace("ON o.customer_id = c.id", "ON customer_id = c.id")
+    inner, left, comparison = check_submission(work, criteria).criteria
+    assert inner.points == 3 and left.points is None
+    assert comparison.points is None and "NULL" in comparison.fragment
+
+
+@pytest.mark.parametrize(
+    "work", ["Привет MARKER_7F3", "SHOW TABLES MARKER_7F3", PARTIAL + "\n-- MARKER_7F3\n"]
+)
+def test_no_log_record_quotes_the_work(criteria, caplog, work):
+    caplog.set_level(logging.DEBUG)
+    try:
+        check_submission(work, criteria)
+    except NotSql:
+        pass
+    assert not any("MARKER_7F3" in record.getMessage() for record in caplog.records)
+    assert "MARKER_7F3" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -143,3 +204,18 @@ def test_feedback_body_marks_the_items_left_to_the_teacher(deps, criteria):
     )
     assert "4. Аккуратное оформление кода — нужна проверка преподавателя." in body
     assert "Предложенные баллы: 3 из 12 (без пунктов, которые проверяет преподаватель)." in body
+
+
+def test_feedback_body_quotes_an_unconfirmed_join(deps, criteria):
+    work = PARTIAL + "SELECT * FROM customers LEFT JOIN orders USING (id);\n"
+    body = feedback_body(
+        name="w.sql",
+        task=deps.materials.get_section(TASK),
+        criteria=criteria,
+        result=check_submission(work, criteria),
+        comment=None,
+    )
+    assert (
+        "2. LEFT JOIN — нужна проверка преподавателя. Найдено: LEFT JOIN orders USING (id)"
+    ) in body
+    assert "Предложенные баллы: 3 из 10 (без пунктов, которые проверяет преподаватель)." in body

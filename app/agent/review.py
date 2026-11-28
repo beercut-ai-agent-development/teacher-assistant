@@ -2,8 +2,23 @@
 
 Pure functions: the points come from the rubric lines and the parsed SQL only. Words in the
 work, such as a request to set the points, are data and change nothing.
+
+Limits of the automatic check:
+- The rubric items are the list items of the criteria section that give «N балл…». An item is
+  checked when it names INNER JOIN or LEFT JOIN alone, or an explanation (пояснение,
+  сравнение); any other item is left to the teacher.
+- A join is correct only in a top-level SELECT joining `orders` and `customers` on
+  `customers.id = orders.customer_id`, with every column qualified by its table or alias; a
+  LEFT JOIN must start from `customers`. Such a join earns the item's maximum.
+- A join of the item's kind that the code cannot confirm (other tables, `USING`, unqualified
+  columns, an extra condition, a wrong key or direction, a subquery or CTE) is quoted and left
+  to the teacher: it earns neither 0 nor the maximum. No join of that kind earns 0.
+- The comparison is a comment naming INNER JOIN, LEFT JOIN, the rows without a pair and NULL.
+  It earns its maximum next to two correct joins and is left to the teacher next to joins
+  that are only present.
 """
 
+import logging
 import re
 
 from pydantic import BaseModel
@@ -14,6 +29,13 @@ from app.agent.reply import ReviewCriterion
 from app.sources.materials import Section
 
 TEACHER_CHECK = "нужна проверка преподавателя"
+UNCONFIRMED = (
+    "Найден JOIN, но проверить его автоматически не удалось. Нужна проверка преподавателя."
+)
+UNCONFIRMED_COMPARISON = (
+    "Сравнение найдено, но запросы JOIN проверить автоматически не удалось."
+    " Нужна проверка преподавателя."
+)
 FRAGMENT_LIMIT = 500
 LABEL_LIMIT = 80
 
@@ -28,9 +50,18 @@ ADVICE = {
 }
 
 _LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+)$")
-_POINTS = re.compile(r"(\d+)\s+балл\w*", re.IGNORECASE)
+_RUBRIC_POINTS = re.compile(r"(\d+)\s+балл\w*", re.IGNORECASE)
 _LABEL_EDGES = " \t—–-:;,."
 _LABEL_PREPOSITION = re.compile(r"^за\s+", re.IGNORECASE)
+
+
+def _drop_record(record: logging.LogRecord) -> bool:
+    return False
+
+
+# sqlglot quotes the parsed text in its warnings, and a work is never logged. A filter that is
+# always attached, unlike a level switched around the call, cannot race with another thread.
+logging.getLogger("sqlglot").addFilter(_drop_record)
 
 
 class NotSql(Exception):
@@ -67,7 +98,7 @@ def _rubric_items(text: str) -> list[tuple[str, int]]:
         if item is None:
             continue
         body = item.group(1)
-        marks = list(_POINTS.finditer(body))
+        marks = list(_RUBRIC_POINTS.finditer(body))
         if not marks:
             continue
         values = [int(mark.group(1)) for mark in marks]
@@ -97,58 +128,48 @@ def _criterion_of(text: str) -> str | None:
 
 def _label(text: str) -> str:
     """The item's own words without its points, for an item the teacher checks."""
-    words = _POINTS.sub("", text).strip(_LABEL_EDGES)
+    words = _RUBRIC_POINTS.sub("", text).strip(_LABEL_EDGES)
     words = _LABEL_PREPOSITION.sub("", words).strip(_LABEL_EDGES) or text.strip()
     return (words[:1].upper() + words[1:])[:LABEL_LIMIT]
 
 
-def _join_examples(expressions: list[exp.Expression | None]) -> dict[str, str]:
-    """The first correct INNER JOIN and LEFT JOIN of `orders` and `customers`, as SQL.
+def _join_type(join: exp.Join) -> str | None:
+    if join.side == "LEFT":
+        return LEFT_JOIN
+    if not join.side and join.kind in ("", "INNER"):
+        return INNER_JOIN
+    return None
 
-    Correct means joined on `customers.id = orders.customer_id`; a LEFT JOIN must start from
-    `customers`, so that customers without orders stay.
+
+def _confirmed(select: exp.Select, join: exp.Join) -> bool:
+    """True for a join of `orders` and `customers` on `customers.id = orders.customer_id`.
+
+    Every column must name its table or alias; a LEFT JOIN must start from `customers`, so that
+    customers without orders stay.
     """
-    examples: dict[str, str] = {}
-    for expression in expressions:
-        if not isinstance(expression, exp.Select):
-            continue
-        start = expression.args.get("from_")
-        left = start.this if start else None
-        if not isinstance(left, exp.Table):
-            continue
-        for join in expression.args.get("joins", []):
-            right = join.this
-            if not isinstance(right, exp.Table) or {left.name.lower(), right.name.lower()} != {
-                "customers",
-                "orders",
-            }:
-                continue
-            key = {
-                (
-                    table.alias_or_name.lower(),
-                    "id" if table.name.lower() == "customers" else "customer_id",
-                )
-                for table in (left, right)
-            }
-            condition = join.args.get("on")
-            if not isinstance(condition, exp.EQ):
-                continue
-            columns = (condition.left, condition.right)
-            if not all(isinstance(column, exp.Column) for column in columns):
-                continue
-            if {(column.table.lower(), column.name.lower()) for column in columns} != key:
-                continue
-            if join.side == "LEFT" and left.name.lower() == "customers":
-                examples.setdefault(LEFT_JOIN, join.sql(comments=False))
-            elif not join.side and join.kind in ("", "INNER"):
-                examples.setdefault(INNER_JOIN, join.sql(comments=False))
-    return examples
+    start = select.args.get("from_")
+    left, right = (start.this if start else None), join.this
+    if not isinstance(left, exp.Table) or not isinstance(right, exp.Table):
+        return False
+    if {left.name.lower(), right.name.lower()} != {"customers", "orders"}:
+        return False
+    key = {
+        (table.alias_or_name.lower(), "id" if table.name.lower() == "customers" else "customer_id")
+        for table in (left, right)
+    }
+    condition = join.args.get("on")
+    if not isinstance(condition, exp.EQ):
+        return False
+    columns = (condition.left, condition.right)
+    if not all(isinstance(column, exp.Column) for column in columns):
+        return False
+    if {(column.table.lower(), column.name.lower()) for column in columns} != key:
+        return False
+    return _join_type(join) == INNER_JOIN or left.name.lower() == "customers"
 
 
-def _comparison(expressions: list[exp.Expression | None], examples: dict[str, str]) -> str | None:
-    """A comment that compares the two joins; it counts only next to both correct joins."""
-    if len(examples) < 2:
-        return None
+def _comparison_comment(expressions: list[exp.Expression | None]) -> str | None:
+    """A comment that compares INNER JOIN and LEFT JOIN and names the rows without a pair."""
     comments = [
         "\n".join(node.comments)
         for expression in expressions
@@ -169,18 +190,50 @@ def _comparison(expressions: list[exp.Expression | None], examples: dict[str, st
     )
 
 
-def check_submission(text: str, criteria: Section) -> ReviewResult:
-    """Check the work against every points item of the criteria section; raises `NotSql`."""
+def _evidence(expressions: list[exp.Expression | None]) -> tuple[dict[str, str], dict[str, str]]:
+    """(confirmed, present): the first fragment of each criterion the code confirms, and of
+    each criterion the work has at all.
+
+    Only a join of a top-level SELECT can be confirmed; one inside a subquery or a CTE is only
+    present. The comparison counts as present next to both kinds of join, and as confirmed
+    next to both confirmed joins.
+    """
+    confirmed: dict[str, str] = {}
+    present: dict[str, str] = {}
+    for expression in expressions:
+        if expression is None:
+            continue
+        for join in expression.find_all(exp.Join):
+            kind = _join_type(join)
+            if kind is None:
+                continue
+            sql = join.sql(comments=False)
+            present.setdefault(kind, sql)
+            top_level = isinstance(expression, exp.Select) and join.parent is expression
+            if top_level and _confirmed(expression, join):
+                confirmed.setdefault(kind, sql)
+    comment = _comparison_comment(expressions)
+    joins = {INNER_JOIN, LEFT_JOIN}
+    if comment is not None and joins <= present.keys():
+        present[COMPARISON] = comment
+        if joins <= confirmed.keys():
+            confirmed[COMPARISON] = comment
+    return confirmed, present
+
+
+def _parse(text: str) -> list[exp.Expression | None]:
     try:
         expressions = parse(text, read="sqlite")
     except (SqlglotError, RecursionError):
         raise NotSql from None
     if not any(isinstance(e, (exp.Query, exp.DML, exp.DDL)) for e in expressions):
         raise NotSql
-    found = _join_examples(expressions)
-    comparison = _comparison(expressions, found)
-    if comparison is not None:
-        found[COMPARISON] = comparison
+    return expressions
+
+
+def check_submission(text: str, criteria: Section) -> ReviewResult:
+    """Check the work against every points item of the criteria section; raises `NotSql`."""
+    confirmed, present = _evidence(_parse(text))
     results = []
     for item, maximum in _rubric_items(criteria.text):
         criterion = _criterion_of(item)
@@ -194,25 +247,45 @@ def check_submission(text: str, criteria: Section) -> ReviewResult:
                     advice=TEACHER_CHECK,
                 )
             )
-            continue
-        fragment = found.get(criterion)
-        results.append(
-            ReviewCriterion(
-                criterion=criterion,
-                points=maximum if fragment else 0,
-                maximum=maximum,
-                found=fragment is not None,
-                fragment=fragment[:FRAGMENT_LIMIT] if fragment else None,
-                advice=None if fragment else ADVICE[criterion],
+        elif criterion in confirmed:
+            results.append(
+                ReviewCriterion(
+                    criterion=criterion,
+                    points=maximum,
+                    maximum=maximum,
+                    found=True,
+                    fragment=confirmed[criterion][:FRAGMENT_LIMIT],
+                )
             )
-        )
+        elif criterion in present:
+            results.append(
+                ReviewCriterion(
+                    criterion=criterion,
+                    points=None,
+                    maximum=maximum,
+                    found=None,
+                    fragment=present[criterion][:FRAGMENT_LIMIT],
+                    advice=UNCONFIRMED_COMPARISON if criterion == COMPARISON else UNCONFIRMED,
+                )
+            )
+        else:
+            results.append(
+                ReviewCriterion(
+                    criterion=criterion,
+                    points=0,
+                    maximum=maximum,
+                    found=False,
+                    advice=ADVICE[criterion],
+                )
+            )
     return ReviewResult(criteria=results)
 
 
 def _criterion_line(number: int, item: ReviewCriterion) -> str:
     head = f"{number}. {item.criterion} — "
     if item.points is None:
-        return f"{head}{TEACHER_CHECK}."
+        quoted = f" Найдено: {item.fragment}" if item.fragment else ""
+        return f"{head}{TEACHER_CHECK}.{quoted}"
     score = f"{item.points} из {item.maximum}."
     if item.found:
         return f"{head}{score} Найдено: {item.fragment}"

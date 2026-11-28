@@ -151,3 +151,14 @@ PYTHONPATH=. uv run python scripts/try_turn.py --no-schema "Что у меня �
 ```
 
 Результаты проб: [docs/research/04-gateway-probes.md](docs/research/04-gateway-probes.md).
+
+## Протокол сценариев
+
+Скрипт проходит сценарии S1–S10 и E1–E3 из [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) на свежем демо-наборе: входит как `teacher-demo`, пользуется только HTTP-маршрутами API и проверяет условие прохождения каждого сценария в коде.
+
+```bash
+PYTHONPATH=. uv run python scripts/run_scenarios.py --offline   # без модели, квоту не тратит
+PYTHONPATH=. uv run python scripts/run_scenarios.py             # настоящая модель, около 30 запросов
+```
+
+Результат пишется в `docs/protocol/`: `protocol.md` (сообщения, ответы сервера, трасса и проверки по каждому сценарию, квота до и после), `s3-trace.json` (трасса составного запроса), `s9-slides.pptx` и `s10-review.md` (черновик отзыва). `--only S1,S9` запускает часть сценариев (S5–S7 тянут за собой S3), `--out DIR` меняет папку, `--max-requests N` (60) останавливает прогон, если модель спросили больше N раз. Код выхода 1, если хоть один сценарий не пройден. Офлайн-прогон входит в `pytest` (`tests/test_scenarios_offline.py`).

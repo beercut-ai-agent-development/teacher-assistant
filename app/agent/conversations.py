@@ -20,6 +20,9 @@ STATE_KEYS = frozenset(
         "awaiting_preview_id",
         "pending_plan",
         "pending_submission_id",
+        # The teacher's choices between conflicting submission formats (D5), for the whole
+        # conversation: {"<anchor>|<anchor>" (the pair sorted): <chosen anchor>}.
+        "format_choices",
     }
 )
 TITLE_LENGTH = 80

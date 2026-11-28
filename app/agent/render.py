@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.agent.drafting import first_sentence
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -20,6 +21,10 @@ DEADLINE_NOTICES = {
     "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
     "Укажите его явно, например: 06.12.2026 18:00.",
 }
+# The turn's own notice: the plan's deadline is named only in an earlier teacher message.
+DEADLINE_EARLIER = (
+    "Срок назван в прошлом сообщении. Повторите его в этом сообщении, и я сохраню его."
+)
 FALLBACK_SECTIONS = 3  # sections shown without the model's retelling
 OFFLINE_NOTE = (
     "Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания"
@@ -64,6 +69,9 @@ SUGGESTIONS_SKIPPED_DATES = (
 REVIEW_NEEDS_ASSIGNMENT = (
     "Не нашёл в материалах задание и критерии для этой работы."
     " Назовите практику или курс, и я проверю её."
+)
+REVIEW_NO_SCALE = (
+    "В разделе с критериями не найдена шкала с баллами. Добавьте шкалу в материалы или назовите её."
 )
 REVIEW_NOT_SQL = "Не удалось разобрать работу как SQL. Проверьте файл и отправьте его ещё раз."
 REVIEW_COMMENT_SKIPPED = (
@@ -223,6 +231,24 @@ def slides_ready(name: str, count: int) -> str:
         f"Презентация готова: {name}, слайдов: {count}."
         " Скачайте её кнопкой под ответом или в разделе «Файлы»."
     )
+
+
+def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -> str:
+    """The question of D5: two submission formats in the materials, the teacher chooses."""
+    return "\n".join(
+        [
+            "В материалах курса два разных требования к формату сдачи:",
+            *(
+                f"[{n}] {section.ref().title}: {first_sentence(section.text)}"
+                for n, section in enumerate((first, second), start=1)
+            ),
+            "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу.",
+        ]
+    )
+
+
+def chosen_requirement(title: str) -> str:
+    return f"Действующим вы назвали требование: {title}."
 
 
 def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:
