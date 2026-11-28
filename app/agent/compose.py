@@ -1,0 +1,218 @@
+"""Model-written texts: connected prose over facts the server has already gathered."""
+
+import re
+from collections.abc import Collection, Sequence
+from datetime import date
+from typing import Any
+
+from pydantic import ValidationError
+
+from app.agent.drafting import STAGE_TITLES, LessonPlanFields
+from app.agent.grounding import stated_dates
+from app.agent.plan import first_json_object
+from app.agent.render import lesson_line
+from app.agent.tools import wrap_untrusted
+from app.llm.client import ChatMessage, LLMClient, LLMError
+from app.sources.materials import Section, SectionHit
+
+ANSWER_SYSTEM = """Ты ассистент преподавателя вуза. Ответь на вопрос преподавателя только по разделам материалов из блока data.
+Правила:
+1. Используй только то, что написано в разделах. Ничего не добавляй от себя.
+2. После каждого утверждения ставь номер раздела в квадратных скобках, например [1].
+3. Если в разделах нет ответа на вопрос или на его часть, прямо напиши, чего нет в материалах, и попроси уточнить.
+4. Не называй даты, сроки и баллы, которых нет в разделах.
+5. Если разделы противоречат друг другу, не выбирай сам: приведи оба варианта с номерами разделов и спроси, какой считать действующим.
+6. Отвечай по-русски, кратко: 1–4 предложения или короткий список."""  # noqa: E501
+
+LESSON_PLAN_SYSTEM = """Ты помогаешь преподавателю вуза составить план занятия. Этапы и их длительность уже заданы. Заполни содержание: один JSON-объект без текста вокруг.
+Поля:
+- results: учебные результаты занятия, 2–3 коротких пункта через точку с запятой.
+- intro: что происходит на этапе «Организационный момент и цели».
+- explain: что и на каком примере объясняет преподаватель.
+- practice: что делают студенты на практической части.
+- review: как разбираются результаты и типичные ошибки.
+- wrapup: итоги занятия и что задать на дом.
+- activity: практическая активность одним-двумя предложениями: что выполняют студенты и что получается на выходе.
+Правила: опирайся только на разделы из блока data. Каждое поле — одно-два предложения. Не называй даты, сроки и баллы, которых нет в разделах."""  # noqa: E501
+
+FIELDS_REPAIR_PROMPT = (
+    "Ответ не соответствует формату. Верни один JSON-объект с непустыми строковыми полями"
+    " results, intro, explain, practice, review, wrapup, activity."
+)
+
+SUGGESTIONS_SYSTEM = """Ты помогаешь преподавателю вуза подготовить домашнее задание. Требования задания уже взяты из материалов курса и даны в блоке data. Предложи преподавателю 2–3 дополнения, которых нет в материалах: пример данных для самопроверки, подсказку или типичную ошибку.
+Правила: не меняй и не пересказывай требования. Не называй сроки, даты и баллы. Каждое предложение — отдельная строка, начинается с «- ». Без вступления и заключения."""  # noqa: E501
+
+ANNOUNCEMENT_SYSTEM = """Ты помогаешь преподавателю вуза написать объявление для студентов. Напиши текст объявления по просьбе преподавателя.
+Правила: используй только факты из просьбы преподавателя и из блока data, если он есть. Не добавляй даты, время, аудитории и сроки, которых там нет. 2–5 предложений, обращение к студентам на «вы», без подписи. Верни только текст объявления."""  # noqa: E501
+
+REVISION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Внеси правку, о которой просит преподаватель, и верни полный новый текст.
+Правила: меняй только то, о чём просит преподаватель; остальной текст оставь дословно. Не добавляй даты, сроки и баллы, которых нет в тексте и в просьбе. Верни только текст черновика, без пояснений."""  # noqa: E501
+
+SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, подготовить публикацию после подтверждения преподавателя.
+Сейчас данных из источников нет. Не сообщай фактов о расписании, материалах, сроках и оценках. Ответь коротко по-русски; если просьба неясна, попроси уточнить."""  # noqa: E501
+
+_FIELD_NAMES = list(LessonPlanFields.model_fields)
+
+LESSON_PLAN_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "lesson_plan",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {name: {"type": "string"} for name in _FIELD_NAMES},
+            "required": _FIELD_NAMES,
+            "additionalProperties": False,
+        },
+    },
+}
+
+_HISTORY_LIMIT = 6
+_HISTORY_CHARS = 500
+_CITATION = re.compile(r"\[(\d+)\]")
+
+
+def _sections_block(sections: Sequence[Section | SectionHit]) -> str:
+    entries = [
+        f"[{number}] {section.document_title} — {section.section_title}\n{section.text}"
+        for number, section in enumerate(sections, start=1)
+    ]
+    return wrap_untrusted("\n\n".join(entries))
+
+
+def _request(system: str, user: str) -> list[ChatMessage]:
+    return [ChatMessage(role="system", content=system), ChatMessage(role="user", content=user)]
+
+
+def _text(llm: LLMClient, messages: list[ChatMessage], max_tokens: int) -> str:
+    content = (llm.complete(messages, max_tokens=max_tokens).content or "").strip()
+    if not content:
+        raise LLMError("bad_response")
+    return content
+
+
+def answer(
+    llm: LLMClient,
+    *,
+    question: str,
+    sections: Sequence[Section | SectionHit],
+    facts: Sequence[str] = (),
+    lessons: Sequence[dict[str, Any]] = (),
+) -> str:
+    """Answer the teacher's question from the numbered sections, citing them as [n]."""
+    lines = [f"Вопрос преподавателя: {question}"]
+    lines += [f"Проверено сервером: {fact}" for fact in facts]
+    if lessons:
+        lines.append("Занятия из расписания:")
+        lines += [lesson_line(lesson) for lesson in lessons]
+    lines.append(_sections_block(sections))
+    return _text(llm, _request(ANSWER_SYSTEM, "\n".join(lines)), 500)
+
+
+def _parse_fields(content: str) -> LessonPlanFields | None:
+    obj = first_json_object(content)
+    if obj is None:
+        return None
+    try:
+        fields = LessonPlanFields.model_validate(obj)
+    except ValidationError:
+        return None
+    stripped = {name: getattr(fields, name).strip() for name in _FIELD_NAMES}
+    if not all(stripped.values()):
+        return None
+    return LessonPlanFields(**stripped)
+
+
+def lesson_plan_fields(
+    llm: LLMClient,
+    *,
+    lesson: dict[str, Any],
+    durations: Sequence[int],
+    sections: Sequence[Section],
+    constrained: bool = True,
+) -> LessonPlanFields:
+    """Fill the content of the fixed lesson stages, with one repair request if unusable."""
+    stages = "; ".join(
+        f"{number}. {title} — {minutes} мин"
+        for number, (title, minutes) in enumerate(zip(STAGE_TITLES, durations, strict=True), 1)
+    )
+    user = "\n".join(
+        [
+            f"Тема занятия: {lesson['topic']}. Вид: {lesson['kind']}. Группа: {lesson['group']}."
+            f" Длительность: {lesson['duration_minutes']} минут.",
+            f"Этапы: {stages}.",
+            _sections_block(sections),
+        ]
+    )
+    messages = _request(LESSON_PLAN_SYSTEM, user)
+    response_format = LESSON_PLAN_RESPONSE_FORMAT if constrained else None
+    content = llm.complete(messages, max_tokens=700, response_format=response_format).content or ""
+    fields = _parse_fields(content)
+    if fields is not None:
+        return fields
+    messages += [
+        ChatMessage(role="assistant", content=content),
+        ChatMessage(role="user", content=FIELDS_REPAIR_PROMPT),
+    ]
+    content = llm.complete(messages, max_tokens=700, response_format=response_format).content or ""
+    fields = _parse_fields(content)
+    if fields is None:
+        raise LLMError("bad_response")
+    return fields
+
+
+def suggestions(llm: LLMClient, *, title: str, sections: Sequence[Section]) -> str:
+    """Two or three additions to an assignment whose requirements come from the sections."""
+    user = f"Тема: {title}\n{_sections_block(sections)}"
+    return _text(llm, _request(SUGGESTIONS_SYSTEM, user), 400)
+
+
+def announcement(
+    llm: LLMClient,
+    *,
+    request: str,
+    course_title: str,
+    group: str | None,
+    lessons: Sequence[dict[str, Any]] = (),
+) -> str:
+    """An announcement for students written from the teacher's request and the lessons."""
+    lines = [
+        f"Курс: {course_title}. Группа: {group or 'не указана'}.",
+        f"Просьба преподавателя: {request}",
+    ]
+    if lessons:
+        lines.append(wrap_untrusted("\n".join(lesson_line(lesson) for lesson in lessons)))
+    return _text(llm, _request(ANNOUNCEMENT_SYSTEM, "\n".join(lines)), 400)
+
+
+def revision(llm: LLMClient, *, request: str, body: str) -> str:
+    """The full draft text with the teacher's requested change applied."""
+    user = f"Просьба преподавателя: {request}\n{wrap_untrusted(body)}"
+    return _text(llm, _request(REVISION_SYSTEM, user), 1500)
+
+
+def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage]) -> str:
+    """A short reply with no source data: the last messages of the dialogue only."""
+    recent = [
+        message.model_copy(update={"content": message.content[:_HISTORY_CHARS]})
+        for message in list(history)[-_HISTORY_LIMIT:]
+    ]
+    messages = [ChatMessage(role="system", content=SMALL_TALK_SYSTEM), *recent]
+    return _text(llm, messages, 300)
+
+
+def cited_numbers(text: str, count: int) -> list[int]:
+    """Section numbers cited as [n], in order of first appearance, within 1..count."""
+    numbers = (int(match) for match in _CITATION.findall(text))
+    return list(dict.fromkeys(n for n in numbers if 1 <= n <= count))
+
+
+def ungrounded_dates(
+    text: str, allowed_texts: Sequence[str], today: date, extra: Collection[date] = ()
+) -> set[date]:
+    """Dates the model states that neither the allowed texts nor `extra` (nor today) contain."""
+    allowed = {today, *extra}
+    for allowed_text in allowed_texts:
+        allowed |= stated_dates(allowed_text, today)
+    return stated_dates(text, today) - allowed
