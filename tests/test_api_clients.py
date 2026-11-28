@@ -1,7 +1,9 @@
 """Routes for the web and mobile clients: conversations, versions, usage, submissions, files."""
 
+import asyncio
+import math
 import sqlite3
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -430,3 +432,189 @@ def test_feedback_draft_cannot_be_inserted_as_a_publication(deps):  # Review Foc
             (draft.id,),
         )
     assert conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0] == 0
+
+
+# --- fix round 1: body cap, hostile input, idempotent toggles ---------------------------------
+
+BODY_CAP = 128 * 1024
+
+
+def raw_post(client, headers, chunks, *, content_length=None, content_type="application/json"):
+    """POST /api/submissions straight through ASGI; returns (status, chunks the app read)."""
+    raw_headers = [
+        (b"authorization", headers["Authorization"].encode("latin-1")),
+        (b"content-type", content_type.encode("latin-1")),
+    ]
+    if content_length is not None:
+        raw_headers.append((b"content-length", str(content_length).encode("latin-1")))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/submissions",
+        "raw_path": b"/api/submissions",
+        "query_string": b"",
+        "root_path": "",
+        "headers": raw_headers,
+        "client": ("test", 1),
+        "server": ("test", 80),
+    }
+    pending = list(chunks)
+    read = []
+    sent = []
+
+    async def receive():
+        if not pending:
+            return {"type": "http.disconnect"}
+        chunk = pending.pop(0)
+        read.append(chunk)
+        return {"type": "http.request", "body": chunk, "more_body": bool(pending)}
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(client.app(scope, receive, send))
+    status = next(m["status"] for m in sent if m["type"] == "http.response.start")
+    return status, read
+
+
+def test_content_length_over_the_cap_is_refused_unread(api):
+    client, _ = api()
+    headers = login(client)
+    status, read = raw_post(client, headers, [b"{}"] * 10, content_length=10**9)
+    assert status == 413 and read == []
+    assert count(client, "submissions") == 0
+
+
+def test_streamed_body_over_the_cap_is_refused(api):
+    client, _ = api()
+    headers = login(client)
+    chunk = b" " * 16384
+    chunks = [b'{"text": "'] + [chunk] * 1000 + [b'"}']
+    status, read = raw_post(client, headers, chunks)
+    assert status == 413
+    assert sum(map(len, read)) <= BODY_CAP + len(chunk) + 16  # stopped near the cap
+    status, read = raw_post(
+        client, headers, [chunk] * 1000, content_type="multipart/form-data; boundary=x"
+    )
+    assert status == 413 and sum(map(len, read)) <= BODY_CAP + len(chunk)
+    assert count(client, "submissions") == 0
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+def test_size_boundary_for_both_paths(api, multipart):
+    client, _ = api()
+    headers = login(client)
+
+    def post(data):
+        if multipart:
+            return client.post(
+                "/api/submissions", files={"file": ("w.sql", data, "text/plain")}, headers=headers
+            )
+        return client.post("/api/submissions", json={"text": data.decode()}, headers=headers)
+
+    r = post(b"-" * 65536)
+    assert r.status_code == 201 and r.json()["size"] == 65536
+    r = post(b"-" * 65537)
+    assert r.status_code == 413 and error_code(r) == "submission_too_large"
+
+
+def test_deeply_nested_json_is_a_validation_error(api):
+    client, _ = api()
+    headers = login(client)
+    r = client.post(
+        "/api/submissions",
+        content=b"[" * 50000 + b"]" * 50000,
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422 and error_code(r) == "validation_error"
+
+
+def test_model_usage_non_finite_numbers_become_null(api):
+    client, _ = api(gigachat_api_key="test-key")
+    client.app.state.model_usage.fetch = lambda base_url, api_key: {
+        "used": math.nan,
+        "remaining": math.inf,
+        "tokens": -math.inf,
+        "remainingTokens": 5,
+    }
+    headers = login(client)
+    r = client.get("/api/model/usage", headers=headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert [body[k] for k in ("used", "remaining", "tokens", "remaining_tokens")] == [
+        None,
+        None,
+        None,
+        5,
+    ]
+
+
+def test_one_name_rule_for_both_paths(api):
+    client, _ = api()
+    headers = login(client)
+    long_name = "н" * 300 + ".sql"
+
+    def json_name(**body):
+        r = client.post("/api/submissions", json={"text": "SELECT 1;", **body}, headers=headers)
+        assert r.status_code == 201, r.text
+        return r.json()["name"]
+
+    def file_name(name=None):
+        data = None if name is None else {"name": name}
+        r = client.post(
+            "/api/submissions",
+            files={"file": ("upload.sql", b"SELECT 1;", "text/plain")},
+            data=data,
+            headers=headers,
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["name"]
+
+    assert json_name() == json_name(name="") == json_name(name="   ") == "submission.sql"
+    assert file_name() == file_name("") == file_name("  ") == "upload.sql"
+    assert json_name(name=long_name) == file_name(long_name) == long_name[:200]
+
+
+def test_pdf_conflict_toggle_restores_the_baseline_and_is_idempotent(api):
+    client, _ = api()
+    headers = login(client)
+    baseline = (count(client, "sections"), count(client, "sections_fts"))
+
+    def toggle(value):
+        r = client.post("/api/demo/flags", json={"pdf_conflict": value}, headers=headers)
+        assert r.status_code == 200 and r.json()["flags"]["pdf_conflict"] is value
+        return (count(client, "sections"), count(client, "sections_fts"))
+
+    on = toggle(True)
+    assert on[0] > baseline[0] and on[1] > baseline[1]
+    assert toggle(True) == on
+    assert toggle(False) == baseline
+    assert toggle(False) == baseline
+
+
+@pytest.mark.parametrize(
+    "name",
+    ['Слайды "JOIN".pptx', "a\r\nX-Injected: 1.pptx", "../../etc/passwd", "ф" * 300 + ".pptx"],
+)
+def test_hostile_file_names_cannot_break_the_header(api, name):
+    client, _ = api()
+    headers = login(client)
+    stored = store_file(client, name=name, content=b"PK")
+    r = client.get(f"/api/files/{stored.id}", headers=headers)
+    assert r.status_code == 200 and r.content == b"PK"
+    assert "x-injected" not in r.headers
+    disposition = r.headers["content-disposition"]
+    assert "\r" not in disposition and "\n" not in disposition
+    fallback = disposition.split('filename="', 1)[1].split('"; filename*=', 1)[0]
+    assert '"' not in fallback and "\\" not in fallback
+    assert unquote(disposition.split("filename*=UTF-8''", 1)[1]) == name
+
+
+def test_unknown_conversation_is_404(api):
+    client, _ = api()
+    headers = login(client)
+    r = client.get("/api/conversations/cnv_nobody/messages", headers=headers)
+    assert r.status_code == 404 and error_code(r) == "conversation_not_found"

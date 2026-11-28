@@ -85,7 +85,15 @@ class Agent:
         text: str,
         request_id: str,
         presentation_template: TemplateName = "sage",
+        submission_id: str | None = None,
     ) -> AgentReply:
+        """One turn; `submission_id` attaches a work to review.
+
+        Another teacher's work raises `SubmissionNotFound` before anything is stored, exactly
+        like a missing one.
+        """
+        if submission_id is not None:
+            deps.submissions.get(submission_id=submission_id, teacher_id=teacher_id)
         started = self._timer()
         trace_id = new_id("trc")
         deps.conversations.append(conversation_id, "user", text)
@@ -108,7 +116,9 @@ class Agent:
             )
         if answered_without_model:
             # Like any new turn, this one withdraws a clarifying question that was pending.
-            deps.conversations.update_state(conversation_id, pending_plan=None)
+            deps.conversations.update_state(
+                conversation_id, pending_plan=None, pending_submission_id=None
+            )
         else:
             # A fresh runner per turn: it counts this turn's model requests.
             runner = TurnRunner(
@@ -125,6 +135,7 @@ class Agent:
                 text=text,
                 started=started,
                 presentation_template=presentation_template,
+                submission_id=submission_id,
             )
             llm_calls = runner.llm_calls
             self._finish_turn(deps, teacher_id, reply, new_preview_id)

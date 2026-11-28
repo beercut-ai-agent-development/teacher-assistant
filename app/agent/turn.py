@@ -42,10 +42,12 @@ from app.agent.reply import (
     TIME_LIMIT_TEXT,
     AgentReply,
     ReplyFile,
+    ReviewReply,
     TraceStep,
     append_step,
     llm_unavailable_text,
 )
+from app.agent.review import NotSql, ReviewResult, check_submission
 from app.agent.tools import (
     ToolContext,
     ToolRegistry,
@@ -136,13 +138,24 @@ class TurnRunner:
         text: str,
         started: float,
         presentation_template: TemplateName = "sage",
+        submission_id: str | None = None,
     ) -> str | None:
-        """Fill `reply` and return the id of the preview the turn prepared, if any."""
+        """Fill `reply` and return the id of the preview the turn prepared, if any.
+
+        `submission_id` is a work attached to this message: the turn reviews it.
+        """
         llm = _BudgetedLLM(
             self._llm, timer=self._timer, started=started, budget=self._turn_budget_seconds
         )
         turn = _Turn(
-            deps, teacher_id, reply, llm, self._registry, self._constrained, presentation_template
+            deps,
+            teacher_id,
+            reply,
+            llm,
+            self._registry,
+            self._constrained,
+            presentation_template,
+            submission_id,
         )
         try:
             turn.execute(text)
@@ -178,6 +191,7 @@ class _Turn:
         registry: ToolRegistry,
         constrained: bool,
         presentation_template: TemplateName,
+        submission_id: str | None,
     ) -> None:
         self.deps = deps
         self.teacher_id = teacher_id
@@ -186,6 +200,7 @@ class _Turn:
         self.registry = registry
         self.constrained = constrained
         self.presentation_template = presentation_template
+        self.submission_id = submission_id
         self.cid = reply.conversation_id
         self.today = deps.clock.now().astimezone(TZ).date()
         self.courses = accessible_courses(deps, teacher_id)
@@ -202,7 +217,12 @@ class _Turn:
     # --- 4.1 the plan -------------------------------------------------------------------------
 
     def execute(self, text: str) -> None:
-        pending = self.deps.conversations.get_state(self.cid).get("pending_plan")
+        state = self.deps.conversations.get_state(self.cid)
+        pending = state.get("pending_plan")
+        if self.submission_id is not None:
+            # The attached work waits for its review across a clarification (D4).
+            self.deps.conversations.update_state(self.cid, pending_submission_id=self.submission_id)
+        review_id = self.submission_id or state.get("pending_submission_id")
         if pending is not None:
             # A new turn withdraws the clarifying question whatever the answer is.
             self.deps.conversations.update_state(self.cid, pending_plan=None)
@@ -229,6 +249,12 @@ class _Turn:
         )
         if not self._resolve_scope():
             return
+        if review_id is not None:
+            # A message without a work continues the review unless it asks for something else.
+            if self.submission_id is not None or not self._other_action():
+                self._review(review_id)
+                return
+            self.deps.conversations.update_state(self.cid, pending_submission_id=None)
         if not plan.make and (plan.edit or plan.deadline or plan.publish):
             self._current_draft_work()
         elif plan.make:
@@ -237,6 +263,12 @@ class _Turn:
             self._answer()
         else:
             self._small_talk()
+
+    def _other_action(self) -> bool:
+        plan = self.plan
+        return bool(
+            plan.make or plan.edit or plan.deadline or plan.publish or plan.schedule != "none"
+        )
 
     def _resumed(self, pending: dict[str, Any], text: str) -> TurnPlan | None:
         offered = [c for c in self.courses if c["id"] in pending["courses"]]
@@ -384,15 +416,18 @@ class _Turn:
             self.course = self._course_by_id(course_ids.pop())
         return result
 
-    def _search(self, query: str) -> list[SectionHit] | None:
-        """Hits of the search, or None when a server text ends the turn."""
+    def _search(self, query: str, *, empty_text: str | None = None) -> list[SectionHit] | None:
+        """Hits of the search, or None when a server text ends the turn.
+
+        `empty_text` replaces the server's text for a search that found nothing.
+        """
         course_title = None if self.course is None else self.course["title"]
         result = self._tool("search_course", query=query, course=self._course_id())
         if result.status == "needs_clarification":
             self._ask_course(result.data["courses"])
             return None
         if result.status == "empty":
-            self.parts.append(render.materials_empty(query, course_title))
+            self.parts.append(empty_text or render.materials_empty(query, course_title))
             return None
         if result.status != "ok":
             self.parts.append(render.tool_problem(result))
@@ -574,6 +609,8 @@ class _Turn:
         drafts_asked = set(make) - {"slides"}
         if self.plan.publish and drafts_asked and drafts_asked <= self.saved_kinds:
             self._publish()
+        elif self.plan.publish and not drafts_asked and self.reply.files:
+            self.parts.append(render.NOT_PUBLISHABLE)
         if self.draft_sources:
             self.reply.sources = self.draft_sources
             self.parts.append(render.sources_block(list(enumerate(self.draft_sources, start=1))))
@@ -648,7 +685,7 @@ class _Turn:
         else:
             topic = base[0].document_title if base else query
         group = self._draft_group(course, lesson)
-        deck = slides_plan(
+        deck, quoted = slides_plan(
             topic=topic,
             course_title=course["title"],
             group=group,
@@ -662,7 +699,7 @@ class _Turn:
             group=group,
             template=self.presentation_template,
             plan=deck.model_dump(),
-            source_anchors=[s.anchor for s in context],
+            source_anchors=[s.anchor for s in quoted],
         )
         if result.status != "ok" or result.file_id is None:
             self.parts.append(render.tool_problem(result))
@@ -854,3 +891,91 @@ class _Turn:
             self.parts.append(render.EDIT_NOT_FOUND)
             return None
         return body
+
+    # --- D4 the review of a submitted work ----------------------------------------------------
+
+    def _review(self, submission_id: str) -> None:
+        """Check the work by the rubric of its assignment and save a `feedback` draft.
+
+        The server finds the assignment and decides the points; the model only writes a short
+        comment over the server's findings.
+        """
+        work = self.deps.submissions.get(submission_id=submission_id, teacher_id=self.teacher_id)
+        hits = self._search(
+            self.plan.search or self.question, empty_text=render.REVIEW_NEEDS_ASSIGNMENT
+        )
+        if hits is None:
+            return
+        try:
+            base = base_document(hits, self.deps.materials.document_sections)
+        except SourceUnavailable:
+            self.parts.append(render.MATERIALS_UNAVAILABLE)
+            return
+        requirements = find_requirements(hits, base)
+        task, criteria = requirements.task, requirements.criteria
+        if task is None or criteria is None:
+            self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
+            return
+        try:
+            result = check_submission(work.text, criteria)
+        except NotSql:
+            # The teacher sends the file again: this work is not reviewed later.
+            self.deps.conversations.update_state(self.cid, pending_submission_id=None)
+            self.parts.append(render.REVIEW_NOT_SQL)
+            return
+        if not result.criteria:
+            self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
+            return
+        comment, note = self._review_comment(work.text, result, [task.text, criteria.text])
+        saved = self._tool(
+            "review_submission",
+            submission_id=submission_id,
+            task_anchor=task.anchor,
+            criteria_anchor=criteria.anchor,
+            group=self.group,
+            result=result.model_dump(),
+            comment=comment,
+        )
+        if saved.status != "ok" or saved.draft_id is None:
+            self.parts.append(render.tool_problem(saved))
+            return
+        self.deps.conversations.update_state(self.cid, pending_submission_id=None)
+        draft = self.deps.drafts.get(draft_id=saved.draft_id, teacher_id=self.teacher_id)
+        current = draft.current
+        course = self._course_by_id(draft.course_id)
+        self.parts.append(
+            render.draft_saved(
+                kind=draft.kind,
+                version=current.version,
+                course_title=course["title"] if course else draft.course_id,
+                group=current.group_id,
+                title=current.title,
+                body=current.body,
+                deadline=current.deadline,
+            )
+        )
+        if note is not None:
+            self.parts.append(note)
+        if self.plan.publish:
+            self.parts.append(render.NOT_PUBLISHABLE)
+        self.reply.sources = saved.sources
+        self.reply.review = ReviewReply(
+            draft_id=draft.id,
+            submission_id=submission_id,
+            points=result.points,
+            maximum=result.maximum,
+            criteria=result.criteria,
+        )
+
+    def _review_comment(
+        self, work: str, result: ReviewResult, section_texts: Sequence[str]
+    ) -> tuple[str | None, str | None]:
+        """The model's comment, or None and the server's note when it cannot be used."""
+        try:
+            written = compose.review_comment(self.llm, work=work, criteria=result.criteria)
+        except LLMError as exc:
+            self.reply.status = "llm_unavailable"
+            return None, render.REVIEW_COMMENT_SKIPPED.format(code=exc.code)
+        if compose.states_points(written) or self._ungrounded(written, section_texts, []):
+            return None, render.REVIEW_COMMENT_REJECTED
+        return written, None

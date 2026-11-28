@@ -222,24 +222,33 @@ def context_sections(
     return context
 
 
-_LIST_MARKER = re.compile(r"^(?:[-*•]|\d+[.)])\s+")
+_LIST_MARKER = re.compile(r"^(?:[-*•]|\d+[.)])(?:\s+|$)")
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _FIRST_SENTENCE = re.compile(r"^.+?[.!?…](?=\s|$)", re.DOTALL)
 _CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
-_NO_TASK = "В материалах курса не найдено практическое задание. Добавьте его вручную."
+NO_TASK = "В материалах курса не найдено практическое задание. Добавьте его вручную."
+DEFAULT_TOPIC = "Презентация"
+
+
+def shorten(text: str, limit: int = BULLET_CHARS) -> str:
+    """`text` cut at the last word boundary within `limit` characters with «…» added; a text
+    without a space there is cut hard. The result is at most `limit` characters."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if " " in cut:
+        cut = cut[: cut.rfind(" ")].rstrip()
+    return f"{cut}…"
 
 
 def _bullet(text: str) -> str:
-    """One slide line: list marker and inline code marks removed, cut at a word if too long."""
-    line = _INLINE_CODE.sub(r"\1", _LIST_MARKER.sub("", text.strip()))
-    if len(line) <= BULLET_CHARS:
-        return line
-    cut = line[: BULLET_CHARS - 1]
-    return f"{cut[: cut.rfind(' ')] if ' ' in cut else cut}…"
+    """One slide line: list marker and inline code marks removed, cut if too long; may be ""."""
+    return shorten(_INLINE_CODE.sub(r"\1", _LIST_MARKER.sub("", text.strip())).strip())
 
 
 def _lines(text: str) -> list[str]:
-    return [_bullet(line) for line in text.splitlines() if line.strip()]
+    """The non-blank slide lines of a section text."""
+    return [line for line in map(_bullet, text.splitlines()) if line]
 
 
 def _first_sentence(text: str) -> str:
@@ -256,33 +265,53 @@ def slides_plan(
     base_sections: Sequence[Section],
     context: Sequence[Section],
     points: Sequence[str],
-) -> PresentationPlan:
-    """The deck: everything quoted from the materials except the model's three points."""
+) -> tuple[PresentationPlan, list[Section]]:
+    """The deck and the sections quoted on it, in slide order and each once.
+
+    Everything is quoted from the materials except the model's three points; an empty section
+    falls back to the next rule, so no slide is ever empty.
+    """
+    title = _bullet(topic) or DEFAULT_TOPIC
+    quoted: list[Section] = []
     goals_section = next((s for s in base_sections if "цел" in s.section_title.lower()), None)
     intro = base_sections[0] if base_sections else (context[0] if context else None)
-    if goals_section is not None:
-        goals = _lines(goals_section.text)
+    goals = _lines(goals_section.text) if goals_section is not None else []
+    if goals:
+        quoted.append(goals_section)
+    elif intro is not None and (first := _first_sentence(intro.text)):
+        goals = [first]
+        quoted.append(intro)
     else:
-        goals = [_first_sentence(intro.text)] if intro is not None else []
-    example = next(
-        (found[1] for section in context if (found := _CODE_BLOCK.search(section.text))), None
-    )
+        goals = [_bullet(f"Тема занятия: {title}")]
+    example: str | None = None
+    for section in context:
+        if found := _CODE_BLOCK.search(section.text):
+            example = found[1]
+            quoted.append(section)
+            break
     by_role: dict[str, Section] = {}
     for section in base_sections:
         role = _role(section.section_title)
         if role is not None:
             by_role.setdefault(role, section)
-    practice = _lines(by_role["task"].text) if "task" in by_role else [_NO_TASK]
-    if "format" in by_role:
-        practice.append(_first_sentence(by_role["format"].text))
-    return PresentationPlan(
-        title=_bullet(topic),
+    practice = _lines(by_role["task"].text) if "task" in by_role else []
+    if practice:
+        quoted.append(by_role["task"])
+    else:
+        practice = [NO_TASK]
+    if "format" in by_role and (first := _first_sentence(by_role["format"].text)):
+        practice.append(first)
+        quoted.append(by_role["format"])
+    deck = PresentationPlan(
+        title=title,
         subtitle=_bullet(f"{course_title}, группа {group}" if group else course_title),
         goals=goals,
         explanation=list(points),
         example=example,
         practice=practice,
     )
+    unique = list({section.anchor: section for section in quoted}.values())
+    return deck, unique
 
 
 class LineEdit(BaseModel):
