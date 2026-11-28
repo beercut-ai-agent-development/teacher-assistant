@@ -2,9 +2,10 @@ import sqlite3
 
 from fastapi.testclient import TestClient
 
+from app.agent.fallback import FallbackLLM
 from app.api.main import create_app
 from app.config import Settings
-from app.llm.client import LLMError
+from app.llm.client import GatewayLLM, LLMError
 from tests.helpers import chat, lesson_fields, login, plan, said
 
 S3_TEXT = "Подготовь план занятия и задание по JOIN для ИС-21"
@@ -191,3 +192,21 @@ def test_fallback_setting_answers_when_the_gateway_fails(api):
     assert reply["status"] == "ok" and reply["offline"] is True
     assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
     assert len(llm.calls) == 1
+
+
+def test_fallback_gateway_gets_one_attempt(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        db_path=tmp_path / "fallback.db",
+        stand_now="2026-12-02T08:00:00+09:00",
+        gigachat_api_key="test-key",
+        llm_max_retries=2,
+        llm_fallback_offline=True,
+    )
+    llm = create_app(settings).state.agent._llm
+    assert isinstance(llm, FallbackLLM) and isinstance(llm._primary, GatewayLLM)
+    assert llm._primary._max_retries == 0  # the stand-in is the retry
+    assert isinstance(
+        create_app(settings.model_copy(update={"llm_fallback_offline": False})).state.agent._llm,
+        GatewayLLM,
+    )

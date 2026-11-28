@@ -4,7 +4,8 @@ import pytest
 
 from app.agent import compose
 from app.agent.drafting import stage_durations
-from app.agent.offline import FallbackLLM, OfflineLLM, offline_plan
+from app.agent.fallback import COOL_DOWN_SECONDS, FallbackLLM
+from app.agent.offline import OfflineLLM, offline_plan
 from app.agent.plan import PlannerContext, TurnPlan, make_plan
 from app.llm.client import ChatMessage, LLMError, ScriptedLLM
 from app.sources.materials import Section
@@ -81,6 +82,23 @@ def words(text):
             "Что сдавать по JOIN в курсе Анализ данных?",
             lambda p: p.course == "Анализ данных" and "join" in p.search.casefold(),
         ),
+        (
+            "Нужна практика по JOIN для ИС-21: план пары и домашка",
+            lambda p: p.make == ["lesson_plan", "assignment"],
+        ),
+        # A question about a draft's kind, or a request to show one, creates nothing.
+        *(
+            (text, lambda p: p.make == [])
+            for text in (
+                "Какое задание по JOIN для ИС-21?",
+                "Что в задании?",
+                "Когда сдавать домашку?",
+                "Что такое объявление?",
+                "Покажи план занятия на завтра",
+                "Есть ли задание по JOIN",
+                "В каком курсе объявление",
+            )
+        ),
     ],
 )
 def test_offline_plan(text, check):
@@ -90,6 +108,17 @@ def test_offline_plan(text, check):
 def test_offline_plan_deadline_without_a_time_is_end_of_day():
     plan = offline_plan("Поставь срок 06.12.2026", COURSES_LINE)
     assert plan.deadline == "06.12.2026 23:59"
+
+
+def test_offline_search_keeps_at_most_eight_words():
+    text = "Какие критерии оценки практики по JOIN INNER LEFT RIGHT FULL CROSS SELF?"
+    assert len(offline_plan(text, COURSES_LINE).search.split()) == 8
+
+
+def test_malformed_stand_time_gives_no_deadline():
+    context = f"Сейчас 31.02.2026 08:00, среда.\n{COURSES_LINE}"
+    plan = offline_plan("Срок сдачи 06.12.2026 в 18:00", context)
+    assert plan.deadline == ""
 
 
 def test_offline_llm_answers_the_planner_with_valid_json():
@@ -176,15 +205,53 @@ SMALL_TALK_MESSAGES = [
 ]
 
 
+class Timer:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def fallback(script):
+    primary = ScriptedLLM(script)
+    timer = Timer()
+    return FallbackLLM(primary, OfflineLLM(), timer=timer), primary, timer
+
+
 @pytest.mark.parametrize("code", ["timeout", "rate_limited", "unavailable", "not_configured"])
 def test_fallback_uses_the_secondary_only_on_transport_errors(code):
-    fallback = FallbackLLM(ScriptedLLM([LLMError(code)]), OfflineLLM())
-    response = fallback.complete(SMALL_TALK_MESSAGES)
+    llm, _, _ = fallback([LLMError(code)])
+    response = llm.complete(SMALL_TALK_MESSAGES)
     assert response.offline is True and response.content
-    online = FallbackLLM(ScriptedLLM([said("Здравствуйте.")]), OfflineLLM())
-    response = online.complete(SMALL_TALK_MESSAGES)
+    llm, _, _ = fallback([said("Здравствуйте.")])
+    response = llm.complete(SMALL_TALK_MESSAGES)
     assert response.offline is False and response.content == "Здравствуйте."
-    broken = FallbackLLM(ScriptedLLM([LLMError("bad_response")]), OfflineLLM())
+
+
+def test_failure_skips_the_primary_for_a_cool_down():
+    llm, primary, timer = fallback([LLMError("timeout"), said("Снова на связи.")])
+    assert llm.complete(SMALL_TALK_MESSAGES).offline is True
+    timer.now += COOL_DOWN_SECONDS - 1
+    assert llm.complete(SMALL_TALK_MESSAGES).offline is True
+    assert len(primary.calls) == 1  # skipped within the cool-down
+    timer.now += 1
+    response = llm.complete(SMALL_TALK_MESSAGES)
+    assert response.offline is False and response.content == "Снова на связи."
+    assert len(primary.calls) == 2
+
+
+def test_success_starts_no_cool_down():
+    llm, primary, _ = fallback([said("Один."), said("Два.")])
+    assert llm.complete(SMALL_TALK_MESSAGES).content == "Один."
+    assert llm.complete(SMALL_TALK_MESSAGES).content == "Два."
+    assert len(primary.calls) == 2
+
+
+def test_bad_response_neither_falls_back_nor_cools_down():
+    llm, primary, _ = fallback([LLMError("bad_response"), said("Ответ.")])
     with pytest.raises(LLMError) as raised:
-        broken.complete(SMALL_TALK_MESSAGES)
+        llm.complete(SMALL_TALK_MESSAGES)
     assert raised.value.code == "bad_response"
+    assert llm.complete(SMALL_TALK_MESSAGES).content == "Ответ."
+    assert len(primary.calls) == 2
