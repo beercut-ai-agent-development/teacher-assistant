@@ -72,6 +72,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Conversations */
+        get: operations["list_conversations_api_conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversations/{conversation_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Messages */
+        get: operations["list_messages_api_conversations__conversation_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/schedule": {
         parameters: {
             query?: never;
@@ -176,6 +210,23 @@ export interface paths {
         patch: operations["patch_draft_api_drafts__draft_id__patch"];
         trace?: never;
     };
+    "/api/drafts/{draft_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Draft Versions */
+        get: operations["list_draft_versions_api_drafts__draft_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/drafts/{draft_id}/preview": {
         parameters: {
             query?: never;
@@ -278,6 +329,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Submissions */
+        get: operations["list_submissions_api_submissions_get"];
+        put?: never;
+        /** Create Submission */
+        post: operations["create_submission_api_submissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Submission */
+        get: operations["get_submission_api_submissions__submission_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Files */
+        get: operations["list_files_api_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download File */
+        get: operations["download_file_api_files__file_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/model/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Usage */
+        get: operations["model_usage_api_model_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/demo/reset": {
         parameters: {
             query?: never;
@@ -302,7 +439,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get Flags */
+        get: operations["get_flags_api_demo_flags_get"];
         put?: never;
         /** Demo Flags */
         post: operations["demo_flags_api_demo_flags_post"];
@@ -346,6 +484,16 @@ export interface components {
             draft_id?: string | null;
             preview?: components["schemas"]["PublicationPreview"] | null;
             publication?: components["schemas"]["Publication"] | null;
+            /**
+             * Offline
+             * @default false
+             */
+            offline: boolean;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["ReplyFile"][];
         };
         /** AnchorsResponse */
         AnchorsResponse: {
@@ -385,12 +533,37 @@ export interface components {
             conversation_id?: string | null;
             /** Text */
             text: string;
+            /**
+             * Presentation Template
+             * @default sage
+             * @enum {string}
+             */
+            presentation_template: "sage" | "midnight";
         };
         /** ConfirmResult */
         ConfirmResult: {
             publication: components["schemas"]["Publication"];
             /** Created */
             created: boolean;
+        };
+        /** ConversationInfo */
+        ConversationInfo: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Title */
+            title: string;
+            /** Messages */
+            messages: number;
+        };
+        /** ConversationsResponse */
+        ConversationsResponse: {
+            /** Conversations */
+            conversations: components["schemas"]["ConversationInfo"][];
         };
         /** CourseInfo */
         CourseInfo: {
@@ -510,10 +683,20 @@ export interface components {
              */
             created_at: string;
         };
+        /** DraftVersionsResponse */
+        DraftVersionsResponse: {
+            /** Versions */
+            versions: components["schemas"]["DraftVersion"][];
+        };
         /** DraftsResponse */
         DraftsResponse: {
             /** Drafts */
             drafts: components["schemas"]["Draft"][];
+        };
+        /** FilesResponse */
+        FilesResponse: {
+            /** Files */
+            files: components["schemas"]["StoredFile"][];
         };
         /** Flags */
         Flags: {
@@ -521,6 +704,8 @@ export interface components {
             schedule_down: boolean;
             /** Materials Down */
             materials_down: boolean;
+            /** Pdf Conflict */
+            pdf_conflict: boolean;
         };
         /** FlagsRequest */
         FlagsRequest: {
@@ -528,6 +713,8 @@ export interface components {
             schedule_down?: boolean | null;
             /** Materials Down */
             materials_down?: boolean | null;
+            /** Pdf Conflict */
+            pdf_conflict?: boolean | null;
         };
         /** FlagsResponse */
         FlagsResponse: {
@@ -590,6 +777,26 @@ export interface components {
             teacher: components["schemas"]["TeacherInfo"];
             /** Courses */
             courses: components["schemas"]["CourseInfo"][];
+        };
+        /** MessagesResponse */
+        MessagesResponse: {
+            /** Messages */
+            messages: components["schemas"]["StoredMessage"][];
+        };
+        /** ModelUsageResponse */
+        ModelUsageResponse: {
+            /** Configured */
+            configured: boolean;
+            /** Offline */
+            offline: boolean;
+            /** Used */
+            used: number | null;
+            /** Remaining */
+            remaining: number | null;
+            /** Tokens */
+            tokens: number | null;
+            /** Remaining Tokens */
+            remaining_tokens: number | null;
         };
         /**
          * PreviewStatus
@@ -664,6 +871,22 @@ export interface components {
             /** Total */
             total: number;
         };
+        /**
+         * ReplyFile
+         * @description A file the turn generated; `url` downloads it.
+         */
+        ReplyFile: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Size */
+            size: number;
+            /** Url */
+            url: string;
+        };
         /** Section */
         Section: {
             /** Anchor */
@@ -690,6 +913,74 @@ export interface components {
         StatusResponse: {
             /** Status */
             status: string;
+        };
+        /** StoredFile */
+        StoredFile: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Size */
+            size: number;
+            /** Course Id */
+            course_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** StoredMessage */
+        StoredMessage: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** Submission */
+        Submission: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Text */
+            text: string;
+        };
+        /** SubmissionInfo */
+        SubmissionInfo: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** SubmissionsResponse */
+        SubmissionsResponse: {
+            /** Submissions */
+            submissions: components["schemas"]["SubmissionInfo"][];
         };
         /** TeacherInfo */
         TeacherInfo: {
@@ -829,6 +1120,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_conversations_api_conversations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationsResponse"];
+                };
+            };
+        };
+    };
+    list_messages_api_conversations__conversation_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagesResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1091,6 +1433,37 @@ export interface operations {
             };
         };
     };
+    list_draft_versions_api_drafts__draft_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftVersionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     prepare_preview_api_drafts__draft_id__preview_post: {
         parameters: {
             query?: never;
@@ -1277,6 +1650,148 @@ export interface operations {
             };
         };
     };
+    list_submissions_api_submissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionsResponse"];
+                };
+            };
+        };
+    };
+    create_submission_api_submissions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionInfo"];
+                };
+            };
+        };
+    };
+    get_submission_api_submissions__submission_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Submission"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_files_api_files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesResponse"];
+                };
+            };
+        };
+    };
+    download_file_api_files__file_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_usage_api_model_usage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelUsageResponse"];
+                };
+            };
+        };
+    };
     demo_reset_api_demo_reset_post: {
         parameters: {
             query?: never;
@@ -1293,6 +1808,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusResponse"];
+                };
+            };
+        };
+    };
+    get_flags_api_demo_flags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagsResponse"];
                 };
             };
         };

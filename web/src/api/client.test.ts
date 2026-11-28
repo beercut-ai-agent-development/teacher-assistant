@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, setUnauthorizedHandler, tokenStore } from './client'
+import { api, ApiError, safeFilename, setUnauthorizedHandler, tokenStore } from './client'
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
@@ -86,8 +86,9 @@ describe('api client', () => {
 
     const error = await api.get('/api/me').catch((e: unknown) => e)
 
-    expect(error).toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(error).toMatchObject({ status: 401, code: 'unauthorized', isFromServer: true })
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(onUnauthorized).toHaveBeenCalledWith('expired')
   })
 
   it('does not sign out when a sign-in attempt is refused', async () => {
@@ -136,5 +137,48 @@ describe('api client', () => {
     const { filename } = await api.download('/api/files/f2')
 
     expect(filename).toBe('report.txt')
+  })
+
+  it('turns a 200 with a body that is not JSON into an ApiError', async () => {
+    tokenStore.set('t')
+    mockFetch(new Response('<html>proxy page</html>', { status: 200 }))
+
+    const error = await api.get('/api/me').catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 200, code: 'invalid_response', isFromServer: false })
+  })
+
+  it('marks a connection failure as not coming from the server', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch')))
+
+    const error = await api.get('/api/health').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ status: 0, code: 'network_error', isFromServer: false })
+  })
+
+  it('uses the name from the path, without its query, when filename is empty', async () => {
+    tokenStore.set('t')
+    mockFetch(new Response('x', { status: 200, headers: { 'content-disposition': 'attachment; filename=""' } }))
+
+    const { filename } = await api.download('/api/files/slides-1.pptx?inline=0')
+
+    expect(filename).toBe('slides-1.pptx')
+  })
+
+  it('removes folders and parent references from a downloaded name', async () => {
+    tokenStore.set('t')
+    mockFetch(
+      new Response('x', {
+        status: 200,
+        headers: { 'content-disposition': "attachment; filename*=UTF-8''..%2F..%2Fetc%2Fpasswd" },
+      }),
+    )
+
+    const { filename } = await api.download('/api/files/f3')
+
+    expect(filename).not.toMatch(/[\\/]|\.\./)
+    expect(safeFilename('..\\отчёт.txt')).toBe('_отчёт.txt')
+    expect(safeFilename('')).toBe('file')
   })
 })

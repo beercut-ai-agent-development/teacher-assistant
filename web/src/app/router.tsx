@@ -1,24 +1,35 @@
+import { lazy, Suspense, type ComponentType } from 'react'
 import { Navigate, Outlet, createBrowserRouter, useLocation, type RouteObject } from 'react-router'
 import { LinkProvider } from '@astryxdesign/core/Link'
-import { AuditPage } from '../pages/audit/AuditPage'
-import { ChatPage } from '../pages/chat/ChatPage'
-import { DraftsPage } from '../pages/drafts/DraftsPage'
-import { FilesPage } from '../pages/files/FilesPage'
-import { LoginPage } from '../pages/login/LoginPage'
-import { MaterialsPage } from '../pages/materials/MaterialsPage'
-import { PublicationsPage } from '../pages/publications/PublicationsPage'
-import { SchedulePage } from '../pages/schedule/SchedulePage'
-import { StandPage } from '../pages/stand/StandPage'
-import { SubmissionsPage } from '../pages/submissions/SubmissionsPage'
+import { RouteErrorPage } from './RouteErrorPage'
 import { RouterLink } from './RouterLink'
+import { ScreenLoading } from './ScreenLoading'
 import { useSession } from './session'
 import { Shell } from './shell'
+
+/** Each screen is its own chunk, so the first load carries only the shell and the open screen. */
+function lazyScreen<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
+  return lazy(async () => ({ default: (await load())[name] }))
+}
+
+const LoginPage = lazyScreen(() => import('../pages/login/LoginPage'), 'LoginPage')
+const ChatPage = lazyScreen(() => import('../pages/chat/ChatPage'), 'ChatPage')
+const SchedulePage = lazyScreen(() => import('../pages/schedule/SchedulePage'), 'SchedulePage')
+const DraftsPage = lazyScreen(() => import('../pages/drafts/DraftsPage'), 'DraftsPage')
+const PublicationsPage = lazyScreen(() => import('../pages/publications/PublicationsPage'), 'PublicationsPage')
+const MaterialsPage = lazyScreen(() => import('../pages/materials/MaterialsPage'), 'MaterialsPage')
+const SubmissionsPage = lazyScreen(() => import('../pages/submissions/SubmissionsPage'), 'SubmissionsPage')
+const FilesPage = lazyScreen(() => import('../pages/files/FilesPage'), 'FilesPage')
+const AuditPage = lazyScreen(() => import('../pages/audit/AuditPage'), 'AuditPage')
+const StandPage = lazyScreen(() => import('../pages/stand/StandPage'), 'StandPage')
 
 /** Every Astryx link below navigates through the router. */
 export function RootLayout() {
   return (
     <LinkProvider component={RouterLink}>
-      <Outlet />
+      <Suspense fallback={<ScreenLoading />}>
+        <Outlet />
+      </Suspense>
     </LinkProvider>
   )
 }
@@ -35,24 +46,31 @@ function RequireSession() {
 export const routes: RouteObject[] = [
   {
     element: <RootLayout />,
+    errorElement: <RouteErrorPage />,
     children: [
       { path: '/login', element: <LoginPage /> },
       {
         element: <RequireSession />,
         children: [
-          { path: '/', element: <ChatPage /> },
-          { path: '/c/:id', element: <ChatPage /> },
-          { path: '/schedule', element: <SchedulePage /> },
-          { path: '/drafts', element: <DraftsPage /> },
-          { path: '/drafts/:id', element: <DraftsPage /> },
-          { path: '/publications', element: <PublicationsPage /> },
-          { path: '/materials', element: <MaterialsPage /> },
-          { path: '/materials/:course/:slug', element: <MaterialsPage /> },
-          { path: '/submissions', element: <SubmissionsPage /> },
-          { path: '/files', element: <FilesPage /> },
-          { path: '/audit', element: <AuditPage /> },
-          { path: '/stand', element: <StandPage /> },
-          { path: '*', element: <Navigate to="/" replace /> },
+          {
+            // A failing screen keeps the shell around its error message.
+            errorElement: <RouteErrorPage />,
+            children: [
+              { path: '/', element: <ChatPage /> },
+              { path: '/c/:id', element: <ChatPage /> },
+              { path: '/schedule', element: <SchedulePage /> },
+              { path: '/drafts', element: <DraftsPage /> },
+              { path: '/drafts/:id', element: <DraftsPage /> },
+              { path: '/publications', element: <PublicationsPage /> },
+              { path: '/materials', element: <MaterialsPage /> },
+              { path: '/materials/:course/:slug', element: <MaterialsPage /> },
+              { path: '/submissions', element: <SubmissionsPage /> },
+              { path: '/files', element: <FilesPage /> },
+              { path: '/audit', element: <AuditPage /> },
+              { path: '/stand', element: <StandPage /> },
+              { path: '*', element: <Navigate to="/" replace /> },
+            ],
+          },
         ],
       },
     ],
