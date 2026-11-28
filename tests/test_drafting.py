@@ -529,3 +529,42 @@ def test_chosen_format_section_replaces_the_base_one(deps):
         "Источник: Дополнение — Формат сдачи"
     ) in body
     assert "practice4.sql" not in body
+
+
+def _doc_section(slug, document, title, text):
+    return Section(
+        anchor=f"db/{slug}#{title}",
+        course_id="db",
+        document_slug=slug,
+        document_title=document,
+        section_title=title,
+        text=text,
+    )
+
+
+def test_sections_about_different_works_do_not_conflict():
+    theme_3 = _doc_section("p", "Практикум", "Тема 3. Фильтрация", "Что сдавать: CSV-файл.")
+    theme_5 = _doc_section("p", "Практикум", "Тема 5. Отчёт", "Что сдавать: отчёт в PDF.")
+    assert drafting.format_conflict([theme_3, theme_5]) is None
+
+
+def test_a_numbered_work_conflicts_with_a_general_rule():
+    practice = _doc_section(
+        "praktika-4", "Практика 4. Соединения таблиц (JOIN)", "Формат сдачи", "Один SQL-файл."
+    )
+    general = _doc_section("rules", "Методичка", "Сдача работ", "Все работы сдаются в PDF.")
+    assert drafting.format_conflict([practice, general]) == (practice, general)
+
+
+def test_the_same_work_named_in_another_case_conflicts():
+    practice = _doc_section("a", "Практика 4", "Формат сдачи", "Один SQL-файл.")
+    addendum = _doc_section("b", "Дополнение к практике 4", "Сдача", "Только PDF.")
+    other = _doc_section("c", "Дополнение к практике 5", "Сдача", "Только PDF.")
+    assert drafting.format_conflict([practice, addendum]) == (practice, addendum)
+    assert drafting.format_conflict([practice, other]) is None
+
+
+def test_a_submission_cue_starts_a_word():
+    practice = _doc_section("a", "Практика 4", "Формат сдачи", "Один SQL-файл.")
+    course = _doc_section("b", "Курс", "Информатика", "Лекции лежат в PDF.")
+    assert drafting.format_conflict([practice, course]) is None

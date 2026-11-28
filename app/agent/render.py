@@ -20,10 +20,11 @@ DEADLINE_NOTICES = {
     "23:59. Проверьте срок.",
     "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
     "Укажите его явно, например: 06.12.2026 18:00.",
-    # No tool reports this code: the turn adds the text itself (spec 3.5).
-    "deadline_earlier": "Срок назван в прошлом сообщении. Повторите его в этом сообщении, "
-    "и я сохраню его.",
 }
+# The turn's own notice: the plan's deadline is named only in an earlier teacher message.
+DEADLINE_EARLIER = (
+    "Срок назван в прошлом сообщении. Повторите его в этом сообщении, и я сохраню его."
+)
 FALLBACK_SECTIONS = 3  # sections shown without the model's retelling
 OFFLINE_NOTE = (
     "Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания"
@@ -246,8 +247,8 @@ def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -
     )
 
 
-def chosen_requirement(number: int) -> str:
-    return f"Действующим вы назвали требование [{number}]."
+def chosen_requirement(title: str) -> str:
+    return f"Действующим вы назвали требование: {title}."
 
 
 def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:
