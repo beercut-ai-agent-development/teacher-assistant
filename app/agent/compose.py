@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.agent.drafting import STAGE_TITLES, DraftEdit, LessonPlanFields
+from app.agent.drafting import STAGE_TITLES, LessonPlanFields, LineEdit
 from app.agent.grounding import stated_dates
 from app.agent.plan import first_json_object
 from app.agent.render import lesson_line
@@ -46,18 +46,18 @@ SUGGESTIONS_SYSTEM = """Ты помогаешь преподавателю ву�
 ANNOUNCEMENT_SYSTEM = """Ты помогаешь преподавателю вуза написать объявление для студентов. Напиши текст объявления по просьбе преподавателя.
 Правила: используй только факты из просьбы преподавателя и из блока data, если он есть. Не добавляй даты, время, аудитории и сроки, которых там нет. 2–5 предложений, обращение к студентам на «вы», без подписи. Верни только текст объявления."""  # noqa: E501
 
-REVISION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Опиши правку одним JSON-объектом без текста вокруг.
+REVISION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — строки текущего текста с номерами. Опиши правку одним JSON-объектом без текста вокруг.
 Поля:
-- find: одна строка текущего текста, которую нужно заменить или удалить, скопированная дословно. Не бери заголовки и строки «Источник».
-- text: новая строка на её место. Пустая строка, если строку нужно удалить.
-Правила: меняй только то, о чём просит преподаватель. Не добавляй даты, сроки и баллы, которых нет в тексте и в просьбе. Не пересказывай остальной текст черновика."""  # noqa: E501
+- line: номер строки, которую нужно заменить или удалить. 0, если нужно дописать новый текст.
+- text: новый текст этой строки целиком, без номера. Пустая строка, если строку нужно удалить.
+Правила: меняй только то, о чём просит преподаватель; остальные слова строки оставь как были. Не добавляй даты, сроки и баллы, которых нет в тексте и в просьбе."""  # noqa: E501
 
 ADDITION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Преподаватель просит что-то в него добавить. Напиши только новый фрагмент: одно-три предложения или короткий список.
 Правила: не повторяй и не пересказывай текст черновика. Не добавляй даты, сроки и баллы, которых нет в просьбе. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
 
 EDIT_REPAIR_PROMPT = (
     "Ответ не соответствует формату. Верни один JSON-объект"
-    " со строковыми полями find и text; хотя бы одно из них непустое."
+    " с полями line (номер строки из блока data или 0) и text."
 )
 
 SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, подготовить публикацию после подтверждения преподавателя.
@@ -82,12 +82,12 @@ LESSON_PLAN_RESPONSE_FORMAT: dict[str, Any] = {
 REVISION_RESPONSE_FORMAT: dict[str, Any] = {
     "type": "json_schema",
     "json_schema": {
-        "name": "draft_edit",
+        "name": "line_edit",
         "strict": True,
         "schema": {
             "type": "object",
-            "properties": {"find": {"type": "string"}, "text": {"type": "string"}},
-            "required": ["find", "text"],
+            "properties": {"line": {"type": "integer"}, "text": {"type": "string"}},
+            "required": ["line", "text"],
             "additionalProperties": False,
         },
     },
@@ -223,31 +223,37 @@ def addition(llm: LLMClient, *, request: str, body: str) -> str:
     return _text(llm, _request(ADDITION_SYSTEM, _edit_request(request, body)), 400)
 
 
-def _parse_edit(content: str) -> DraftEdit | None:
+def _parse_line_edit(content: str, count: int) -> LineEdit | None:
     obj = first_json_object(content)
     if obj is None:
         return None
     try:
-        edit = DraftEdit.model_validate(obj)
+        edit = LineEdit.model_validate(obj)
     except ValidationError:
         return None
-    return edit if edit.find or edit.text else None
+    if not 0 <= edit.line <= count or (edit.line == 0 and not edit.text):
+        return None
+    return edit
 
 
-def revision(llm: LLMClient, *, request: str, body: str, constrained: bool = True) -> DraftEdit:
-    """The teacher's requested change as an edit the server applies, with one repair request."""
-    messages = _request(REVISION_SYSTEM, _edit_request(request, body))
+def revision(
+    llm: LLMClient, *, request: str, lines: Sequence[str], constrained: bool = True
+) -> LineEdit:
+    """Which numbered line to change and its new text; the model never quotes the draft."""
+    numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(lines, start=1))
+    user = f"Просьба преподавателя: {request}\n{wrap_untrusted(numbered)}"
+    messages = _request(REVISION_SYSTEM, user)
     response_format = REVISION_RESPONSE_FORMAT if constrained else None
-    content = llm.complete(messages, max_tokens=600, response_format=response_format).content or ""
-    edit = _parse_edit(content)
+    content = llm.complete(messages, max_tokens=300, response_format=response_format).content or ""
+    edit = _parse_line_edit(content, len(lines))
     if edit is not None:
         return edit
     messages += [
         ChatMessage(role="assistant", content=content),
         ChatMessage(role="user", content=EDIT_REPAIR_PROMPT),
     ]
-    content = llm.complete(messages, max_tokens=600, response_format=response_format).content or ""
-    edit = _parse_edit(content)
+    content = llm.complete(messages, max_tokens=300, response_format=response_format).content or ""
+    edit = _parse_line_edit(content, len(lines))
     if edit is None:
         raise LLMError("bad_response")
     return edit

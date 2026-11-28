@@ -25,7 +25,7 @@ from app.agent.compose import (
     suggestions,
     ungrounded_dates,
 )
-from app.agent.drafting import DraftEdit, LessonPlanFields
+from app.agent.drafting import LessonPlanFields, LineEdit
 from app.agent.render import lesson_line
 from app.llm.client import ChatMessage, LLMError, LLMResponse, ScriptedLLM
 from app.sources.materials import Section
@@ -263,9 +263,6 @@ def test_announcement_request():
     assert_in_order(user, ["Просьба преподавателя:", "<data>", lesson_line(LESSON), "</data>"])
 
 
-EDIT_REPLY = '{"find":"","text":"Файл назовите по фамилии."}'
-
-
 def test_addition_request():
     llm = scripted("  Файл назовите по фамилии.  ")
     fragment = addition(llm, request="Добавь про имя файла", body="Текущий текст черновика.")
@@ -284,43 +281,45 @@ def test_addition_request():
     assert llm.response_formats == [None]
 
 
+LINES = ["Первая", "Вторая"]
+EDIT_REPLY = '{"line": 2, "text": "Новая строка"}'
+
+
 def test_revision_request_and_result():
     llm = scripted(EDIT_REPLY)
-    edit = revision(llm, request="Добавь про имя файла", body="Текущий текст черновика.")
-    assert edit == DraftEdit(find="", text="Файл назовите по фамилии.")
+    edit = revision(llm, request="Замени вторую строку", lines=LINES)
+    assert edit == LineEdit(line=2, text="Новая строка")
     system, user = system_and_user(llm)
     assert system == REVISION_SYSTEM
     assert_in_order(
         user,
         [
-            "Просьба преподавателя: Добавь про имя файла",
-            "<data>",
-            "Текущий текст черновика.",
+            "Просьба преподавателя: Замени вторую строку",
+            "<data>\n1: Первая\n2: Вторая\n",
             "</data>",
         ],
     )
     assert llm.response_formats == [REVISION_RESPONSE_FORMAT]
 
     loose = scripted(EDIT_REPLY)
-    revision(loose, request="Добавь", body="Текст.", constrained=False)
+    revision(loose, request="Замени", lines=LINES, constrained=False)
     assert loose.response_formats == [None]
 
 
-def test_revision_schema_requires_find_and_text():
+def test_revision_schema_requires_line_and_text():
     spec = REVISION_RESPONSE_FORMAT["json_schema"]
     assert REVISION_RESPONSE_FORMAT["type"] == "json_schema"
-    assert spec["name"] == "draft_edit" and spec["strict"] is True
+    assert spec["name"] == "line_edit" and spec["strict"] is True
     schema = spec["schema"]
     assert schema["type"] == "object"
-    assert schema["properties"] == {"find": {"type": "string"}, "text": {"type": "string"}}
-    assert schema["required"] == ["find", "text"]
+    assert schema["properties"] == {"line": {"type": "integer"}, "text": {"type": "string"}}
+    assert schema["required"] == ["line", "text"]
     assert schema["additionalProperties"] is False
 
 
 def test_revision_is_repaired_once():
     llm = scripted("готово", EDIT_REPLY)
-    edit = revision(llm, request="Добавь", body="Текст.")
-    assert edit.text == "Файл назовите по фамилии."
+    assert revision(llm, request="Замени", lines=LINES).line == 2
     first, second = request(llm, 0), request(llm, 1)
     assert second[: len(first)] == first
     assert [(m.role, m.content) for m in second[len(first) :]] == [
@@ -329,11 +328,20 @@ def test_revision_is_repaired_once():
     ]
 
 
-def test_revision_with_both_fields_blank_is_a_failure():
-    blank = '{"find":" ","text":""}'
+def test_revision_line_out_of_range_is_a_failure():
+    bad = '{"line": 5, "text": "x"}'
     with pytest.raises(LLMError) as error:
-        revision(scripted(blank, blank), request="Добавь", body="Текст.")
+        revision(scripted(bad, bad), request="Замени", lines=LINES)
     assert error.value.code == "bad_response"
+
+
+def test_revision_zero_line_needs_text():
+    blank = '{"line": 0, "text": "  "}'
+    with pytest.raises(LLMError) as error:
+        revision(scripted(blank, blank), request="Добавь", lines=LINES)
+    assert error.value.code == "bad_response"
+    added = revision(scripted('{"line": 0, "text": "Ещё строка"}'), request="x", lines=LINES)
+    assert added == LineEdit(line=0, text="Ещё строка")
 
 
 def test_small_talk_request():

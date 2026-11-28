@@ -15,6 +15,7 @@ from app.agent.plan import (
     ground_plan,
     make_plan,
     match_course,
+    replacement_request,
 )
 from app.agent.prompts import CurrentDraft
 from app.clock import TZ
@@ -288,3 +289,19 @@ def test_asks_to_create(text, expected):
 )
 def test_asks_to_add(text, expected):
     assert asks_to_add(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Замени в задании practice4.sql на join4.sql", ("practice4.sql", "join4.sql")),
+        ("Измени текст: замени «два запроса» на «три запроса».", ("два запроса", "три запроса")),
+        ("Поменяй в объявлении аудиторию А-101 на Б-204!", ("аудиторию А-101", "Б-204")),
+        ("Исправь `shop` на `store`", ("shop", "store")),
+        ("Опубликуй", None),
+        ("Замени срок", None),
+        ("Добавь пункт про оформление", None),
+    ],
+)
+def test_replacement_request(text, expected):
+    assert replacement_request(text) == expected

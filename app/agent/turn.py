@@ -13,13 +13,15 @@ from app.agent import compose, render
 from app.agent.deps import AgentDeps
 from app.agent.drafting import (
     MIN_LESSON_MINUTES,
-    DraftEdit,
-    apply_edit,
     assignment_body,
     base_document,
     context_sections,
     find_requirements,
+    insert_addition,
     lesson_plan_body,
+    numbered_lines,
+    replace_line,
+    replace_text,
     stage_durations,
 )
 from app.agent.grounding import asks_deadline, stated_dates
@@ -31,6 +33,7 @@ from app.agent.plan import (
     ground_plan,
     make_plan,
     match_course,
+    replacement_request,
 )
 from app.agent.prompts import CurrentDraft
 from app.agent.reply import (
@@ -689,27 +692,8 @@ class _Turn:
             return
         body: str | None = None
         if self.plan.edit:
-            current_body = draft.current.body
-            try:
-                if asks_to_add(self.question):
-                    fragment = compose.addition(self.llm, request=self.question, body=current_body)
-                    edit = DraftEdit(text=fragment)
-                else:
-                    edit = compose.revision(
-                        self.llm,
-                        request=self.question,
-                        body=current_body,
-                        constrained=self.constrained,
-                    )
-            except LLMError as exc:
-                self._unavailable(exc)
-                return
-            if self._date_guard(edit.text, [current_body], []):
-                return
-            # The server applies the edit, so the rest of the text stays verbatim.
-            body = apply_edit(current_body, edit)
-            if body is None or body == current_body:
-                self.parts.append(render.EDIT_NOT_FOUND)
+            body = self._edited(draft.current.body)
+            if body is None:
                 return
         if body is not None or self.plan.deadline:
             result = self._tool("update_draft", body=body, deadline=self.plan.deadline or None)
@@ -727,3 +711,35 @@ class _Turn:
             )
         if self.plan.publish:
             self._publish()
+
+    def _edited(self, current: str) -> str | None:
+        """The new body of an edit; the server applies it, so the rest stays verbatim.
+
+        None (with the reply part added) when the edit stops the turn.
+        """
+        request = self.question
+        replacement = replacement_request(request)
+        named = None if replacement is None else replace_text(current, *replacement)
+        try:
+            if asks_to_add(request):
+                written = compose.addition(self.llm, request=request, body=current)
+                body: str | None = insert_addition(current, written)
+            elif named is not None:
+                written, body = "", named  # the teacher's own words: no model, no date guard
+            else:
+                edit = compose.revision(
+                    self.llm,
+                    request=request,
+                    lines=numbered_lines(current),
+                    constrained=self.constrained,
+                )
+                written, body = edit.text, replace_line(current, edit.line, edit.text)
+        except LLMError as exc:
+            self._unavailable(exc)
+            return None
+        if self._date_guard(written, [current], []):
+            return None
+        if body is None or body == current:
+            self.parts.append(render.EDIT_NOT_FOUND)
+            return None
+        return body

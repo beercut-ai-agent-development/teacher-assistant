@@ -3,6 +3,7 @@ from datetime import datetime
 
 from app.agent import render
 from app.agent.compose import ADDITION_SYSTEM, ANSWER_SYSTEM, REVISION_SYSTEM, SMALL_TALK_SYSTEM
+from app.agent.drafting import numbered_lines
 from app.agent.orchestrator import DEADLINE_NOTICES, Agent
 from app.agent.reply import TIME_LIMIT_TEXT
 from app.agent.tools import build_registry
@@ -40,8 +41,8 @@ def s3_script():
     ]
 
 
-def edit_reply(find="", text=""):
-    return json.dumps({"find": find, "text": text}, ensure_ascii=False)
+def line_reply(line, text=""):
+    return json.dumps({"line": line, "text": text}, ensure_ascii=False)
 
 
 def steps(reply):
@@ -823,30 +824,49 @@ def test_edit_appends_the_fragment_and_keeps_the_rest_verbatim(deps):
     assert "Файл назовите по фамилии." in reply.text
 
 
-def test_edit_replaces_a_quoted_fragment(deps):
+LINE_BODY = "Условие\nНапишите два запроса.\nДобавьте пояснение.\n\nФормат\nОдин SQL-файл."
+
+
+def test_line_edit_replaces_only_that_line(deps):
     cid = deps.conversations.create(TEACHER)
-    draft = current_draft(deps, cid, body="Напишите два запроса. Добавьте пояснение.\nКонец.")
-    agent, _ = make_agent(
+    draft = current_draft(deps, cid, body=LINE_BODY)
+    number = numbered_lines(LINE_BODY).index("Добавьте пояснение.") + 1
+    agent, llm = make_agent(
         [
             plan(edit=True),
-            said(
-                edit_reply(find="Добавьте пояснение.", text="Добавьте пояснение к каждому запросу.")
-            ),
+            said(line_reply(number, "Добавьте подробное пояснение к каждому запросу.")),
         ]
     )
-    ask(agent, deps, cid, "Уточни, что пояснение нужно к каждому запросу")
+    reply = ask(agent, deps, cid, "Сделай требование к пояснению строже")
+    assert llm.calls[1][0][0].content == REVISION_SYSTEM
     current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
-    assert current.body == "Напишите два запроса. Добавьте пояснение к каждому запросу.\nКонец."
+    assert current.body == LINE_BODY.replace(
+        "Добавьте пояснение.", "Добавьте подробное пояснение к каждому запросу."
+    )
+    assert current.version == 2 and steps(reply) == [("update_draft", "ok")]
 
 
 def test_edit_fragment_not_found_changes_nothing(deps):
+    # A line edit that leaves the line as it was: nothing to change, nothing to publish.
     cid = deps.conversations.create(TEACHER)
-    draft = current_draft(deps, cid, deadline=DEADLINE)
+    draft = current_draft(deps, cid, body=LINE_BODY, deadline=DEADLINE)
     agent, _ = make_agent(
-        [plan(edit=True, publish=True), said(edit_reply(find="Нет такого текста", text="x"))]
+        [plan(edit=True, publish=True), said(line_reply(2, "Напишите два запроса."))]
     )
-    reply = ask(agent, deps, cid, "Замени последний пункт и опубликуй")
+    reply = ask(agent, deps, cid, "Сделай условие понятнее и опубликуй")
     assert reply.text == render.EDIT_NOT_FOUND
+    assert reply.trace == [] and reply.preview is None
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+def test_line_edit_with_an_invented_date_changes_nothing(deps):  # Review Focus 3
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body=LINE_BODY)
+    agent, _ = make_agent(
+        [plan(edit=True, publish=True), said(line_reply(2, "Сдать до 20.12.2026."))]
+    )
+    reply = ask(agent, deps, cid, "Поставь в условие срок и опубликуй")
+    assert reply.text == render.DATE_GUARD_DRAFT.format(dates="20.12.2026")
     assert reply.trace == [] and reply.preview is None
     assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
 
@@ -998,37 +1018,39 @@ def test_addition_is_inserted_by_the_server(deps):
     assert new.body == f"{head}Файл назовите по своей фамилии.\n\n{HEADER}{tail}"
 
 
-def test_replacement_goes_through_revision(deps):
+def test_replacement_named_by_the_teacher_needs_no_model_request(deps):
+    agent, llm = make_agent([*s3_script(), plan(edit=True)])
     cid = deps.conversations.create(TEACHER)
-    draft = current_draft(deps, cid, body="Напишите два запроса.\nКонец.")
-    agent, llm = make_agent(
-        [
-            plan(edit=True),
-            said(edit_reply(find="Напишите два запроса.", text="Напишите три запроса.")),
-            plan(edit=True),
-            said(edit_reply(find="Строки, которой нет в черновике", text="x")),
-        ]
-    )
-    ask(agent, deps, cid, "Замени в задании слово «два» на «три»")
-    assert llm.calls[1][0][0].content == REVISION_SYSTEM
+    made = ask(agent, deps, cid, S3_TEXT)
+    old = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current
+    calls = len(llm.calls)
+    reply = ask(agent, deps, cid, "Замени в задании practice4.sql на join4.sql")
+    assert len(llm.calls) == calls + 1  # the planner only
+    assert steps(reply) == [("update_draft", "ok")]
+    new = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current
+    assert "join4.sql" in new.body and "practice4.sql" not in new.body
+    assert new.body == old.body.replace("practice4.sql", "join4.sql")
+    assert new.version == old.version + 1
+
+
+def test_replacement_of_text_that_is_not_in_the_draft_goes_to_the_model(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body=LINE_BODY)
+    agent, llm = make_agent([plan(edit=True), said(line_reply(0, "Используйте MySQL."))])
+    ask(agent, deps, cid, "Замени в задании слово Postgres на MySQL")
+    system, user = llm.calls[1][0]
+    assert system.content == REVISION_SYSTEM
+    assert "<data>\n1: Условие\n2: Напишите два запроса.\n" in user.content
     current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
-    assert current.body == "Напишите три запроса.\nКонец." and current.version == 2
-    missing = ask(agent, deps, cid, "Замени в задании последнюю строку")
-    assert missing.text == render.EDIT_NOT_FOUND and missing.trace == []
-    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 2
+    assert current.body == f"{LINE_BODY}\n\nИспользуйте MySQL." and current.version == 2
 
 
 def test_edit_that_changes_nothing_creates_no_version(deps):
     cid = deps.conversations.create(TEACHER)
     draft = current_draft(deps, cid, body="Напишите два запроса.")
-    agent, _ = make_agent(
-        [
-            plan(edit=True, publish=True),
-            said(edit_reply(find="Напишите два запроса.", text="Напишите два запроса.")),
-        ]
-    )
-    reply = ask(agent, deps, cid, "Замени формулировку и опубликуй")
-    assert reply.text == render.EDIT_NOT_FOUND
+    agent, llm = make_agent([plan(edit=True, publish=True)])
+    reply = ask(agent, deps, cid, "Замени «два» на «два»")
+    assert reply.text == render.EDIT_NOT_FOUND and len(llm.calls) == 1
     assert reply.trace == [] and reply.preview is None
     assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
 

@@ -131,6 +131,11 @@ _CREATION_CUES = (
 )
 _ADDITION_CUES = ("добав", "допиш", "дополн", "припиш", "впиш", "включи")
 _WORD = re.compile(r"\w+")
+_REPLACEMENT = re.compile(
+    r"(?:замен|поменя|исправ)\w*\s+(?:в\s+(?:задани|текст|объявлени|черновик|план)\w*\s+)?(?P<old>.+?)\s+на\s+(?P<new>.+)",
+    re.IGNORECASE | re.DOTALL,
+)
+_QUOTES = "«»\"'`“”"
 
 _PREVIOUS_LIMIT = 4
 _PREVIOUS_CHARS = 300
@@ -265,3 +270,13 @@ def asks_to_create(text: str) -> bool:
 def asks_to_add(text: str) -> bool:
     """Whether the message asks to add something to the draft: it picks the way of editing."""
     return any(word.startswith(_ADDITION_CUES) for word in _WORD.findall(text.lower()))
+
+
+def replacement_request(text: str) -> tuple[str, str] | None:
+    """(old, new) of a request «замени X на Y» in the teacher's own words, if there is one."""
+    match = _REPLACEMENT.search(text)
+    if match is None:
+        return None
+    old = match["old"].strip().strip(_QUOTES)
+    new = match["new"].strip().rstrip(".!").strip(_QUOTES)
+    return (old, new) if old and new else None

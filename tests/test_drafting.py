@@ -1,7 +1,14 @@
 import pytest
 
 from app.agent import drafting
-from app.agent.drafting import DraftEdit, LessonPlanFields, Requirements, apply_edit
+from app.agent.drafting import (
+    LessonPlanFields,
+    Requirements,
+    insert_addition,
+    numbered_lines,
+    replace_line,
+    replace_text,
+)
 from app.sources.materials import Section
 
 LESSON_1 = {
@@ -219,58 +226,70 @@ def test_context_sections_cut_long_texts():
     assert only.text == "я" * 1200
 
 
-def test_edit_appends_after_an_empty_line():
-    assert apply_edit("А\nБ\n", DraftEdit(text=" В ")) == "А\nБ\n\nВ"
-
-
-def test_edit_replaces_the_first_exact_occurrence():
-    assert apply_edit("x и x", DraftEdit(find="x", text="y")) == "y и x"
-
-
-def test_edit_deletes_a_fragment_and_collapses_empty_lines():
-    assert apply_edit("А\n\nБ\n\nВ", DraftEdit(find="Б", text="")) == "А\n\nВ"
-
-
-def test_edit_finds_a_fragment_despite_whitespace_differences():
-    body = "Максимум — 10 баллов, шкала 6\n+ 4:\n- 6 баллов"
-    edited = apply_edit(body, DraftEdit(find="шкала  6 + 4", text="шкала 5 + 5"))
-    assert edited == "Максимум — 10 баллов, шкала 5 + 5:\n- 6 баллов"
-
-
-def test_edit_of_a_missing_fragment_is_none():
-    assert apply_edit("Текст черновика.", DraftEdit(find="Другой текст", text="x")) is None
-
-
 SUGGESTIONS_HEADER = (
     "Предложения преподавателю (нет в материалах курса, проверьте перед публикацией)"
 )
 
 
-def test_addition_goes_before_the_suggestions_block(deps):
+def test_insert_addition_goes_before_the_suggestions_block(deps):
     body = drafting.assignment_body(_db_requirements(deps), "- Проверьте клиента без заказов.")
-    edited = apply_edit(body, DraftEdit(text="Файл назовите по фамилии."))
+    edited = insert_addition(body, "Файл назовите по фамилии.")
     head, tail = body.split(SUGGESTIONS_HEADER)
     assert edited == f"{head}Файл назовите по фамилии.\n\n{SUGGESTIONS_HEADER}{tail}"
 
 
-def test_addition_is_appended_when_there_are_no_suggestions(deps):
+def test_insert_addition_is_appended_when_there_are_no_suggestions(deps):
     body = drafting.assignment_body(_db_requirements(deps), None)
-    edited = apply_edit(body, DraftEdit(text="Файл назовите по фамилии."))
-    assert edited == f"{body}\n\nФайл назовите по фамилии."
+    assert insert_addition(body, "Файл назовите по фамилии.") == (
+        f"{body}\n\nФайл назовите по фамилии."
+    )
+    assert insert_addition("А\nБ\n", "В") == "А\nБ\n\nВ"
 
 
-CRITERIA_BODY = "Критерии и шкала\nМаксимум — 10 баллов.\nИсточник: Практика 4 — Критерии и шкала"
+def test_replace_text_changes_every_exact_occurrence():
+    assert replace_text("x и x\nи x", "x", "y") == "y и y\nи y"
 
 
-def test_edit_replaces_the_closest_line_when_the_quote_has_a_typo():
-    edit = DraftEdit(find="Источник: Практика 4 — Критрии и шкала", text="Источник: методичка")
-    assert apply_edit(CRITERIA_BODY, edit) == (
-        "Критерии и шкала\nМаксимум — 10 баллов.\nИсточник: методичка"
+def test_replace_text_tolerates_whitespace_differences():
+    body = "Максимум — 10 баллов, шкала 6\n+ 4:\n- 6 баллов"
+    assert replace_text(body, "шкала  6 + 4", "шкала 5 + 5") == (
+        "Максимум — 10 баллов, шкала 5 + 5:\n- 6 баллов"
     )
 
 
-def test_closest_line_is_not_used_for_a_multi_line_or_distant_quote():
-    multi = DraftEdit(find="Критрии и шкала\nМаксимум — 10 балов.", text="x")
-    distant = DraftEdit(find="Совсем другая строка про форматы", text="x")
-    assert apply_edit(CRITERIA_BODY, multi) is None
-    assert apply_edit(CRITERIA_BODY, distant) is None
+def test_replace_text_of_a_missing_fragment_is_none():
+    assert replace_text("Текст черновика.", "Другой текст", "x") is None
+
+
+BODY = "Условие\nСделайте два запроса.  \n\nФормат\nСделайте два запроса.\n"
+
+
+def test_numbered_lines_skip_empty_lines():
+    assert numbered_lines(BODY) == [
+        "Условие",
+        "Сделайте два запроса.",
+        "Формат",
+        "Сделайте два запроса.",
+    ]
+
+
+def test_replace_line_replaces_exactly_that_line():
+    assert replace_line(BODY, 4, "Сделайте три запроса.") == (
+        "Условие\nСделайте два запроса.  \n\nФормат\nСделайте три запроса."
+    )
+
+
+def test_replace_line_with_empty_text_deletes_the_line():
+    assert replace_line("А\n\nБ\n\nВ", 2, "") == "А\n\nВ"
+
+
+def test_replace_line_zero_adds_the_text():
+    assert replace_line(BODY, 0, "Файл назовите по фамилии.") == insert_addition(
+        BODY, "Файл назовите по фамилии."
+    )
+
+
+def test_replace_line_out_of_range_is_none():
+    assert replace_line(BODY, 0, "") is None
+    assert replace_line(BODY, -1, "x") is None
+    assert replace_line(BODY, len(numbered_lines(BODY)) + 1, "x") is None
