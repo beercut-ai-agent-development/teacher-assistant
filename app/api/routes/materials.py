@@ -1,4 +1,8 @@
-"""Course materials: list, read, create or replace, and the source viewer."""
+"""Course materials: list, read, create or replace, and the source viewer.
+
+While the demo outage switch is on, every route answers 503 `source_unavailable`, as the
+agent's search does; the stand's own routes (`/api/demo/*`) still change the materials.
+"""
 
 from fastapi import APIRouter
 
@@ -14,6 +18,7 @@ DEFAULT_KIND = "note"
 
 @router.get("/materials")
 def list_materials(deps: Deps, teacher_id: TeacherId) -> DocumentsResponse:
+    deps.materials.require_available()
     course_ids = deps.access.accessible_course_ids(teacher_id)
     return DocumentsResponse(documents=deps.materials.list_documents(course_ids))
 
@@ -21,6 +26,7 @@ def list_materials(deps: Deps, teacher_id: TeacherId) -> DocumentsResponse:
 @router.get("/materials/{course_id}/{slug}")
 def read_material(course_id: str, slug: str, deps: Deps, teacher_id: TeacherId) -> DocumentContent:
     deps.access.require_course(teacher_id, course_id)
+    deps.materials.require_available()
     row = deps.conn.execute(
         "SELECT course_id, slug, title, kind, markdown FROM documents"
         " WHERE course_id = ? AND slug = ?",
@@ -36,6 +42,7 @@ def put_material(
     course_id: str, slug: str, body: DocumentPut, deps: Deps, teacher_id: TeacherId
 ) -> AnchorsResponse:
     deps.access.require_course(teacher_id, course_id)
+    deps.materials.require_available()
     existing = deps.conn.execute(
         "SELECT title, kind FROM documents WHERE course_id = ? AND slug = ?", (course_id, slug)
     ).fetchone()

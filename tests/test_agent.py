@@ -1244,6 +1244,33 @@ def test_offline_turn_is_marked_and_explained(deps):
     assert [s.anchor for s in reply.sources] == ["da/praktikum#tema-4-sql-join"]
 
 
+def test_an_offline_edit_it_cannot_apply_changes_nothing(deps):  # wave 6
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "Убери вторую строку из задания")
+    assert render.EDIT_NEEDS_MODEL in reply.text and reply.offline is True
+    assert "update_draft" not in [s.tool for s in reply.trace]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert (current.version, current.body) == (1, "Два запроса")
+
+
+def test_an_offline_addition_adds_the_fragment_only(deps):  # wave 6
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "Измени задание, добавь пункт про NULL")
+    assert steps(reply) == [("update_draft", "ok")]
+    body = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.body
+    assert body == "Два запроса\n\nПункт про NULL"
+
+
+def test_an_offline_announcement_without_a_colon_asks_what_to_announce(deps):  # wave 6
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(offline_agent(), deps, cid, "Напиши объявление для ИС-21 о переносе занятия")
+    assert render.ANNOUNCEMENT_NEEDS_TEXT in reply.text
+    assert "о переносе занятия" not in reply.text.replace(render.ANNOUNCEMENT_NEEDS_TEXT, "")
+    assert drafts_of(deps) == [] and "save_draft" not in [s.tool for s in reply.trace]
+
+
 def test_schedule_turn_offline_has_the_note_too(deps):
     reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
     assert reply.status == "ok" and reply.offline is True
@@ -1320,11 +1347,12 @@ def test_slides_from_course_materials(deps):  # S9
     ]
     goals = deps.materials.get_section("db/praktika-4#celi").text
     assert slide_texts(slides[1]) == [line.removeprefix("- ") for line in goals.splitlines()]
-    explanation = slide_texts(slides[2])
-    assert explanation[:3] == POINTS
+    assert slide_texts(slides[2]) == POINTS
     lecture = deps.materials.get_section("db/lekciya-4#inner-join").text
     first_block = lecture.split("```sql\n", 1)[1].split("\n```", 1)[0]
-    assert explanation[3:] == first_block.splitlines()
+    # The example is its own text box under the points.
+    (example,) = [s for s in slides[2].shapes if s.has_text_frame and not s.is_placeholder]
+    assert [p.text for p in example.text_frame.paragraphs] == first_block.splitlines()
     assert slide_texts(slides[3])[0] == "Напишите два запроса к базе shop:"
     sources = slide_texts(slides[4])
     assert any("Практика 4" in title for title in sources)
@@ -1371,6 +1399,34 @@ def test_slides_failure_leaves_the_assignment_unmade(deps):
     agent, _ = make_agent([s9_plan(make=["slides", "assignment"]), LLMError("timeout")])
     reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
     assert reply.status == "llm_unavailable" and drafts_of(deps) == [] and files_of(deps) == []
+
+
+def test_a_lecture_naming_formats_does_not_stop_a_plan_and_an_assignment(deps):  # wave 8
+    markdown = deps.materials.get_markdown("db", "lekciya-4") + (
+        "\n## Материалы лекции по JOIN\n\n"
+        "Слайды лекции выложены в формате PDF, примеры JOIN в формате CSV.\n"
+    )
+    deps.materials.upsert_document(
+        course_id="db",
+        slug="lekciya-4",
+        title="Лекция 4. Соединения таблиц",
+        kind="lecture",
+        markdown=markdown,
+    )
+    script = s3_script()
+    script[0] = plan(
+        schedule="next",
+        search="JOIN практика задание слайды лекции",
+        course="Базы данных",
+        group="ИС-21",
+        make=["lesson_plan", "assignment"],
+    )
+    agent, _ = make_agent(script)
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S3_TEXT)
+    (search,) = [s for s in reply.trace if s.tool == "search_course"]
+    assert "db/lekciya-4#materialy-lekcii-po-join" in [ref.anchor for ref in search.sources]
+    assert "два разных требования" not in reply.text
+    assert [kind for _, kind in drafts_of(deps)] == ["lesson_plan", "assignment"]
 
 
 def test_slides_are_not_a_draft_and_nothing_is_published(deps):
@@ -1615,6 +1671,68 @@ def test_course_clarification_keeps_the_review(deps):
     assert finished.review.points == 3
 
 
+def test_a_materials_outage_keeps_the_pending_review(deps):  # wave 2
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    pending = deps.conversations.get_state(cid)["pending_submission_id"]
+    set_demo_flag(deps.conn, "materials_down", True)
+    agent, _ = make_agent([plan(search="Практика 4", course="Базы данных")])
+    down = ask(agent, deps, cid, "Практика 4, базы данных")
+    assert down.text == render.MATERIALS_UNAVAILABLE and down.review is None
+    assert steps(down) == [("search_course", "unavailable")]
+    assert deps.conversations.get_state(cid)["pending_submission_id"] == pending
+    set_demo_flag(deps.conn, "materials_down", False)
+    agent, _ = make_agent([plan(search="Практика 4", course="Базы данных"), said(COMMENT)])
+    finished = ask(agent, deps, cid, "Практика 4, базы данных")
+    assert finished.review.submission_id == pending and finished.review.points == 3
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+
+
+def test_a_pending_review_is_released_after_two_kept_continuations(deps):  # fix 1
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    first = ask(agent, deps, cid, "Это работа по JOIN")
+    assert first.text == render.clarify_course(COURSES)
+    assert deps.conversations.get_state(cid)["pending_submission_tries"] == 1
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    second = ask(agent, deps, cid, "Что такое LEFT JOIN?")
+    assert second.text.endswith(render.REVIEW_RELEASED) and second.review is None
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+    agent, _ = make_agent([plan(), said("Пожалуйста!")])
+    third = ask(agent, deps, cid, "спасибо")
+    assert third.text == "Пожалуйста!" and third.review is None
+    assert [s.tool for s in third.trace] == []
+
+
+def test_a_new_work_starts_its_own_count(deps):  # fix 1
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    ask(agent, deps, cid, "Это работа по JOIN")
+    review_turn(deps, [plan()], text="Проверь работу", cid=cid)
+    assert "pending_submission_tries" not in deps.conversations.get_state(cid)
+
+
+def test_a_course_question_during_a_pending_review_keeps_it(deps):  # wave 2
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    pending = deps.conversations.get_state(cid)["pending_submission_id"]
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    asked = ask(agent, deps, cid, "Это работа по JOIN")
+    assert asked.text == render.clarify_course(COURSES)
+    assert deps.conversations.get_state(cid)["pending_submission_id"] == pending
+    agent, _ = make_agent([said(COMMENT)])
+    finished = ask(agent, deps, cid, "Базы данных")
+    assert finished.review.submission_id == pending and finished.review.points == 3
+
+
+def test_an_assignment_not_found_uses_up_the_pending_review(deps):  # wave 2
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="история искусств"), said("Не нашёл.")])
+    reply = ask(agent, deps, cid, "Это по истории искусств")
+    assert reply.review is None
+    assert "pending_submission_id" not in deps.conversations.get_state(cid)
+
+
 def test_an_unrelated_turn_drops_the_pending_review(deps):
     _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
     agent, _ = make_agent([plan(schedule="today")])
@@ -1725,6 +1843,14 @@ CONFLICT_TEXT = (
     "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу."
 )
 PDF_ANSWER = "Работа сдаётся одним PDF-файлом [2]."
+CONFLICT_TEXT_PDF_FIRST = (
+    "В материалах курса два разных требования к формату сдачи:\n"
+    "[1] Дополнение к практике 4 — Дополнение к практике 4. Формат сдачи:"
+    " Сдайте практику 4 одним PDF-файлом practice4.pdf.\n"
+    "[2] Практика 4. Соединения таблиц (JOIN) — Формат сдачи:"
+    " Один SQL-файл practice4.sql с двумя запросами.\n"
+    "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу."
+)
 
 
 @pytest.fixture
@@ -1911,9 +2037,37 @@ def test_a_choice_holds_only_for_its_pair(deps, pdf_conflict):  # E3
     agent, llm = make_agent([assignment_plan()])
     reply = ask(agent, deps, cid, E3_ASSIGNMENT)
     assert reply.text.startswith("В материалах курса два разных требования к формату сдачи:")
-    assert "ZIP" in reply.text and drafts_of(deps) == []
+    assert drafts_of(deps) == []
+    # The rejected SQL section is never shown again: the new ZIP one is compared with PDF.
+    assert "ZIP" in reply.text and "PDF-файлом" in reply.text and SQL_TEXT not in reply.text
     pending = deps.conversations.get_state(cid)["pending_plan"]
-    assert any("praktika-4-zip" in anchor for anchor in pending["conflict"])
+    assert pending["conflict"][0] == PDF_FORMAT and "praktika-4-zip" in pending["conflict"][1]
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+
+
+ADDENDUM_QUERY = "дополнение"
+
+
+@pytest.mark.parametrize(
+    ("make", "trace"),
+    [
+        (["assignment"], ["search_course"]),
+        (["lesson_plan"], ["get_schedule", "search_course"]),
+        (["slides"], ["get_schedule", "search_course"]),
+        (["lesson_plan", "assignment"], ["get_schedule", "search_course"]),
+    ],
+)
+def test_a_hit_without_a_task_document_is_settled_too(deps, pdf_conflict, make, trace):
+    hits = deps.materials.search(course_ids=["db"], query=ADDENDUM_QUERY)
+    assert [hit.anchor for hit in hits] == [PDF_FORMAT]  # no task document among the hits
+    agent, llm = make_agent([plan(search=ADDENDUM_QUERY, group="ИС-21", make=make)])
+    reply = ask(
+        agent, deps, deps.conversations.create(TEACHER), "Подготовь по дополнению для ИС-21"
+    )
+    assert reply.text == CONFLICT_TEXT_PDF_FIRST
+    assert sorted(s.anchor for s in reply.sources) == sorted([SQL_FORMAT, PDF_FORMAT])
+    assert len(llm.calls) == 1 and drafts_of(deps) == [] and reply.files == []
+    assert [s.tool for s in reply.trace] == trace
 
 
 def test_a_course_question_then_a_conflict_question(deps, pdf_conflict):  # S2 then E3

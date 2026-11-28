@@ -261,6 +261,20 @@ def _lines(text: str) -> list[str]:
     return [line for line in map(_bullet, text.splitlines()) if line]
 
 
+def _items(text: str) -> list[str]:
+    """The slide lines of a section text; a list item keeps the mark «- », so the deck can show
+    the items under a line ending with «:» as second-level bullets."""
+    lines = []
+    for raw in text.splitlines():
+        if not _LIST_MARKER.match(raw.strip()):
+            line = _bullet(raw)
+        elif line := shorten(_bullet(raw), BULLET_CHARS - 2):
+            line = f"- {line}"
+        if line:
+            lines.append(line)
+    return lines
+
+
 def first_sentence(text: str) -> str:
     """The first sentence as one line, list marker and inline code marks removed."""
     text = " ".join(text.split())
@@ -305,7 +319,7 @@ def slides_plan(
     by_role = _by_role(base_sections)
     if format_override is not None:
         by_role["format"] = format_override
-    practice = _lines(by_role["task"].text) if "task" in by_role else []
+    practice = _items(by_role["task"].text) if "task" in by_role else []
     if practice:
         quoted.append(by_role["task"])
     else:
@@ -343,7 +357,15 @@ def submission_formats(text: str) -> set[str]:
     return {name for name, marker in _FORMAT_MARKERS if marker.search(text)}
 
 
-_SUBMISSION_CUE = re.compile(r"(?<!\w)(?:сда|формат)", re.IGNORECASE)
+# A word about handing a work in, at the start of a word: «сдача», «присылайте», «загрузите»,
+# «отправьте», «принимаются», «оформляется». «Формат» alone is not one: a lecture's slides «в
+# формате PDF» are no submission. The limit: «Файл должен быть в формате PDF» is not seen either.
+_SUBMISSION_CUE = re.compile(
+    r"(?<!\w)(?:сда|присла|присыла|загруз|загруж|отправ|принима|оформл)", re.IGNORECASE
+)
+# Sentences end with «.», «!», «?» or «…» before a space, or at a line break; «practice4.sql»
+# stays whole.
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?…])\s+|\n+")
 # A numbered work: «практика 4», «практике 4», «тема 3», «лабораторная 2», «задание 1».
 _WORK_REFERENCE = re.compile(
     r"(?<!\w)(практик|тем|лабораторн|задани)\w*\s+(\d+)(?!\d)", re.IGNORECASE
@@ -351,10 +373,16 @@ _WORK_REFERENCE = re.compile(
 
 
 def names_submission_format(section: Section | SectionHit) -> bool:
-    """Whether the section speaks about submission (a word starting with «сда» or «формат» in
-    its title or text) and names a file format."""
-    about = any(_SUBMISSION_CUE.search(part) for part in (section.section_title, section.text))
-    return about and bool(submission_formats(section.text))
+    """Whether the section names a file format and speaks about submission: its title has a
+    submission word («Формат сдачи»), or so does a sentence that names the format."""
+    if not submission_formats(section.text):
+        return False
+    if _SUBMISSION_CUE.search(section.section_title):
+        return True
+    return any(
+        _SUBMISSION_CUE.search(sentence) and submission_formats(sentence)
+        for sentence in _SENTENCE_BREAK.split(section.text)
+    )
 
 
 def _works(section: Section | SectionHit) -> set[tuple[str, str]]:
