@@ -135,9 +135,9 @@ and the sources «Задание» and «Критерии и шкала». `Agen
 
 ### D5. Conflicting requirements (E3)
 
-`drafting.format_conflict(sections) -> tuple[Section, Section] | None`: two sections of one course that both speak about submission (title or text contains `сда` or `формат`) and name different file formats. Formats are detected by a small lexicon: `SQL-файл` or `.sql` → sql, `PDF` or `.pdf` → pdf, `CSV` or `.csv` → csv, `DOCX` or `.docx` → docx, `ZIP` or `.zip` → zip.
+`drafting.format_conflict(sections) -> tuple[Section, Section] | None`: two sections of one course that both speak about submission (a word of the title or text starts with `сда` or `формат`), name different file formats, and can be about the same work. Formats are detected by a small lexicon: `SQL-файл` or `.sql` → sql, `PDF` or `.pdf` → pdf, `CSV` or `.csv` → csv, `DOCX` or `.docx` → docx, `ZIP` or `.zip` → zip. «The same work»: numbered references (практика 4, практики 4, тема 3, лабораторная 2, задание 1 — the noun in any case form, then the number) are read from the document title, the section title and the section's first sentence; if both sections have references and share none, they are not a conflict; if either has none, different formats are a conflict.
 
-- Answer branch: when the hits contain a conflict, the turn makes no model request and ends with `render.format_conflict(first, second)` and both sources:
+The conflict is looked up by the server, not left to the search. Whenever a section that speaks about submission and names a format takes part in a turn — among the hits of an answer, or as the format section of the base document in a lesson plan, an assignment, slides or a review — the server runs one more local search in that section's course (`формат сдачи ` + the document title) and checks that section against the results. A found pair with no stored choice ends the turn with `render.format_conflict(first, second)`, both sources, no model request, and nothing created:
 
 ```text
 В материалах курса два разных требования к формату сдачи:
@@ -146,8 +146,9 @@ and the sources «Задание» and «Критерии и шкала». `Agen
 Какое считать действующим? Ответьте «первое» или «второе», и я продолжу.
 ```
 
-- Creation of an assignment and a review: besides the hits, the server runs one more local search (`формат сдачи ` + base document title, same course) and checks the conflict between its results and the base document's format section; a conflict ends the turn with the same text and creates nothing.
-- The question is a pending clarification: `pending_plan` gains `"conflict": [anchor1, anchor2]`. A reply that names a side — первое / второе, первый / второй, `1` / `2`, `[1]` / `[2]`, or the format word itself (PDF, SQL…) when it belongs to exactly one side — stores the chosen anchor in the conversation state (`format_choices`: a map from the sorted anchor pair to the chosen anchor) and resumes the plan. A stored choice suppresses the question for that pair in later turns; the chosen section is used as the format section of an assignment, and the answer branch states `Действующим вы назвали требование [n].` before the model's answer. Any other reply clears the pending question and is planned normally.
+The question is a pending clarification: `pending_plan` gains `"conflict": [anchor1, anchor2]`. A reply that names a side — первое / второе, первый / второй, первая / вторая, `1` / `2`, `[1]` / `[2]`, or the format word itself (PDF, SQL…) when it belongs to exactly one side — stores the chosen anchor in the conversation state (`format_choices`, keyed by the sorted anchor pair) and resumes the plan. Any other reply clears the pending question and is planned normally.
+
+A stored choice suppresses the question for that pair in later turns of the conversation. The rejected section is then left out of everything the model gets and of the sources; the chosen section is the format section of an assignment and of slides; an answer starts with the server's line `Действующим вы назвали требование: {title of the chosen section}.` before the model's answer.
 
 ### D6. Scenario protocol
 
