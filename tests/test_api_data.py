@@ -1,4 +1,4 @@
-from tests.helpers import call, chat, draft_args, final, login
+from tests.helpers import create_draft, login
 
 KRITERII = "db/praktika-4#kriterii-i-shkala"
 
@@ -51,14 +51,9 @@ def test_source_viewer_returns_section_and_404_for_unknown_anchor(api):  # Revie
 
 
 def test_renamed_heading_breaks_anchor_but_not_the_draft(api):
-    client, _ = api(
-        [
-            call("save_draft", **draft_args(source_anchors=["db/metodichka#sroki"])),
-            final("Черновик сохранён."),
-        ]
-    )
+    client, _ = api()
     headers = login(client)
-    draft_id = chat(client, headers, "Подготовь задание по практике 4 для ИС-21")["draft_id"]
+    draft_id = create_draft(client, source_anchors=["db/metodichka#sroki"])
     doc = client.get("/api/materials/db/metodichka", headers=headers).json()
     renamed = doc["markdown"].replace("## Сроки\n", "## Сроки сдачи\n")
     r = client.put("/api/materials/db/metodichka", json={"markdown": renamed}, headers=headers)
@@ -132,16 +127,13 @@ def test_guest_cannot_read_or_edit_other_course(api):
 
 
 def test_demo_reset_clears_state_and_sessions(api):
-    client, _ = api(
-        [
-            call("save_draft", **draft_args(deadline="06.12.2026 18:00")),
-            final("Черновик сохранён."),
-        ]
-    )
+    client, _ = api()
     headers = login(client)
-    draft_id = chat(client, headers, "Срок 06.12.2026 18:00, задание по практике 4 для ИС-21")[
-        "draft_id"
-    ]
+    draft_id = create_draft(
+        client,
+        text="Срок 06.12.2026 18:00, задание по практике 4 для ИС-21",
+        deadline="06.12.2026 18:00",
+    )
     preview = client.post(f"/api/drafts/{draft_id}/preview", headers=headers).json()
     client.post(f"/api/previews/{preview['id']}/confirm", headers=headers)
     client.post("/api/demo/flags", json={"schedule_down": True}, headers=headers)

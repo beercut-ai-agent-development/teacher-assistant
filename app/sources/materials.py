@@ -24,6 +24,13 @@ class SourceRef(BaseModel):
     title: str
 
 
+def _source_title(section: "Section | SectionHit") -> str:
+    """«Document — Section»; an intro section titled as its document is the document alone."""
+    if section.section_title == section.document_title:
+        return section.document_title
+    return f"{section.document_title} — {section.section_title}"
+
+
 class Section(BaseModel):
     anchor: str
     course_id: str
@@ -33,7 +40,7 @@ class Section(BaseModel):
     text: str
 
     def ref(self) -> SourceRef:
-        return SourceRef(anchor=self.anchor, title=f"{self.document_title} — {self.section_title}")
+        return SourceRef(anchor=self.anchor, title=_source_title(self))
 
 
 class SectionHit(BaseModel):
@@ -45,7 +52,7 @@ class SectionHit(BaseModel):
     score: float
 
     def ref(self) -> SourceRef:
-        return SourceRef(anchor=self.anchor, title=f"{self.document_title} — {self.section_title}")
+        return SourceRef(anchor=self.anchor, title=_source_title(self))
 
 
 class DocumentInfo(BaseModel):
@@ -205,6 +212,18 @@ class MaterialsStore:
             (anchor,),
         ).fetchone()
         return Section(**dict(row)) if row else None
+
+    def document_sections(self, course_id: str, slug: str) -> list[Section]:
+        """Sections of one document in document order; `[]` for an unknown document."""
+        self._require_available()
+        rows = self._conn.execute(
+            "SELECT s.anchor, s.course_id, s.document_slug, d.title AS document_title,"
+            " s.title AS section_title, s.text FROM sections AS s"
+            " JOIN documents AS d ON d.course_id = s.course_id AND d.slug = s.document_slug"
+            " WHERE s.course_id = ? AND s.document_slug = ? ORDER BY s.position",
+            (course_id, slug),
+        ).fetchall()
+        return [Section(**dict(row)) for row in rows]
 
     def _require_available(self) -> None:
         if get_demo_flag(self._conn, "materials_down"):

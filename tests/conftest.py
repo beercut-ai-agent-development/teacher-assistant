@@ -42,7 +42,7 @@ def api(tmp_path):
                 _env_file=None,
                 db_path=tmp_path / "api.db",
                 stand_now="2026-12-02T08:00:00+09:00",
-                **{"llm_tool_mode": "native", **settings},
+                **settings,
             ),
             llm=llm,
         )

@@ -2,24 +2,51 @@
 
 import json
 
+from app.agent.deps import build_deps
 from app.agent.orchestrator import Agent
 from app.agent.tools import ToolContext, build_registry
+from app.db.connection import connect
 from app.ids import new_id
-from app.llm.client import LLMResponse, ScriptedLLM, ToolCall
-from app.llm.toolcalling import NativeToolCalling
+from app.llm.client import LLMResponse, ScriptedLLM
+
+PLAN_DEFAULTS = {
+    "schedule": "none",
+    "search": "",
+    "course": "",
+    "group": "",
+    "make": [],
+    "edit": False,
+    "deadline": "",
+    "publish": False,
+}
+
+LESSON_FIELDS = {
+    "results": "Студенты пишут INNER JOIN; студенты пишут LEFT JOIN.",
+    "intro": "Цели занятия и учебная база shop.",
+    "explain": "Разбор INNER JOIN и LEFT JOIN на таблицах customers и orders.",
+    "practice": "Студенты пишут два запроса к базе shop.",
+    "review": "Сравнение числа строк двух запросов.",
+    "wrapup": "Итоги и домашнее задание по практике 4.",
+    "activity": "Студенты пишут два запроса и получают файл practice4.sql.",
+}
 
 
-def call(name, **arguments):
-    return LLMResponse(tool_calls=[ToolCall(id=new_id("call"), name=name, arguments=arguments)])
+def plan(**fields):
+    """A full turn plan as the model returns it: the given fields over the defaults."""
+    return LLMResponse(content=json.dumps({**PLAN_DEFAULTS, **fields}, ensure_ascii=False))
 
 
-def final(text):
+def said(text):
     return LLMResponse(content=text)
+
+
+def lesson_fields(**over):
+    return LLMResponse(content=json.dumps({**LESSON_FIELDS, **over}, ensure_ascii=False))
 
 
 def make_agent(script, **kw):
     llm = ScriptedLLM(script)
-    return Agent(llm=llm, strategy=NativeToolCalling(), registry=build_registry(), **kw), llm
+    return Agent(llm=llm, registry=build_registry(), **kw), llm
 
 
 def ask(agent, deps, conversation_id, text):
@@ -57,8 +84,28 @@ def draft_args(**over):
     return {**base, **over}
 
 
-def draft_id_from_last_tool_message(messages):
-    return json.loads(messages[-1].content.split("\n")[1])["data"]["draft_id"]
+def create_draft(
+    client, *, teacher_id="teacher-demo", text="Подготовь задание по практике 4 для ИС-21", **over
+):
+    """A draft saved in the app's database through `save_draft`, as the agent saves one."""
+    conn = connect(client.app.state.settings.db_path)
+    try:
+        deps = build_deps(conn, client.app.state.clock)
+        cid = deps.conversations.create(teacher_id)
+        deps.conversations.append(cid, "user", text)
+        context = ToolContext(
+            deps=deps,
+            teacher_id=teacher_id,
+            conversation_id=cid,
+            request_id=new_id("req"),
+            trace_id=new_id("trc"),
+            user_text=text,
+        )
+        result = build_registry().execute(context, "save_draft", draft_args(**over))
+    finally:
+        conn.close()
+    assert result.status == "ok", result.detail_code
+    return result.draft_id
 
 
 def login(client, teacher_id="teacher-demo", **body):
