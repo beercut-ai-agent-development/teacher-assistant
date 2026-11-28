@@ -61,6 +61,18 @@ _ADDITION_VERB = re.compile(
     re.IGNORECASE,
 )
 
+# A fragment to add holds no instruction to the editor and is more than the edited object.
+_INSTRUCTION_VERB = re.compile(
+    r"(?<!\w)(?:добав|дополн|сдела|измени|исправ|убер|удал|замен|перепиш|сократ|уточн|поправ)",
+    re.IGNORECASE,
+)
+_BARE_OBJECT = re.compile(
+    r"(?:(?:в|к|это|этот|эту|этого|мой|моё|мою|наш|наше|нашу|текущ\w*)\s+)?"
+    r"(?:задани|текст|черновик|объявлени|план)\w*",
+    re.IGNORECASE,
+)
+_POLITE_TAIL = re.compile(r"[\s,;:]*(?<!\w)пожалуйста[\s.!?]*$", re.IGNORECASE)
+
 _SCHEDULE_CUES = (
     ("сегодня", "today"),
     ("завтра", "tomorrow"),
@@ -266,9 +278,10 @@ def _addition(user: str) -> str:
     else:
         verb = _ADDITION_VERB.search(request)
         fragment = request[verb.end() :] if verb else ""
-    fragment = fragment.strip(" ,;:-—")
-    if not fragment:
-        raise LLMError("needs_model")
+    fragment = _POLITE_TAIL.sub("", fragment).strip(" ,;:!?-—")
+    words = fragment.split()
+    if len(words) < 2 or _INSTRUCTION_VERB.search(fragment) or _BARE_OBJECT.fullmatch(fragment):
+        raise LLMError("needs_model")  # an instruction, not the text to add
     return _capitalized(fragment)
 
 

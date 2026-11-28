@@ -57,6 +57,9 @@ from app.llm.client import ChatMessage, LLMClient, LLMError, LLMResponse, ToolSp
 from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
 
+# Continuations of a pending review that may keep the work waiting (an outage, a question).
+PENDING_REVIEW_TRIES = 2
+
 
 class _TimeLimit(Exception):
     """The turn budget ran out before a model request."""
@@ -138,7 +141,7 @@ class TurnRunner:
         llm = _BudgetedLLM(
             self._llm, timer=self._timer, started=started, budget=self._turn_budget_seconds
         )
-        turn = _Turn(
+        turn = Turn(
             deps,
             teacher_id,
             reply,
@@ -168,7 +171,7 @@ def _lesson_date(lesson: dict[str, Any]) -> date:
     return datetime.strptime(lesson["date"], "%d.%m.%Y").date()
 
 
-class _Turn:
+class Turn:
     """State of one turn: the plan, the resolved course and group, and the reply parts."""
 
     ctx: ToolContext  # set once the turn knows the text that tools read for intent
@@ -212,7 +215,9 @@ class _Turn:
         pending = state.get("pending_plan")
         if self.submission_id is not None:
             # The attached work waits for its review across a clarification (D4).
-            self.deps.conversations.update_state(self.cid, pending_submission_id=self.submission_id)
+            self.deps.conversations.update_state(
+                self.cid, pending_submission_id=self.submission_id, pending_submission_tries=None
+            )
         review_id = self.submission_id or state.get("pending_submission_id")
         if pending is not None:
             # A new turn withdraws the clarifying question whatever the answer is.
@@ -245,20 +250,23 @@ class _Turn:
         if not self._resolve_scope():
             return
         if review_id is not None:
-            # A message without a work continues the review unless it asks for something else,
-            # and only if it finds the assignment: one chance, then the work is forgotten and
-            # the message is an ordinary turn.
+            # A message without a work continues the review unless it asks for something else.
+            # «Assignment not found» forgets the work and the message is an ordinary turn; a
+            # continuation that keeps it waiting counts, and the second such one releases it.
             if self.submission_id is not None:
                 turn_review.review(self, review_id)
                 return
             if not self._other_action():
                 parts, course = len(self.parts), self.course
                 if turn_review.review(self, review_id):
+                    self._count_kept_review()
                     return
                 del self.parts[parts:]
                 self.course = course
                 self.deps.conversations.update_state(self.cid, pending_plan=None)
-            self.deps.conversations.update_state(self.cid, pending_submission_id=None)
+            self.deps.conversations.update_state(
+                self.cid, pending_submission_id=None, pending_submission_tries=None
+            )
         if not plan.make and (plan.edit or plan.deadline or plan.publish):
             turn_editing.current_draft_work(self)
         elif plan.make:
@@ -267,6 +275,20 @@ class _Turn:
             turn_answer.answer(self)
         else:
             turn_answer.small_talk(self)
+
+    def _count_kept_review(self) -> None:
+        """Count a continuation that left the work waiting; release it on the second one."""
+        state = self.deps.conversations.get_state(self.cid)
+        if state.get("pending_submission_id") is None:
+            return  # the review finished or gave the work up
+        tries = state.get("pending_submission_tries", 0) + 1
+        if tries < PENDING_REVIEW_TRIES:
+            self.deps.conversations.update_state(self.cid, pending_submission_tries=tries)
+            return
+        self.deps.conversations.update_state(
+            self.cid, pending_submission_id=None, pending_submission_tries=None
+        )
+        self.parts.append(render.REVIEW_RELEASED)
 
     def _other_action(self) -> bool:
         plan = self.plan
@@ -303,7 +325,7 @@ class _Turn:
         try:
             plan = make_plan(self.llm, context, text, constrained=self.constrained)
         except LLMError as exc:
-            self._unavailable(exc)
+            self.unavailable(exc)
             return None
         return ground_plan(plan, [text, *previous[-PREVIOUS_LIMIT:]])
 
@@ -313,7 +335,7 @@ class _Turn:
         The model repeats an old `make` when the teacher only sets a deadline, publishes or
         edits; a kind the current draft is not of, or no draft at all, keeps `make`.
         """
-        draft = self._current_draft()
+        draft = self.current_draft()
         if (
             (plan.deadline or plan.publish or plan.edit)
             and draft is not None
@@ -337,7 +359,7 @@ class _Turn:
         if stated.astimezone(TZ).date() in stated_dates(self.question, self.today):
             return plan
         plan = plan.model_copy(update={"deadline": ""})
-        draft = self._current_draft()
+        draft = self.current_draft()
         if draft is not None and draft.current.deadline == stated:
             return plan  # the current draft's own deadline, echoed from the context
         # `Agent.handle` has already stored the current message: it is the last one.
@@ -351,7 +373,7 @@ class _Turn:
         has_action = plan.make or plan.edit or plan.publish or plan.schedule != "none"
         return plan if has_action or plan.search else None
 
-    def _current_draft(self) -> Draft | None:
+    def current_draft(self) -> Draft | None:
         draft_id = self.deps.conversations.get_state(self.cid).get("last_draft_id")
         if draft_id is None:
             return None
@@ -361,7 +383,7 @@ class _Turn:
             return None
 
     def _planner_draft(self) -> CurrentDraft | None:
-        draft = self._current_draft()
+        draft = self.current_draft()
         if draft is None:
             return None
         titles = {c["id"]: c["title"] for c in self.courses}
@@ -403,7 +425,7 @@ class _Turn:
 
     # --- tools --------------------------------------------------------------------------------
 
-    def _tool(self, name: str, **arguments: Any) -> ToolResult:
+    def tool(self, name: str, **arguments: Any) -> ToolResult:
         args = {key: value for key, value in arguments.items() if value is not None}
         result = self.registry.execute(self.ctx, name, args)
         append_step(
@@ -422,34 +444,36 @@ class _Turn:
     def _course_id(self) -> str | None:
         return None if self.course is None else self.course["id"]
 
-    def _course_by_id(self, course_id: str) -> dict[str, str] | None:
+    def course_by_id(self, course_id: str) -> dict[str, str] | None:
         return next((c for c in self.courses if c["id"] == course_id), None)
 
-    def _schedule(self, period: str, *, infer_course: bool) -> ToolResult:
-        result = self._tool(
+    def schedule(self, period: str, *, infer_course: bool) -> ToolResult:
+        result = self.tool(
             "get_schedule", period=period, course=self._course_id(), group=self.group
         )
         course_ids = {lesson["course_id"] for lesson in result.data.get("lessons", [])}
         if infer_course and self.course is None and len(course_ids) == 1:
-            self.course = self._course_by_id(course_ids.pop())
+            self.course = self.course_by_id(course_ids.pop())
         return result
 
-    def _search(self, query: str, *, empty_text: str | None = None) -> list[SectionHit] | None:
-        """Hits of the search, or None when a server text ends the turn.
+    def search(
+        self, query: str, *, empty_text: str | None = None
+    ) -> tuple[list[SectionHit] | None, str]:
+        """The hits of the search (None when a server text ends the turn) and the tool's status.
 
         `empty_text` replaces the server's text for a search that found nothing.
         """
         course_title = None if self.course is None else self.course["title"]
-        result = self._tool("search_course", query=query, course=self._course_id())
+        result = self.tool("search_course", query=query, course=self._course_id())
         if result.status == "needs_clarification":
-            self._ask_course(result.data["courses"])
-            return None
+            self.ask_course(result.data["courses"])
+            return None, result.status
         if result.status == "empty":
             self.parts.append(empty_text or render.materials_empty(query, course_title))
-            return None
+            return None, result.status
         if result.status != "ok":
             self.parts.append(render.tool_problem(result))
-            return None
+            return None, result.status
         # The tool returns the hits in rank order; their scores are not needed here.
         hits = [
             SectionHit(
@@ -463,10 +487,10 @@ class _Turn:
             for hit in result.data["hits"]
         ]
         if self.course is None:
-            self.course = self._course_by_id(hits[0].course_id)
-        return hits
+            self.course = self.course_by_id(hits[0].course_id)
+        return hits, result.status
 
-    def _ask_course(self, courses: Sequence[dict[str, str]]) -> None:
+    def ask_course(self, courses: Sequence[dict[str, str]]) -> None:
         pending = {
             "plan": self.plan.model_dump(),
             "text": self.question,
@@ -477,7 +501,7 @@ class _Turn:
 
     # --- D5 conflicting submission formats ----------------------------------------------------
 
-    def _settle_formats(self, sections: Sequence[Section | SectionHit]) -> formats.Settled | None:
+    def settle_formats(self, sections: Sequence[Section | SectionHit]) -> formats.Settled | None:
         """The teacher's choices for the format conflicts these sections take part in (D5).
 
         None when the turn stops: a pair without a choice asks the teacher (no model request,
@@ -507,8 +531,8 @@ class _Turn:
         self.reply.sources = [section.ref() for section in open_pair]
         return None
 
-    def _publish(self) -> None:
-        result = self._tool("prepare_publication")
+    def publish(self) -> None:
+        result = self.tool("prepare_publication")
         if result.status == "ok":
             self.preview_id = result.preview_id
         else:
@@ -516,22 +540,22 @@ class _Turn:
 
     # --- model texts and their guards ---------------------------------------------------------
 
-    def _unavailable(self, exc: LLMError) -> None:
+    def unavailable(self, exc: LLMError) -> None:
         self.reply.status = "llm_unavailable"
         self.parts.append(llm_unavailable_text(exc.code))
 
-    def _ungrounded(
+    def ungrounded(
         self, text: str, section_texts: Sequence[str], lessons: Sequence[dict[str, Any]]
     ) -> set[date]:
         allowed = [*self.deps.conversations.user_texts(self.cid), *section_texts]
         extra = {_lesson_date(lesson) for lesson in lessons}
         return compose.ungrounded_dates(text, allowed, self.today, extra)
 
-    def _date_guard(
+    def date_guard(
         self, text: str, section_texts: Sequence[str], lessons: Sequence[dict[str, Any]]
     ) -> bool:
         """True (and the server's notice added) if the model wrote a date no source states."""
-        dates = self._ungrounded(text, section_texts, lessons)
+        dates = self.ungrounded(text, section_texts, lessons)
         if dates:
             listed = ", ".join(day.strftime("%d.%m.%Y") for day in sorted(dates))
             self.parts.append(render.DATE_GUARD_DRAFT.format(dates=listed))

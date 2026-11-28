@@ -45,9 +45,9 @@
 | `compose.ANSWER_SYSTEM` | the first 300 characters of section 1 of the data block (cut at a sentence end if there is one), followed by ` [1]` |
 | `compose.LESSON_PLAN_SYSTEM` | fixed neutral sentences for the seven fields (no topic-specific claims) |
 | `compose.SUGGESTIONS_SYSTEM` | two fixed bullet lines |
-| `compose.ANNOUNCEMENT_SYSTEM` | `Уважаемые студенты! ` + the teacher's request after its first colon (the whole request if there is no colon) |
-| `compose.ADDITION_SYSTEM` | the request after its first colon, with a leading «добавь…/допиши…» verb phrase removed when there is no colon |
-| `compose.REVISION_SYSTEM` | `{"line": 0, "text": <request>}` |
+| `compose.ANNOUNCEMENT_SYSTEM` | `Уважаемые студенты! ` + the teacher's request after its first colon; no colon or nothing after it raises `LLMError("needs_model")`, and the turn asks what to announce (`render.ANNOUNCEMENT_NEEDS_TEXT`), saving nothing |
+| `compose.ADDITION_SYSTEM` | the fragment to add: the request after its first colon (a leading verb of adding dropped), or without a colon the text after the verb of adding; a trailing «пожалуйста», «?», «!» dropped. A fragment of fewer than two words, a bare object («задание», «текст»…) or one with an instruction verb (`добав`, `дополн`, `сдела`, `измени`, `исправ`, `убер`, `удал`, `замен`, `перепиш`, `сократ`, `уточн`, `поправ`) raises `LLMError("needs_model")`: the draft is not changed and the turn answers `render.EDIT_NEEDS_MODEL` |
+| `compose.REVISION_SYSTEM` | raises `LLMError("needs_model")`: which line to change is the model's judgement; the draft is not changed and the turn answers `render.EDIT_NEEDS_MODEL` |
 | `compose.SMALL_TALK_SYSTEM` | a fixed sentence listing what the assistant can do |
 | `compose.SLIDES_SYSTEM`, `compose.REVIEW_ADVICE_SYSTEM` (added by later tasks) | fixed neutral text in the required shape |
 | anything else | an empty reply (the caller turns it into `bad_response`) |

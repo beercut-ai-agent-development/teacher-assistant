@@ -533,6 +533,10 @@ LECTURE_FORMATS = "Слайды лекции выложены в формате 
         ("Материалы", "Отчёт загружается в формате DOCX.", True),
         ("Материалы", "Архив отправьте как ZIP.", True),
         ("Материалы", "Что сдавать: CSV-файл summary.csv.", True),
+        ("Требования", "Работы принимаются в формате PDF.", True),  # fix 3
+        ("Требования", "Отчёт оформляется в формате PDF.", True),  # fix 3
+        # The known limit: a format demanded with no submission word is not seen.
+        ("Требования", "Файл должен быть в формате PDF.", False),
         # The submission word must be in the sentence that names the format.
         ("Материалы", "Работы сдаются в срок. Слайды выложены в формате PDF.", False),
         ("Материалы", "Работа сдаётся вовремя. Пример: файл demo.sql.", False),

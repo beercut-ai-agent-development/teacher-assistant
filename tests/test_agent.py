@@ -1684,7 +1684,33 @@ def test_a_materials_outage_keeps_the_pending_review(deps):  # wave 2
     agent, _ = make_agent([plan(search="Практика 4", course="Базы данных"), said(COMMENT)])
     finished = ask(agent, deps, cid, "Практика 4, базы данных")
     assert finished.review.submission_id == pending and finished.review.points == 3
-    assert "pending_submission_id" not in deps.conversations.get_state(cid)
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+
+
+def test_a_pending_review_is_released_after_two_kept_continuations(deps):  # fix 1
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    first = ask(agent, deps, cid, "Это работа по JOIN")
+    assert first.text == render.clarify_course(COURSES)
+    assert deps.conversations.get_state(cid)["pending_submission_tries"] == 1
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    second = ask(agent, deps, cid, "Что такое LEFT JOIN?")
+    assert second.text.endswith(render.REVIEW_RELEASED) and second.review is None
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+    agent, _ = make_agent([plan(), said("Пожалуйста!")])
+    third = ask(agent, deps, cid, "спасибо")
+    assert third.text == "Пожалуйста!" and third.review is None
+    assert [s.tool for s in third.trace] == []
+
+
+def test_a_new_work_starts_its_own_count(deps):  # fix 1
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    ask(agent, deps, cid, "Это работа по JOIN")
+    review_turn(deps, [plan()], text="Проверь работу", cid=cid)
+    assert "pending_submission_tries" not in deps.conversations.get_state(cid)
 
 
 def test_a_course_question_during_a_pending_review_keeps_it(deps):  # wave 2

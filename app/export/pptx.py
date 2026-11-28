@@ -52,8 +52,9 @@ _CODE_GAP = 12.0
 _CODE_SHARE = 0.6
 
 _UNSAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
-# A list item of the materials; under a line ending with «:» it is a second-level bullet.
-_LIST_ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s+")
+# The mark the server puts on a list item of the practice slide (`drafting.slides_plan`); under
+# a line ending with «:» the item is a second-level bullet.
+_ITEM_MARK = "- "
 
 
 class PresentationPlan(BaseModel):
@@ -126,14 +127,14 @@ def _style(layout: SlideLayout, idx: int) -> tuple[str, str | None]:
 
 
 def _levels(bullets: Sequence[str]) -> list[tuple[str, int]]:
-    """(text, level) of each line: a list item right under a line ending with «:», or under
-    another such item, is second-level; every list marker is dropped (the bullet shows it)."""
+    """(text, level) of each practice line: an item marked by the server right under a line
+    ending with «:», or under another such item, is second-level; the mark is dropped (the
+    bullet shows it)."""
     lines: list[tuple[str, int]] = []
     under = False
     for text in bullets:
-        item = _LIST_ITEM.match(text)
-        if item is not None:
-            lines.append((text[item.end() :], 1 if under else 0))
+        if text.startswith(_ITEM_MARK):
+            lines.append((text.removeprefix(_ITEM_MARK), 1 if under else 0))
             continue
         lines.append((text, 0))
         under = text.endswith(":")
@@ -147,12 +148,14 @@ def _body_slide(
     *,
     links: Sequence[str] = (),
     link_color: str = "",
+    nested: bool = False,
 ) -> None:
     slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(BODY_LAYOUT))
     slide.shapes.title.text = title
     frame = slide.placeholders[1].text_frame
     size = Pt(_font_size(bullets))
-    for index, (text, level) in enumerate(_levels(bullets)):
+    lines = _levels(bullets) if nested else [(text, 0) for text in bullets]
+    for index, (text, level) in enumerate(lines):
         paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
         paragraph.level = level
         run = paragraph.add_run()
@@ -242,7 +245,7 @@ def render_presentation(
         _example_slide(deck, "Объяснение с примером", plan.explanation, code, CODE_FILLS[template])
     else:
         _body_slide(deck, "Объяснение с примером", plan.explanation)
-    _body_slide(deck, "Практическое задание", plan.practice)
+    _body_slide(deck, "Практическое задание", plan.practice, nested=True)
     if sources:
         base = origin.rstrip("/")
         _body_slide(

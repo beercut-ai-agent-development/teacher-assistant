@@ -83,6 +83,11 @@ UNCONFIRMED_WORKS = {
         "SELECT o.id, c.name FROM orders AS o, customers AS c WHERE c.id = o.customer_id;",
         0,
     ),
+    "explicit cross join": (
+        "SELECT o.id, c.name FROM orders AS o CROSS JOIN customers AS c"
+        " WHERE c.id = o.customer_id;",
+        0,
+    ),
     "inside a cte": (
         "WITH t AS (SELECT c.id, o.id AS order_id FROM customers AS c"
         " LEFT JOIN orders AS o ON o.customer_id = c.id) SELECT * FROM t;",

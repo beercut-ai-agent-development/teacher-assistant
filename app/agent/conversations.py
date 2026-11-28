@@ -20,6 +20,8 @@ STATE_KEYS = frozenset(
         "awaiting_preview_id",
         "pending_plan",
         "pending_submission_id",
+        # How many continuations kept that work waiting; the second one releases it.
+        "pending_submission_tries",
         # The teacher's choices between conflicting submission formats (D5), for the whole
         # conversation: {"<anchor>|<anchor>" (the pair sorted): <chosen anchor>}.
         "format_choices",
