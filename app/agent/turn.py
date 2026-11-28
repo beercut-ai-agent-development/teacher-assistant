@@ -2,6 +2,10 @@
 
 The planner sees only the teacher's words and the server's state; source texts reach the model
 only after the plan is fixed, so they cannot choose an action.
+
+This module holds the runner, the plan, the scope, the tool helpers and the guards; each branch
+of the turn is a module of functions that take the turn: `turn_answer`, `turn_creation`,
+`turn_editing` and `turn_review`.
 """
 
 import time
@@ -9,46 +13,35 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from typing import Any
 
-from app.agent import compose, formats, render
-from app.agent.deps import AgentDeps
-from app.agent.drafting import (
-    MIN_LESSON_MINUTES,
-    assignment_body,
-    base_document,
-    context_sections,
-    find_requirements,
-    insert_addition,
-    lesson_plan_body,
-    numbered_lines,
-    replace_line,
-    replace_text,
-    slides_plan,
-    stage_durations,
+from app.agent import (
+    compose,
+    formats,
+    render,
+    turn_answer,
+    turn_creation,
+    turn_editing,
+    turn_review,
 )
-from app.agent.grounding import asks_deadline, stated_dates
+from app.agent.deps import AgentDeps
+from app.agent.grounding import stated_dates
 from app.agent.plan import (
     PREVIOUS_LIMIT,
     PlannerContext,
     TurnPlan,
-    asks_to_add,
     asks_to_create,
     ground_plan,
     make_plan,
     match_course,
     match_side,
-    replacement_request,
 )
 from app.agent.prompts import CurrentDraft
 from app.agent.reply import (
     TIME_LIMIT_TEXT,
     AgentReply,
-    ReplyFile,
-    ReviewReply,
     TraceStep,
     append_step,
     llm_unavailable_text,
 )
-from app.agent.review import NotSql, ReviewResult, check_submission
 from app.agent.tools import (
     ToolContext,
     ToolRegistry,
@@ -58,14 +51,11 @@ from app.agent.tools import (
     resolve_course,
 )
 from app.clock import TZ, parse_local_datetime
-from app.drafts import Draft, DraftKind, DraftNotFound
+from app.drafts import Draft, DraftNotFound
 from app.export.pptx import TemplateName
 from app.llm.client import ChatMessage, LLMClient, LLMError, LLMResponse, ToolSpec
 from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
-
-# The assignment is saved last and becomes current; slides are a file, not a draft.
-_CREATION_ORDER = ("lesson_plan", "slides", "announcement", "assignment")
 
 
 class _TimeLimit(Exception):
@@ -259,24 +249,24 @@ class _Turn:
             # and only if it finds the assignment: one chance, then the work is forgotten and
             # the message is an ordinary turn.
             if self.submission_id is not None:
-                self._review(review_id)
+                turn_review.review(self, review_id)
                 return
             if not self._other_action():
                 parts, course = len(self.parts), self.course
-                if self._review(review_id):
+                if turn_review.review(self, review_id):
                     return
                 del self.parts[parts:]
                 self.course = course
                 self.deps.conversations.update_state(self.cid, pending_plan=None)
             self.deps.conversations.update_state(self.cid, pending_submission_id=None)
         if not plan.make and (plan.edit or plan.deadline or plan.publish):
-            self._current_draft_work()
+            turn_editing.current_draft_work(self)
         elif plan.make:
-            self._create()
+            turn_creation.create(self)
         elif plan.schedule != "none" or plan.search:
-            self._answer()
+            turn_answer.answer(self)
         else:
-            self._small_talk()
+            turn_answer.small_talk(self)
 
     def _other_action(self) -> bool:
         plan = self.plan
@@ -546,525 +536,3 @@ class _Turn:
             listed = ", ".join(day.strftime("%d.%m.%Y") for day in sorted(dates))
             self.parts.append(render.DATE_GUARD_DRAFT.format(dates=listed))
         return bool(dates)
-
-    def _fallback(self, note: str, hits: Sequence[SectionHit]) -> None:
-        self.parts.append(render.sections_fallback(note, hits))
-        self.reply.sources = [hit.ref() for hit in hits[: render.FALLBACK_SECTIONS]]
-
-    # --- 4.4 an answer ------------------------------------------------------------------------
-
-    def _answer(self) -> None:
-        lessons: list[dict[str, Any]] = []
-        period = self.plan.schedule
-        if period != "none":
-            course_title = None if self.course is None else self.course["title"]
-            # The answer does not narrow the search to a course the teacher did not name.
-            result = self._schedule(period, infer_course=False)
-            if result.status == "ok":
-                lessons = result.data["lessons"]
-                self.parts.append(
-                    render.schedule_block(
-                        period,
-                        lessons,
-                        today=self.today,
-                        course_title=course_title,
-                        group=self.group,
-                    )
-                )
-            elif result.status == "empty":
-                self.parts.append(
-                    render.schedule_empty(
-                        period, today=self.today, course_title=course_title, group=self.group
-                    )
-                )
-            else:
-                self.parts.append(render.tool_problem(result))
-        if self.plan.search:
-            hits = self._search(self.plan.search)
-            if hits is not None:
-                self._answer_from(hits, lessons)
-
-    def _answer_from(self, found: list[SectionHit], lessons: list[dict[str, Any]]) -> None:
-        settled = self._settle_formats(found)
-        if settled is None:
-            return  # the conflict question ends the turn without a model request
-        # A rejected section reaches neither the model nor the sources.
-        hits = settled.kept(found)
-        facts = [render.chosen_requirement(title) for title in settled.titles()]
-        self.parts += facts
-        if asks_deadline(self.question) and not any(
-            stated_dates(hit.text, self.today) for hit in hits
-        ):
-            facts.append(render.DEADLINE_ABSENT)
-            self.parts.append(render.DEADLINE_ABSENT)
-        try:
-            text = compose.answer(
-                self.llm, question=self.question, sections=hits, facts=facts, lessons=lessons
-            )
-        except LLMError as exc:
-            self.reply.status = "llm_unavailable"
-            self._fallback(render.LLM_FALLBACK_NOTE.format(code=exc.code), hits)
-            return
-        if self._ungrounded(text, [hit.text for hit in hits], lessons):
-            self._fallback(render.DATE_GUARD_NOTE, hits)
-            return
-        numbered = [(n, hits[n - 1].ref()) for n in compose.cited_numbers(text, len(hits)) or [1]]
-        self.parts += [text, render.sources_block(numbered)]
-        self.reply.sources = [ref for _, ref in numbered]
-
-    def _small_talk(self) -> None:
-        # The teacher's messages only: the assistant's replies quote materials and drafts.
-        history = [
-            ChatMessage(role="user", content=text)
-            for text in self.deps.conversations.user_texts(self.cid)
-        ]
-        try:
-            self.parts.append(compose.small_talk(self.llm, history=history))
-        except LLMError as exc:
-            self._unavailable(exc)
-
-    # --- 4.5 new drafts -----------------------------------------------------------------------
-
-    def _create(self) -> None:
-        make = self.plan.make
-        schedule: ToolResult | None = None
-        lessons: list[dict[str, Any]] = []
-        # Slides need the lesson and the materials exactly like a lesson plan.
-        if self.plan.schedule != "none" or "lesson_plan" in make or "slides" in make:
-            period = "next" if self.plan.schedule == "none" else self.plan.schedule
-            schedule = self._schedule(period, infer_course=True)
-            lessons = schedule.data.get("lessons", []) if schedule.status == "ok" else []
-        query = self.plan.search or (lessons[0]["topic"] if lessons else self.question)
-        hits: list[SectionHit] = []
-        if {"lesson_plan", "slides", "assignment"} & set(make):
-            found = self._search(query)
-            if found is None:
-                return
-            hits = found
-        if self.course is None and len(self.courses) == 1:
-            self.course = self.courses[0]
-        course = self.course
-        if course is None:
-            self._ask_course(self.courses)
-            return
-        # The course may have been settled after the schedule: only its lessons count.
-        lessons = [lesson for lesson in lessons if lesson["course_id"] == course["id"]]
-        lesson = lessons[0] if lessons else None
-        try:
-            base = base_document(hits, self.deps.materials.document_sections)
-        except SourceUnavailable:
-            self.parts.append(render.MATERIALS_UNAVAILABLE)
-            return
-        base_format = find_requirements(hits, base).format
-        settled = formats.Settled()
-        if {"lesson_plan", "slides", "assignment"} & set(make):
-            # Two formats in the materials stop the turn until the teacher chooses (D5).
-            # Every section the drafts may quote or pass on is settled, not only the format
-            # section: without a task document the hits themselves are the requirements.
-            settled = self._settle_formats([*([] if base_format is None else [base_format]), *hits])
-            if settled is None:
-                return
-        hits = settled.kept(hits)
-        context = context_sections(hits, settled.kept(base))
-        format_override = settled.override(base_format)
-        for kind in _CREATION_ORDER:
-            if kind not in make:
-                continue
-            if kind == "lesson_plan":
-                go_on = self._lesson_plan(course, schedule, lesson, context)
-            elif kind == "slides":
-                go_on = self._slides(course, base, context, lesson, query, format_override)
-            elif kind == "announcement":
-                go_on = self._announcement(course, lessons)
-            else:
-                go_on = self._assignment(course, hits, base, lesson, query, format_override)
-            if not go_on:
-                break
-        # Publish only if every draft kind asked for was saved: else the current draft may be
-        # another one than the teacher asked to publish. Slides are not a draft: a request for
-        # slides alone has nothing to publish.
-        drafts_asked = set(make) - {"slides"}
-        if self.plan.publish and drafts_asked and drafts_asked <= self.saved_kinds:
-            self._publish()
-        elif self.plan.publish and not drafts_asked and self.reply.files:
-            self.parts.append(render.NOT_PUBLISHABLE)
-        if self.draft_sources:
-            self.reply.sources = self.draft_sources
-            self.parts.append(render.sources_block(list(enumerate(self.draft_sources, start=1))))
-
-    def _draft_group(self, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
-        if lesson is not None:
-            return lesson["group"]
-        if self.group is not None:
-            return self.group
-        groups = self.groups[course["id"]]
-        return groups[0] if len(groups) == 1 else None
-
-    def _lesson_plan(
-        self,
-        course: dict[str, str],
-        schedule: ToolResult | None,
-        lesson: dict[str, Any] | None,
-        context: list[Section],
-    ) -> bool:
-        """Save the lesson plan; False if the model failed and the other drafts must wait."""
-        if schedule is not None and schedule.status == "unavailable":
-            self.parts.append(render.SCHEDULE_UNAVAILABLE)
-            return True
-        if lesson is None:
-            self.parts.append(render.LESSON_NOT_FOUND)
-            return True
-        if lesson["duration_minutes"] < MIN_LESSON_MINUTES:
-            self.parts.append(render.LESSON_TOO_SHORT)
-            return True
-        try:
-            fields = compose.lesson_plan_fields(
-                self.llm,
-                lesson=lesson,
-                durations=stage_durations(lesson["duration_minutes"]),
-                sections=context,
-                constrained=self.constrained,
-            )
-        except LLMError as exc:
-            self._unavailable(exc)
-            return False
-        written = "\n".join(fields.model_dump().values())
-        if not self._date_guard(written, [s.text for s in context], [lesson]):
-            self._save(
-                course,
-                "lesson_plan",
-                group=lesson["group"],
-                title=f"План занятия: {lesson['topic']}",
-                body=lesson_plan_body(lesson, fields),
-                source_anchors=[s.anchor for s in context],
-            )
-        return True
-
-    def _slides(
-        self,
-        course: dict[str, str],
-        base: list[Section],
-        context: list[Section],
-        lesson: dict[str, Any] | None,
-        query: str,
-        format_override: Section | None,
-    ) -> bool:
-        """Build the deck; False if the model failed and the other kinds must wait."""
-        try:
-            points = compose.slides_points(self.llm, sections=context, constrained=self.constrained)
-        except LLMError as exc:
-            self._unavailable(exc)
-            return False
-        lessons = [lesson] if lesson is not None else []
-        if self._date_guard("\n".join(points), [s.text for s in context], lessons):
-            return True
-        if lesson is not None:
-            topic = lesson["topic"]
-        else:
-            topic = base[0].document_title if base else query
-        group = self._draft_group(course, lesson)
-        deck, quoted = slides_plan(
-            topic=topic,
-            course_title=course["title"],
-            group=group,
-            base_sections=base,
-            context=context,
-            points=points,
-            format_override=format_override,
-        )
-        result = self._tool(
-            "export_presentation",
-            course=course["id"],
-            group=group,
-            template=self.presentation_template,
-            plan=deck.model_dump(),
-            source_anchors=[s.anchor for s in quoted],
-        )
-        if result.status != "ok" or result.file_id is None:
-            self.parts.append(render.tool_problem(result))
-            return True
-        name = result.data["name"]
-        self.reply.files.append(
-            ReplyFile(
-                id=result.file_id,
-                name=name,
-                kind="pptx",
-                size=result.data["size"],
-                url=f"/api/files/{result.file_id}",
-            )
-        )
-        self.parts.append(render.slides_ready(name, result.data["slides"]))
-        self._add_sources(result.sources)
-        return True
-
-    def _announcement(self, course: dict[str, str], lessons: list[dict[str, Any]]) -> bool:
-        group = self._draft_group(course, None)
-        try:
-            body = compose.announcement(
-                self.llm,
-                request=self.question,
-                course_title=course["title"],
-                group=group,
-                lessons=lessons,
-            )
-        except LLMError as exc:
-            self._unavailable(exc)
-            return False
-        if not self._date_guard(body, [], lessons):
-            self._save(
-                course,
-                "announcement",
-                group=group,
-                title=f"Объявление для группы {group}" if group else "Объявление",
-                body=body,
-                deadline=self.plan.deadline or None,
-            )
-        return True
-
-    def _assignment(
-        self,
-        course: dict[str, str],
-        hits: list[SectionHit],
-        base: list[Section],
-        lesson: dict[str, Any] | None,
-        query: str,
-        format_override: Section | None,
-    ) -> bool:
-        requirements = find_requirements(hits, base, format_override=format_override)
-        quoted = requirements.sections
-        topic = lesson["topic"] if lesson else query
-        title = requirements.document_title or f"Задание: {topic}"
-        suggestions: str | None = None
-        note: str | None = None
-        try:
-            written = compose.suggestions(self.llm, title=title, sections=quoted)
-        except LLMError as exc:
-            self.reply.status = "llm_unavailable"
-            note = render.SUGGESTIONS_SKIPPED.format(code=exc.code)
-        else:
-            if self._ungrounded(written, [s.text for s in quoted], []):
-                note = render.SUGGESTIONS_SKIPPED_DATES
-            else:
-                suggestions = written
-        self._save(
-            course,
-            "assignment",
-            group=self._draft_group(course, lesson),
-            title=title,
-            body=assignment_body(requirements, suggestions),
-            deadline=self.plan.deadline or None,
-            source_anchors=[s.anchor for s in quoted],
-        )
-        if note is not None:
-            self.parts.append(note)
-        return True
-
-    def _save(
-        self,
-        course: dict[str, str],
-        kind: str,
-        *,
-        group: str | None,
-        title: str,
-        body: str,
-        **extra: Any,
-    ) -> None:
-        result = self._tool(
-            "save_draft",
-            kind=kind,
-            course=course["id"],
-            group=group,
-            title=title,
-            body=body,
-            **extra,
-        )
-        if result.status != "ok" or result.draft_id is None:
-            self.parts.append(render.tool_problem(result))
-            return
-        # Read the draft back: the tool may have defaulted or ignored the deadline.
-        draft = self.deps.drafts.get(draft_id=result.draft_id, teacher_id=self.teacher_id)
-        current = draft.current
-        self.parts.append(
-            render.draft_saved(
-                kind=draft.kind,
-                version=current.version,
-                course_title=course["title"],
-                group=current.group_id,
-                title=current.title,
-                body=current.body,
-                deadline=current.deadline,
-            )
-        )
-        if draft.kind == DraftKind.ASSIGNMENT and current.deadline is None:
-            self.parts.append(render.DEADLINE_MISSING)
-        self.saved_kinds.add(kind)
-        self._add_sources(result.sources)
-
-    def _add_sources(self, sources: Sequence[SourceRef]) -> None:
-        """Add the sources of a saved draft or a built file, each anchor once."""
-        seen = {source.anchor for source in self.draft_sources}
-        for source in sources:
-            if source.anchor not in seen:
-                seen.add(source.anchor)
-                self.draft_sources.append(source)
-
-    # --- 4.6 the current draft ----------------------------------------------------------------
-
-    def _current_draft_work(self) -> None:
-        draft = self._current_draft()
-        if draft is None:
-            if self.plan.publish:
-                self._publish()
-            else:
-                self.parts.append(render.NO_DRAFT)
-            return
-        body: str | None = None
-        if self.plan.edit:
-            body = self._edited(draft.current.body)
-            if body is None:
-                return
-        if body is not None or self.plan.deadline:
-            result = self._tool("update_draft", body=body, deadline=self.plan.deadline or None)
-            if result.status != "ok":
-                self.parts.append(render.tool_problem(result))
-                return
-            current = self.deps.drafts.get(draft_id=draft.id, teacher_id=self.teacher_id).current
-            self.parts.append(
-                render.draft_updated(
-                    kind=draft.kind,
-                    version=current.version,
-                    body=None if body is None else current.body,
-                    deadline=current.deadline,
-                )
-            )
-        if self.plan.publish:
-            self._publish()
-
-    def _edited(self, current: str) -> str | None:
-        """The new body of an edit; the server applies it, so the rest stays verbatim.
-
-        None (with the reply part added) when the edit stops the turn.
-        """
-        request = self.question
-        replacement = replacement_request(request)
-        named = None if replacement is None else replace_text(current, *replacement)
-        try:
-            if asks_to_add(request):
-                written = compose.addition(self.llm, request=request, body=current)
-                body: str | None = insert_addition(current, written)
-            elif named is not None:
-                written, body = "", named  # the teacher's own words: no model, no date guard
-            else:
-                edit = compose.revision(
-                    self.llm,
-                    request=request,
-                    lines=numbered_lines(current),
-                    constrained=self.constrained,
-                )
-                written, body = edit.text, replace_line(current, edit.line, edit.text)
-        except LLMError as exc:
-            self._unavailable(exc)
-            return None
-        if self._date_guard(written, [current], []):
-            return None
-        if body is None or body == current:
-            self.parts.append(render.EDIT_NOT_FOUND)
-            return None
-        return body
-
-    # --- D4 the review of a submitted work ----------------------------------------------------
-
-    def _review(self, submission_id: str) -> bool:
-        """Check the work by the rubric of its assignment and save a `feedback` draft.
-
-        The server finds the assignment and decides the points; the model only writes a short
-        comment over the server's findings. False (with the server's text added) when the
-        assignment was not found.
-        """
-        work = self.deps.submissions.get(submission_id=submission_id, teacher_id=self.teacher_id)
-        hits = self._search(
-            self.plan.search or self.question, empty_text=render.REVIEW_NEEDS_ASSIGNMENT
-        )
-        if hits is None:
-            return False
-        try:
-            base = base_document(hits, self.deps.materials.document_sections)
-        except SourceUnavailable:
-            self.parts.append(render.MATERIALS_UNAVAILABLE)
-            return False
-        requirements = find_requirements(hits, base)
-        task, criteria = requirements.task, requirements.criteria
-        if task is None or criteria is None:
-            self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
-            return False
-        # The review does not quote the format, but it waits for the teacher's choice (D5):
-        # the work stays pending, so the reply to the question continues this review.
-        if (
-            self._settle_formats([] if requirements.format is None else [requirements.format])
-            is None
-        ):
-            return True
-        try:
-            result = check_submission(work.text, criteria)
-        except NotSql:
-            # The teacher sends the file again: this work is not reviewed later.
-            self.deps.conversations.update_state(self.cid, pending_submission_id=None)
-            self.parts.append(render.REVIEW_NOT_SQL)
-            return True
-        if not result.criteria:
-            self.parts.append(render.REVIEW_NO_SCALE)
-            return True
-        comment, note = self._review_comment(work.text, result, [task.text, criteria.text])
-        saved = self._tool(
-            "review_submission",
-            submission_id=submission_id,
-            task_anchor=task.anchor,
-            criteria_anchor=criteria.anchor,
-            group=self.group,
-            result=result.model_dump(),
-            comment=comment,
-        )
-        if saved.status != "ok" or saved.draft_id is None:
-            self.parts.append(render.tool_problem(saved))
-            return True
-        self.deps.conversations.update_state(self.cid, pending_submission_id=None)
-        draft = self.deps.drafts.get(draft_id=saved.draft_id, teacher_id=self.teacher_id)
-        current = draft.current
-        course = self._course_by_id(draft.course_id)
-        self.parts.append(
-            render.draft_saved(
-                kind=draft.kind,
-                version=current.version,
-                course_title=course["title"] if course else draft.course_id,
-                group=current.group_id,
-                title=current.title,
-                body=current.body,
-                deadline=current.deadline,
-            )
-        )
-        if note is not None:
-            self.parts.append(note)
-        if self.plan.publish:
-            self.parts.append(render.NOT_PUBLISHABLE)
-        self.reply.sources = saved.sources
-        self.reply.review = ReviewReply(
-            draft_id=draft.id,
-            submission_id=submission_id,
-            points=result.points,
-            maximum=result.maximum,
-            criteria=result.criteria,
-        )
-        return True
-
-    def _review_comment(
-        self, work: str, result: ReviewResult, section_texts: Sequence[str]
-    ) -> tuple[str | None, str | None]:
-        """The model's comment, or None and the server's note when it cannot be used."""
-        try:
-            written = compose.review_comment(self.llm, work=work, criteria=result.criteria)
-        except LLMError as exc:
-            self.reply.status = "llm_unavailable"
-            return None, render.REVIEW_COMMENT_SKIPPED.format(code=exc.code)
-        if compose.states_points(written) or self._ungrounded(written, section_texts, []):
-            return None, render.REVIEW_COMMENT_REJECTED
-        return written, None
