@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { apiError, draft, draftVersion, feedbackDraft, preview, publication } from '../../test/fixtures'
+import { expectAnnounced, findVisibleText, notInLiveRegion } from '../../test/a11y'
 import { json, renderSignedIn, testProfile } from '../../test/render'
 
 const assignment = draft()
@@ -58,7 +59,8 @@ describe('DraftSheet on the draft page', () => {
     await user.type(body, 'Новый текст задания.')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    expect(await screen.findByText('Сохранено, версия 3')).toBeInTheDocument()
+    expect(await findVisibleText('Сохранено, версия 3')).toBeInTheDocument()
+    await expectAnnounced('Сохранено, версия 3', 'polite')
     expect(screen.getByText('Версия 3', { selector: '[data-token] *, [data-token]' })).toBeInTheDocument()
     expect(screen.getByText('Новый текст задания.')).toBeInTheDocument()
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
@@ -76,7 +78,7 @@ describe('DraftSheet on the draft page', () => {
     await user.click(screen.getByRole('button', { name: 'Убрать срок' }))
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    expect(await screen.findByText('Сохранено, версия 3')).toBeInTheDocument()
+    expect(await findVisibleText('Сохранено, версия 3')).toBeInTheDocument()
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
     expect(bodyOf(patch?.[1])).toEqual({ deadline: null })
     expect(screen.getByText('Группа ИС-21, срок не задан')).toBeInTheDocument()
@@ -111,7 +113,7 @@ describe('DraftSheet on the draft page', () => {
     expect(screen.queryByRole('heading', { name: 'Не сохранено' })).toBeNull()
     // The editor stays open with the typed values, nothing is saved.
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeInTheDocument()
-    expect(screen.queryByText(/Сохранено/)).toBeNull()
+    expect(screen.queryByText(/Сохранено/, notInLiveRegion)).toBeNull()
   })
 
   it('lists the versions newest first and reads an older one', async () => {
@@ -128,8 +130,88 @@ describe('DraftSheet on the draft page', () => {
     expect(screen.getByText('Вы читаете версию 1. Текущая — версия 2.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull()
 
+    // An older version is for reading: it offers neither an edit nor a publication.
+    expect(screen.queryByRole('button', { name: 'Подготовить публикацию' })).toBeNull()
+
     await user.click(screen.getByRole('button', { name: 'Вернуться к текущей' }))
     expect(await screen.findByRole('button', { name: 'Изменить' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Подготовить публикацию' })).toBeInTheDocument()
+  })
+
+  it('names the draft at level 2 and its sections one level below', async () => {
+    renderSignedIn('/drafts/drf_assign', sheetStubs())
+    expect(await screen.findByRole('heading', { level: 2, name: 'Практика 4. Соединения таблиц (JOIN)' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Публикация' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 3, name: 'Версии' })).toBeInTheDocument()
+  })
+
+  it('offers the preparation again after a cancelled preview', async () => {
+    const user = userEvent.setup()
+    let prepared = 0
+    const { fetchMock } = renderSignedIn(
+      '/drafts/drf_assign',
+      sheetStubs({
+        // Every preparation gets a new preview, as on the server.
+        'POST /api/drafts/drf_assign/preview': () => json(200, preview({ id: `prv_${++prepared}` })),
+        'POST /api/previews/prv_1/cancel': () => json(200, preview({ status: 'cancelled' })),
+      }),
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Подготовить публикацию' }))
+    await user.click(await screen.findByRole('button', { name: 'Отменить' }))
+    expect(await screen.findByText('Публикация отменена')).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: 'Подготовить публикацию' }))
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/drafts/drf_assign/preview'))).toHaveLength(2),
+    )
+    expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeInTheDocument()
+    expect(screen.queryByText('Публикация отменена')).toBeNull()
+  })
+
+  it('drops an open preview when the draft is edited', async () => {
+    const user = userEvent.setup()
+    renderSignedIn(
+      '/drafts/drf_assign',
+      sheetStubs({
+        'POST /api/drafts/drf_assign/preview': () => json(200, preview()),
+        'PATCH /api/drafts/drf_assign': () => json(200, draft({}, { version: 3, body: 'Новый текст.', content_hash: 'hash-v3' })),
+      }),
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Подготовить публикацию' }))
+    expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Изменить' }))
+    const body = screen.getByRole('textbox', { name: 'Текст' })
+    await user.clear(body)
+    await user.type(body, 'Новый текст.')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+    expect(await findVisibleText('Сохранено, версия 3')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Подтвердить публикацию' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Подготовить публикацию' })).toBeInTheDocument()
+  })
+
+  it('asks before leaving the editor with unsaved changes', async () => {
+    const user = userEvent.setup()
+    const { router } = renderSignedIn('/drafts/drf_assign', {
+      ...sheetStubs(),
+      'GET /api/drafts': () => json(200, { drafts: [assignment] }),
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Изменить' }))
+    await user.type(screen.getByRole('textbox', { name: 'Заголовок' }), ' (черновик)')
+
+    // The editor's own way out asks first; «Остаться» keeps the typed text.
+    await user.click(screen.getByRole('button', { name: 'Отменить правку' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Остаться' }))
+    expect(screen.getByRole('textbox', { name: 'Заголовок' })).toHaveValue('Практика 4. Соединения таблиц (JOIN) (черновик)')
+
+    // A route change asks too; «Уйти без сохранения» goes.
+    await user.click(screen.getByRole('link', { name: 'Все черновики' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/drafts'))
   })
 
   it('prepares a publication from the sheet and confirms it through the shared preview card', async () => {
@@ -182,11 +264,11 @@ describe('DraftSheet on the draft page', () => {
     // The draft reloads in the background (version 3 arrives); the refusal stays on screen.
     expect(await screen.findByText('Версия 3', { selector: '[data-token] *, [data-token]' })).toBeInTheDocument()
     expect(screen.getByText('Версия устарела: текст меняли или публикацию отменили')).toBeInTheDocument()
-    expect(screen.queryByText(/Запись в журнале/)).toBeNull()
+    expect(screen.queryByText(/Запись в журнале/, notInLiveRegion)).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Показать актуальную версию' }))
     expect(await screen.findByRole('button', { name: 'Подготовить публикацию' })).toBeInTheDocument()
-    expect(screen.queryByText('Версия устарела: текст меняли или публикацию отменили')).toBeNull()
+    expect(screen.queryByText('Версия устарела: текст меняли или публикацию отменили', notInLiveRegion)).toBeNull()
   })
 
   it('says a server refusal to prepare, in the server words', async () => {

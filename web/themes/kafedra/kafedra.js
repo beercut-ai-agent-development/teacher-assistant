@@ -353,6 +353,9 @@ export const kafedraTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
+      },
+      "size:lg": {
+        "height": "44px"
       }
     },
     "badge": {
@@ -470,7 +473,15 @@ export const kafedraTheme = {
         "--color-text-secondary": "light-dark(#4c556c, #b3b8c9)"
       },
       "variant:yellow": {
-        "--color-text-secondary": "light-dark(#4c556c, #b3b8c9)"
+        "--color-text-secondary": "#3A4157",
+        "@light": {
+          "backgroundColor": "#FFE14D"
+        },
+        "@dark": {
+          "backgroundColor": "#E8C93A"
+        },
+        "--color-text-primary": "#172044",
+        "--color-text-accent": "#1F2F9E"
       },
       "elevation:low": {
         "borderRadius": "0px",

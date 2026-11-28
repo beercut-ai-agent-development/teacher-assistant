@@ -1,14 +1,20 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { REVOKE_DELAY_MS } from '../../app/saveFile'
 import { files } from '../../test/fixtures'
 import { json, renderSignedIn } from '../../test/render'
 
 describe('FilesPage', () => {
   it('downloads a file with its name through the authorized request', async () => {
-    const user = userEvent.setup()
-    const createUrl = vi.fn(() => 'blob:presentation')
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() }))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    // Spies, not replacements: restored after the test by the shared setup.
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:presentation')
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const clicks: string[] = []
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       clicks.push(this.download)
@@ -29,6 +35,11 @@ describe('FilesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Скачать SQL JOIN, ИС-21.pptx' }))
 
     await waitFor(() => expect(clicks).toEqual(['SQL JOIN, ИС-21.pptx']))
+    expect(createUrl).toHaveBeenCalledTimes(1)
+    // The object URL lives a few seconds, long enough for the browser to start the download.
+    expect(revokeUrl).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(REVOKE_DELAY_MS)
+    expect(revokeUrl).toHaveBeenCalledWith('blob:presentation')
     const download = fetchMock.mock.calls.find(([url]) => String(url) === '/api/files/file_d80d0aee9110')
     expect(new Headers(download?.[1]?.headers).get('Authorization')).toBe('Bearer test-token')
   })

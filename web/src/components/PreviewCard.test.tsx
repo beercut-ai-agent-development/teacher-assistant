@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { apiError, preview, publication } from '../test/fixtures'
+import { expectAnnounced, notInLiveRegion } from '../test/a11y'
 import { deferred, json, renderRoutes, stubApi } from '../test/render'
 import { PreviewCard } from './PreviewCard'
 
@@ -39,12 +40,14 @@ describe('PreviewCard', () => {
 
     expect(confirmCalls(fetchMock)).toHaveLength(1)
     expect(screen.getByRole('button', { name: /Подтвердить публикацию/ })).toHaveAttribute('aria-busy', 'true')
-    expect(screen.queryByText(/Запись в журнале/)).toBeNull()
+    expect(screen.queryByText(/Запись в журнале/, notInLiveRegion)).toBeNull()
 
     pending.resolve(json(200, { publication: publication(), created: true }))
     expect(await screen.findByText('Запись в журнале: pub_08d620d8ec09')).toBeInTheDocument()
     expect(screen.getByText('Опубликовано', { selector: '[data-result] *' })).toBeInTheDocument()
     expect(confirmCalls(fetchMock)).toHaveLength(1)
+    await expectAnnounced('Опубликовано. Запись в журнале: pub_08d620d8ec09.', 'polite')
+    expect(screen.getByRole('group', { name: 'Результат публикации' })).toHaveFocus()
   })
 
   it('says the version is outdated after 409 stale_confirmation, offers the current one and never says published', async () => {
@@ -64,13 +67,16 @@ describe('PreviewCard', () => {
     await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
 
     expect(await screen.findByText('Версия устарела: текст меняли или публикацию отменили')).toBeInTheDocument()
-    expect(screen.getByText(/Актуальная версия — 3\. Ничего не опубликовано\./)).toBeInTheDocument()
+    expect(screen.getByText(/Актуальная версия — 3\. Ничего не опубликовано\./, notInLiveRegion)).toBeInTheDocument()
     expect(screen.queryByText('Опубликовано', { selector: '[data-result] *' })).toBeNull()
-    expect(screen.queryByText(/Запись в журнале/)).toBeNull()
+    expect(screen.queryByText(/Запись в журнале/, notInLiveRegion)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Подтвердить публикацию' })).toBeNull()
     // The last step of the stepper is not reached.
     const stepper = screen.getByRole('list', { name: 'Шаги публикации' })
     expect(within(stepper).getByText('Опубликовано').closest('li')).not.toHaveAttribute('aria-current', 'step')
+
+    await expectAnnounced('Версия устарела: текст меняли или публикацию отменили. Ничего не опубликовано.', 'assertive')
+    expect(screen.getByRole('group', { name: 'Результат публикации' })).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: 'Показать актуальную версию' }))
     expect(onShowCurrentVersion).toHaveBeenCalledWith('drf_assign')
@@ -83,6 +89,8 @@ describe('PreviewCard', () => {
     await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
     expect(await screen.findByText('Эта версия уже опубликована')).toBeInTheDocument()
     expect(screen.getByText('Запись в журнале: pub_08d620d8ec09')).toBeInTheDocument()
+    await expectAnnounced('Эта версия уже опубликована. Запись в журнале: pub_08d620d8ec09.', 'polite')
+    expect(screen.getByRole('group', { name: 'Результат публикации' })).toHaveFocus()
   })
 
   it('says the role may not publish after 403 publish_forbidden', async () => {
@@ -93,8 +101,32 @@ describe('PreviewCard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
     expect(await screen.findByText('Нет права публиковать')).toBeInTheDocument()
-    expect(screen.getByText(/Нет права публиковать в этом курсе\./)).toBeInTheDocument()
+    expect(screen.getByText(/Нет права публиковать в этом курсе\./, notInLiveRegion)).toBeInTheDocument()
     expect(screen.queryByText('Опубликовано', { selector: '[data-result] *' })).toBeNull()
+    await expectAnnounced(/Нет права публиковать\. Нет права публиковать в этом курсе\./, 'assertive')
+    expect(screen.getByRole('group', { name: 'Результат публикации' })).toHaveFocus()
+  })
+
+  it('says the result is unknown when the connection drops during confirmation, and lets it be repeated', async () => {
+    const user = userEvent.setup()
+    let calls = 0
+    const { fetchMock } = renderCard({
+      'POST /api/previews/prv_1/confirm': () => {
+        calls += 1
+        if (calls === 1) throw new TypeError('Failed to fetch')
+        return json(200, { publication: publication(), created: false })
+      },
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
+    expect(await screen.findByText('Результат неизвестен')).toBeInTheDocument()
+    expect(screen.getByText(/повтор не создаст вторую запись/, notInLiveRegion)).toBeInTheDocument()
+    expect(screen.queryByText(/не подтверждена/, notInLiveRegion)).toBeNull()
+    await expectAnnounced(/Результат неизвестен\./, 'assertive')
+
+    await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
+    expect(await screen.findByText('Эта версия уже опубликована')).toBeInTheDocument()
+    expect(confirmCalls(fetchMock)).toHaveLength(2)
   })
 
   it('cancels the publication', async () => {
@@ -105,7 +137,11 @@ describe('PreviewCard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Отменить' }))
     expect(await screen.findByText('Публикация отменена')).toBeInTheDocument()
-    await waitFor(() => expect(confirmCalls(fetchMock)).toHaveLength(0))
+    const cancels = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/cancel'))
+    expect(cancels).toHaveLength(1)
+    expect(confirmCalls(fetchMock)).toHaveLength(0)
     expect(screen.queryByRole('button', { name: 'Подтвердить публикацию' })).toBeNull()
+    await expectAnnounced('Публикация отменена. Ничего не опубликовано.', 'polite')
+    expect(screen.getByRole('group', { name: 'Результат публикации' })).toHaveFocus()
   })
 })

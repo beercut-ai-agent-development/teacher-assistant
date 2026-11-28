@@ -38,7 +38,11 @@ export function usePutMaterial() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ courseId, slug, body }: PutMaterial) => api.put<AnchorsResponse>(documentPath(courseId, slug), body),
-    onSuccess: (_, { courseId, slug }) => {
+    onSuccess: (_, { courseId, slug, body }) => {
+      // The reading view shows the saved text at once; the re-read confirms it from the server.
+      queryClient.setQueryData<DocumentContent>(materialKeys.document(courseId, slug), previous =>
+        previous ? { ...previous, markdown: body.markdown, title: body.title ?? previous.title } : previous,
+      )
       void queryClient.invalidateQueries({ queryKey: materialKeys.document(courseId, slug) })
       void queryClient.invalidateQueries({ queryKey: materialKeys.list })
     },
