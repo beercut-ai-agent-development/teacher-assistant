@@ -66,7 +66,10 @@ class _TimeLimit(Exception):
 
 
 class _BudgetedLLM:
-    """Counts the turn's model requests and stops the turn before one past its budget."""
+    """Counts the turn's model requests and stops the turn before one past its budget.
+
+    `offline` records whether any request was answered by the offline stand-in.
+    """
 
     def __init__(
         self, inner: LLMClient, *, timer: Callable[[], float], started: float, budget: float
@@ -76,6 +79,7 @@ class _BudgetedLLM:
         self._started = started
         self._budget = budget
         self.calls = 0
+        self.offline = False
 
     def complete(
         self,
@@ -89,13 +93,15 @@ class _BudgetedLLM:
         if self._timer() - self._started >= self._budget:
             raise _TimeLimit
         self.calls += 1
-        return self._inner.complete(
+        response = self._inner.complete(
             messages,
             tools=tools,
             max_tokens=max_tokens,
             temperature=temperature,
             response_format=response_format,
         )
+        self.offline = self.offline or response.offline
+        return response
 
 
 class TurnRunner:
@@ -129,11 +135,14 @@ class TurnRunner:
             turn.execute(text)
         except _TimeLimit:
             reply.status = "time_limit"
-            reply.text = TIME_LIMIT_TEXT
             reply.sources = []
-            return None
+            turn.parts, turn.preview_id = [TIME_LIMIT_TEXT], None
         finally:
             self.llm_calls = llm.calls
+        reply.offline = llm.offline
+        if llm.offline:
+            # The last part of the turn: the orchestrator only adds notices and a preview after it.
+            turn.parts.append(render.OFFLINE_NOTE)
         reply.text = "\n\n".join(turn.parts)
         return turn.preview_id
 
