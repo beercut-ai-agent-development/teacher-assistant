@@ -1,9 +1,14 @@
+import json
 import sqlite3
+from io import BytesIO
 
 from fastapi.testclient import TestClient
+from pptx import Presentation
 
+from app.agent.fallback import FallbackLLM
 from app.api.main import create_app
 from app.config import Settings
+from app.llm.client import GatewayLLM, LLMError
 from tests.helpers import chat, lesson_fields, login, plan, said
 
 S3_TEXT = "Подготовь план занятия и задание по JOIN для ИС-21"
@@ -166,3 +171,95 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
     assert records["total"] == 1
     assert records["publications"][0]["id"] == published["publication"]["id"]
     assert len(llm.calls) == calls + 1
+
+
+def test_offline_setting_serves_chat_without_a_key(tmp_path):  # S1 without the gateway
+    app = create_app(
+        Settings(
+            _env_file=None,
+            db_path=tmp_path / "offline.db",
+            stand_now="2026-12-02T08:00:00+09:00",
+            gigachat_api_key=None,
+            llm_offline=True,
+        )
+    )
+    client = TestClient(app)
+    reply = chat(client, login(client), "Что у меня сегодня?")
+    assert reply["status"] == "ok" and reply["offline"] is True
+    assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
+
+
+def test_fallback_setting_answers_when_the_gateway_fails(api):
+    client, llm = api([LLMError("unavailable")], llm_fallback_offline=True)
+    reply = chat(client, login(client), "Что у меня сегодня?")
+    assert reply["status"] == "ok" and reply["offline"] is True
+    assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
+    assert len(llm.calls) == 1
+
+
+def test_fallback_gateway_gets_one_attempt(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        db_path=tmp_path / "fallback.db",
+        stand_now="2026-12-02T08:00:00+09:00",
+        gigachat_api_key="test-key",
+        llm_max_retries=2,
+        llm_fallback_offline=True,
+    )
+    llm = create_app(settings).state.agent._llm
+    assert isinstance(llm, FallbackLLM) and isinstance(llm._primary, GatewayLLM)
+    assert llm._primary._max_retries == 0  # the stand-in is the retry
+    assert isinstance(
+        create_app(settings.model_copy(update={"llm_fallback_offline": False})).state.agent._llm,
+        GatewayLLM,
+    )
+
+
+S9_TEXT = "Сделай слайды по JOIN для ИС-21"
+
+
+def s9_script():
+    points = {"points": ["Первый тезис.", "Второй тезис.", "Третий тезис."]}
+    return [
+        plan(schedule="next", search="JOIN", group="ИС-21", make=["slides"]),
+        said(json.dumps(points, ensure_ascii=False)),
+    ]
+
+
+def test_slides_from_the_chat_download_as_a_file(api):  # S9
+    client, _ = api(s9_script())
+    headers = login(client)
+    reply = chat(client, headers, S9_TEXT)
+    assert [s["tool"] for s in reply["trace"]][-1] == "export_presentation"
+    assert reply["draft_id"] is None
+    (stored,) = reply["files"]
+    assert stored["name"] == "SQL JOIN, ИС-21.pptx" and stored["kind"] == "pptx"
+    assert stored["url"] == f"/api/files/{stored['id']}"
+    r = client.get(stored["url"], headers=headers)
+    assert r.status_code == 200 and len(r.content) == stored["size"]
+    deck = Presentation(BytesIO(r.content))
+    assert deck.slides[1].shapes.title.text == "Цели"
+    listed = client.get("/api/files", headers=headers).json()["files"]
+    assert [f["id"] for f in listed] == [stored["id"]]
+
+
+def _background(content):
+    deck = Presentation(BytesIO(content))
+    return str(deck.slide_masters[0].background.fill.fore_color.rgb)
+
+
+def test_presentation_template_is_honoured(api):
+    client, _ = api([*s9_script(), *s9_script()])
+    headers = login(client)
+    sage = chat(client, headers, S9_TEXT)["files"][0]
+    r = client.post(
+        "/api/chat", json={"text": S9_TEXT, "presentation_template": "midnight"}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    midnight = r.json()["files"][0]
+    contents = [client.get(f["url"], headers=headers).content for f in (sage, midnight)]
+    assert _background(contents[0]) != _background(contents[1])
+    bad = client.post(
+        "/api/chat", json={"text": S9_TEXT, "presentation_template": "neon"}, headers=headers
+    )
+    assert bad.status_code == 422

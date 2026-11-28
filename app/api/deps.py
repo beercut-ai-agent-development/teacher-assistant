@@ -79,7 +79,8 @@ Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 
 
 def get_deps(request: Request, conn: Conn) -> AgentDeps:
-    return build_deps(conn, request.app.state.clock)
+    settings = request.app.state.settings
+    return build_deps(conn, request.app.state.clock, public_base_url=settings.public_base_url)
 
 
 _bearer = HTTPBearer(auto_error=False)

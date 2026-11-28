@@ -11,6 +11,8 @@ DATA_DIR = Path(__file__).with_name("data")
 
 # Children before parents, so the wipe works with foreign keys enabled.
 _TABLES_TO_WIPE = (
+    "files",
+    "submissions",
     "audit_log",
     "messages",
     "conversations",
@@ -65,3 +67,37 @@ def reset_demo(conn: sqlite3.Connection, clock: Clock) -> None:
                 kind=doc["kind"],
                 markdown=(DATA_DIR / doc["file"]).read_text(encoding="utf-8"),
             )
+
+
+# The conflicting requirement of scenario E3: a second submission format for practice 4.
+PDF_CONFLICT = {
+    "course_id": "db",
+    "slug": "praktika-4-format-pdf",
+    "title": "Дополнение к практике 4",
+    "kind": "note",
+    "file": "fixtures/praktika-4-format-pdf.md",
+}
+
+
+def set_pdf_conflict(conn: sqlite3.Connection, clock: Clock, enabled: bool) -> None:
+    """Add the conflicting document to course `db`, or remove it with its sections."""
+    store = MaterialsStore(conn, clock)
+    with conn:
+        if enabled:
+            store.upsert_document(
+                course_id=PDF_CONFLICT["course_id"],
+                slug=PDF_CONFLICT["slug"],
+                title=PDF_CONFLICT["title"],
+                kind=PDF_CONFLICT["kind"],
+                markdown=(DATA_DIR / PDF_CONFLICT["file"]).read_text(encoding="utf-8"),
+            )
+        else:
+            store.delete_document(course_id=PDF_CONFLICT["course_id"], slug=PDF_CONFLICT["slug"])
+
+
+def pdf_conflict_enabled(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM documents WHERE course_id = ? AND slug = ?",
+        (PDF_CONFLICT["course_id"], PDF_CONFLICT["slug"]),
+    ).fetchone()
+    return row is not None

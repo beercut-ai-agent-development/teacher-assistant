@@ -303,3 +303,80 @@ def test_replace_text_respects_word_boundaries():
         "Файл `join4.sql`."
     )
     assert replace_text("Напишите «два» запроса.", "«два»", "«три»") == "Напишите «три» запроса."
+
+
+# --- slides -----------------------------------------------------------------------------------
+
+POINTS = ["Первый тезис.", "Второй тезис.", "Третий тезис."]
+INNER_JOIN_EXAMPLE = (
+    "SELECT o.id, c.name, o.amount\n"
+    "FROM orders AS o\n"
+    "INNER JOIN customers AS c ON c.id = o.customer_id;"
+)
+
+
+def _slides(deps, **over):
+    hits = deps.materials.search(course_ids=["db"], query="JOIN", limit=5)
+    base = drafting.base_document(hits, deps.materials.document_sections)
+    args = {
+        "topic": "SQL JOIN",
+        "course_title": "Базы данных",
+        "group": "ИС-21",
+        "base_sections": base,
+        "context": drafting.context_sections(hits, base),
+        "points": POINTS,
+        **over,
+    }
+    return drafting.slides_plan(**args)
+
+
+def test_slides_plan_quotes_the_materials(deps):
+    deck = _slides(deps)
+    assert deck.title == "SQL JOIN" and deck.subtitle == "Базы данных, группа ИС-21"
+    assert deck.goals == [
+        "Научиться соединять таблицы запросами INNER JOIN и LEFT JOIN.",
+        "Понимать, какие строки попадают в результат каждого вида соединения.",
+    ]
+    assert deck.explanation == POINTS
+    assert deck.example == INNER_JOIN_EXAMPLE
+    assert deck.practice == [
+        "Напишите два запроса к базе shop:",
+        "INNER JOIN: список заказов с именем клиента (таблицы orders и customers).",
+        "LEFT JOIN: список всех клиентов с их заказами, включая клиентов без заказов.",
+        "Добавьте пояснение: сравните результаты двух запросов и объясните, почему число строк"
+        " различается.",
+        "Один SQL-файл practice4.sql с двумя запросами.",
+    ]
+
+
+def test_slides_plan_without_a_group_names_the_course_only(deps):
+    assert _slides(deps, group=None).subtitle == "Базы данных"
+
+
+def test_slides_plan_without_goals_takes_the_intro_and_without_code_has_no_example(deps):
+    sections = deps.materials.document_sections("db", "praktika-4")
+    base = [s for s in sections if s.section_title != "Цели"]
+    deck = _slides(deps, base_sections=base, context=base)
+    assert deck.goals == ["Практическое занятие по теме «SQL JOIN» курса «Базы данных»."]
+    assert deck.example is None
+
+
+def test_slides_plan_cuts_a_long_line_at_a_word():
+    long = "слово " * 60
+    section = Section(
+        anchor="db/x#zadanie",
+        course_id="db",
+        document_slug="x",
+        document_title="X",
+        section_title="Задание",
+        text=long,
+    )
+    deck = drafting.slides_plan(
+        topic="X",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[section],
+        context=[section],
+        points=POINTS,
+    )
+    assert len(deck.practice[0]) <= 240 and deck.practice[0].endswith("слово…")

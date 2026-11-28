@@ -22,6 +22,7 @@ from app.agent.drafting import (
     numbered_lines,
     replace_line,
     replace_text,
+    slides_plan,
     stage_durations,
 )
 from app.agent.grounding import asks_deadline, stated_dates
@@ -40,6 +41,7 @@ from app.agent.prompts import CurrentDraft
 from app.agent.reply import (
     TIME_LIMIT_TEXT,
     AgentReply,
+    ReplyFile,
     TraceStep,
     append_step,
     llm_unavailable_text,
@@ -54,11 +56,13 @@ from app.agent.tools import (
 )
 from app.clock import TZ, parse_local_datetime
 from app.drafts import Draft, DraftKind, DraftNotFound
+from app.export.pptx import TemplateName
 from app.llm.client import ChatMessage, LLMClient, LLMError, LLMResponse, ToolSpec
 from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
 
-_DRAFT_ORDER = ("lesson_plan", "announcement", "assignment")  # the assignment becomes current
+# The assignment is saved last and becomes current; slides are a file, not a draft.
+_CREATION_ORDER = ("lesson_plan", "slides", "announcement", "assignment")
 
 
 class _TimeLimit(Exception):
@@ -66,7 +70,10 @@ class _TimeLimit(Exception):
 
 
 class _BudgetedLLM:
-    """Counts the turn's model requests and stops the turn before one past its budget."""
+    """Counts the turn's model requests and stops the turn before one past its budget.
+
+    `offline` records whether any request was answered by the offline stand-in.
+    """
 
     def __init__(
         self, inner: LLMClient, *, timer: Callable[[], float], started: float, budget: float
@@ -76,6 +83,7 @@ class _BudgetedLLM:
         self._started = started
         self._budget = budget
         self.calls = 0
+        self.offline = False
 
     def complete(
         self,
@@ -89,13 +97,15 @@ class _BudgetedLLM:
         if self._timer() - self._started >= self._budget:
             raise _TimeLimit
         self.calls += 1
-        return self._inner.complete(
+        response = self._inner.complete(
             messages,
             tools=tools,
             max_tokens=max_tokens,
             temperature=temperature,
             response_format=response_format,
         )
+        self.offline = self.offline or response.offline
+        return response
 
 
 class TurnRunner:
@@ -118,22 +128,34 @@ class TurnRunner:
         self.llm_calls = 0
 
     def run(
-        self, *, deps: AgentDeps, teacher_id: str, reply: AgentReply, text: str, started: float
+        self,
+        *,
+        deps: AgentDeps,
+        teacher_id: str,
+        reply: AgentReply,
+        text: str,
+        started: float,
+        presentation_template: TemplateName = "sage",
     ) -> str | None:
         """Fill `reply` and return the id of the preview the turn prepared, if any."""
         llm = _BudgetedLLM(
             self._llm, timer=self._timer, started=started, budget=self._turn_budget_seconds
         )
-        turn = _Turn(deps, teacher_id, reply, llm, self._registry, self._constrained)
+        turn = _Turn(
+            deps, teacher_id, reply, llm, self._registry, self._constrained, presentation_template
+        )
         try:
             turn.execute(text)
         except _TimeLimit:
             reply.status = "time_limit"
-            reply.text = TIME_LIMIT_TEXT
             reply.sources = []
-            return None
+            turn.parts, turn.preview_id = [TIME_LIMIT_TEXT], None
         finally:
             self.llm_calls = llm.calls
+        reply.offline = llm.offline
+        if llm.offline:
+            # The last part of the turn: the orchestrator only adds notices and a preview after it.
+            turn.parts.append(render.OFFLINE_NOTE)
         reply.text = "\n\n".join(turn.parts)
         return turn.preview_id
 
@@ -155,6 +177,7 @@ class _Turn:
         llm: LLMClient,
         registry: ToolRegistry,
         constrained: bool,
+        presentation_template: TemplateName,
     ) -> None:
         self.deps = deps
         self.teacher_id = teacher_id
@@ -162,6 +185,7 @@ class _Turn:
         self.llm = llm
         self.registry = registry
         self.constrained = constrained
+        self.presentation_template = presentation_template
         self.cid = reply.conversation_id
         self.today = deps.clock.now().astimezone(TZ).date()
         self.courses = accessible_courses(deps, teacher_id)
@@ -504,13 +528,14 @@ class _Turn:
         make = self.plan.make
         schedule: ToolResult | None = None
         lessons: list[dict[str, Any]] = []
-        if self.plan.schedule != "none" or "lesson_plan" in make:
+        # Slides need the lesson and the materials exactly like a lesson plan.
+        if self.plan.schedule != "none" or "lesson_plan" in make or "slides" in make:
             period = "next" if self.plan.schedule == "none" else self.plan.schedule
             schedule = self._schedule(period, infer_course=True)
             lessons = schedule.data.get("lessons", []) if schedule.status == "ok" else []
         query = self.plan.search or (lessons[0]["topic"] if lessons else self.question)
         hits: list[SectionHit] = []
-        if "lesson_plan" in make or "assignment" in make:
+        if {"lesson_plan", "slides", "assignment"} & set(make):
             found = self._search(query)
             if found is None:
                 return
@@ -530,20 +555,24 @@ class _Turn:
             self.parts.append(render.MATERIALS_UNAVAILABLE)
             return
         context = context_sections(hits, base)
-        for kind in _DRAFT_ORDER:
+        for kind in _CREATION_ORDER:
             if kind not in make:
                 continue
             if kind == "lesson_plan":
                 go_on = self._lesson_plan(course, schedule, lesson, context)
+            elif kind == "slides":
+                go_on = self._slides(course, base, context, lesson, query)
             elif kind == "announcement":
                 go_on = self._announcement(course, lessons)
             else:
                 go_on = self._assignment(course, hits, base, lesson, query)
             if not go_on:
                 break
-        # Publish only if every kind asked for was saved: else the current draft may be
-        # another one than the teacher asked to publish.
-        if self.plan.publish and set(make) <= self.saved_kinds:
+        # Publish only if every draft kind asked for was saved: else the current draft may be
+        # another one than the teacher asked to publish. Slides are not a draft: a request for
+        # slides alone has nothing to publish.
+        drafts_asked = set(make) - {"slides"}
+        if self.plan.publish and drafts_asked and drafts_asked <= self.saved_kinds:
             self._publish()
         if self.draft_sources:
             self.reply.sources = self.draft_sources
@@ -595,6 +624,61 @@ class _Turn:
                 body=lesson_plan_body(lesson, fields),
                 source_anchors=[s.anchor for s in context],
             )
+        return True
+
+    def _slides(
+        self,
+        course: dict[str, str],
+        base: list[Section],
+        context: list[Section],
+        lesson: dict[str, Any] | None,
+        query: str,
+    ) -> bool:
+        """Build the deck; False if the model failed and the other kinds must wait."""
+        try:
+            points = compose.slides_points(self.llm, sections=context, constrained=self.constrained)
+        except LLMError as exc:
+            self._unavailable(exc)
+            return False
+        lessons = [lesson] if lesson is not None else []
+        if self._date_guard("\n".join(points), [s.text for s in context], lessons):
+            return True
+        if lesson is not None:
+            topic = lesson["topic"]
+        else:
+            topic = base[0].document_title if base else query
+        group = self._draft_group(course, lesson)
+        deck = slides_plan(
+            topic=topic,
+            course_title=course["title"],
+            group=group,
+            base_sections=base,
+            context=context,
+            points=points,
+        )
+        result = self._tool(
+            "export_presentation",
+            course=course["id"],
+            group=group,
+            template=self.presentation_template,
+            plan=deck.model_dump(),
+            source_anchors=[s.anchor for s in context],
+        )
+        if result.status != "ok" or result.file_id is None:
+            self.parts.append(render.tool_problem(result))
+            return True
+        name = result.data["name"]
+        self.reply.files.append(
+            ReplyFile(
+                id=result.file_id,
+                name=name,
+                kind="pptx",
+                size=result.data["size"],
+                url=f"/api/files/{result.file_id}",
+            )
+        )
+        self.parts.append(render.slides_ready(name, result.data["slides"]))
+        self._add_sources(result.sources)
         return True
 
     def _announcement(self, course: dict[str, str], lessons: list[dict[str, Any]]) -> bool:
@@ -697,8 +781,12 @@ class _Turn:
         if draft.kind == DraftKind.ASSIGNMENT and current.deadline is None:
             self.parts.append(render.DEADLINE_MISSING)
         self.saved_kinds.add(kind)
+        self._add_sources(result.sources)
+
+    def _add_sources(self, sources: Sequence[SourceRef]) -> None:
+        """Add the sources of a saved draft or a built file, each anchor once."""
         seen = {source.anchor for source in self.draft_sources}
-        for source in result.sources:
+        for source in sources:
             if source.anchor not in seen:
                 seen.add(source.anchor)
                 self.draft_sources.append(source)

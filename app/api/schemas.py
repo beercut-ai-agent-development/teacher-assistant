@@ -1,16 +1,19 @@
 """Request and response bodies of the HTTP API that are not domain models."""
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.agent.conversations import ConversationInfo, StoredMessage
 from app.audit import AuditRecord
 from app.clock import parse_local_datetime
-from app.drafts import Draft
+from app.drafts import Draft, DraftVersion
+from app.files import StoredFile
 from app.publication import Publication
 from app.sources.materials import DocumentInfo
 from app.sources.schedule import Lesson
+from app.submissions import SubmissionInfo
 
 
 class LoginRequest(BaseModel):
@@ -42,6 +45,7 @@ class LoginResponse(MeResponse):
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
     text: Annotated[str, Field(min_length=1, max_length=4000)]
+    presentation_template: Literal["sage", "midnight"] = "sage"
 
 
 class LessonsResponse(BaseModel):
@@ -72,6 +76,10 @@ class AnchorsResponse(BaseModel):
 
 class DraftsResponse(BaseModel):
     drafts: list[Draft]
+
+
+class DraftVersionsResponse(BaseModel):
+    versions: list[DraftVersion]
 
 
 class DraftPatch(BaseModel):
@@ -119,12 +127,44 @@ class FlagsRequest(BaseModel):
 
     schedule_down: bool | None = None
     materials_down: bool | None = None
+    pdf_conflict: bool | None = None
 
 
 class Flags(BaseModel):
     schedule_down: bool
     materials_down: bool
+    pdf_conflict: bool
 
 
 class FlagsResponse(BaseModel):
     flags: Flags
+
+
+class ConversationsResponse(BaseModel):
+    conversations: list[ConversationInfo]
+
+
+class MessagesResponse(BaseModel):
+    messages: list[StoredMessage]
+
+
+class ModelUsageResponse(BaseModel):
+    configured: bool
+    offline: bool
+    used: int | float | None
+    remaining: int | float | None
+    tokens: int | float | None
+    remaining_tokens: int | float | None
+
+
+class SubmissionJson(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    text: str
+
+
+class SubmissionsResponse(BaseModel):
+    submissions: list[SubmissionInfo]
+
+
+class FilesResponse(BaseModel):
+    files: list[StoredFile]
