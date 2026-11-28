@@ -30,7 +30,7 @@ Bullet = Annotated[
 TITLE_LAYOUT = "Title Slide"
 BODY_LAYOUT = "Title and Body"
 CODE_FONT = "Courier New"
-EXAMPLE_LINES = 12  # a longer example is cut and the line «…» added
+EXAMPLE_LINES = 8  # a longer example is cut and the line «…» added
 EXAMPLE_LINE_CHARS = 100  # a longer example line is cut and «…» added
 NAME_CHARS = 80  # the file name before `.pptx`
 
@@ -64,7 +64,7 @@ def file_name(topic: str, group: str | None) -> str:
 
 
 def _example_lines(example: str) -> list[str]:
-    """At most 12 lines of the example, each at most 100 characters, cut lines marked «…»."""
+    """At most 8 lines of the example, each at most 100 characters, cut lines marked «…»."""
     lines = [
         line if len(line) <= EXAMPLE_LINE_CHARS else f"{line[:EXAMPLE_LINE_CHARS]}…"
         for line in example.splitlines()

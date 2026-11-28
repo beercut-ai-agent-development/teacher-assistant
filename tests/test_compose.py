@@ -25,6 +25,7 @@ from app.agent.compose import (
     revision,
     slides_points,
     small_talk,
+    states_points,
     suggestions,
     ungrounded_dates,
 )
@@ -439,3 +440,20 @@ def test_long_slides_points_are_cut_not_rejected():
 def test_slides_points_are_stripped():
     llm = scripted(json.dumps({"points": [" Один. ", "Два.", "Три."]}, ensure_ascii=False))
     assert slides_points(llm, sections=[SECTION])[0] == "Один."
+
+
+@pytest.mark.parametrize(
+    ("text", "scored"),
+    [
+        ("Работа на 3 балла.", True),
+        ("Это 10 баллов.", True),
+        ("Вы набрали 3 из 10.", True),
+        ("Итог 10/10.", True),
+        ("Итог 3 / 10.", True),
+        ("Запрос INNER JOIN написан верно, добавьте LEFT JOIN.", False),
+        ("Пересдайте работу до 20.12.2026.", False),
+        ("Добавьте сравнение двух запросов.", False),
+    ],
+)
+def test_states_points(text, scored):
+    assert states_points(text) is scored

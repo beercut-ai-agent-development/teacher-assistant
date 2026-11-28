@@ -9,6 +9,7 @@ from app.agent.drafting import (
     replace_line,
     replace_text,
 )
+from app.demo.seed import set_pdf_conflict
 from app.sources.materials import Section
 
 LESSON_1 = {
@@ -354,6 +355,16 @@ def test_slides_plan_without_a_group_names_the_course_only(deps):
     assert _slides(deps, group=None).subtitle == "Базы данных"
 
 
+def test_slides_plan_without_a_course_title_or_group_names_the_topic(deps):
+    assert _slides(deps, course_title="", group=None).subtitle == "SQL JOIN"
+
+
+def test_slides_plan_quotes_the_chosen_format_section(deps):
+    chosen = _section("pdf", "Формат сдачи", "Один PDF-файл practice4.pdf. Принимается только PDF.")
+    deck = _slides(deps, format_override=chosen)
+    assert deck.practice[-1] == "Один PDF-файл practice4.pdf."
+
+
 def test_slides_plan_without_goals_takes_the_intro_and_without_code_has_no_example(deps):
     sections = deps.materials.document_sections("db", "praktika-4")
     base = [s for s in sections if s.section_title != "Цели"]
@@ -440,3 +451,120 @@ def test_slides_plan_ignores_an_unclosed_code_fence():
         points=POINTS,
     )
     assert deck.example is None
+
+
+# --- conflicting submission formats (D5) ------------------------------------------------------
+
+
+def _note(anchor_slug, title, text, course_id="db"):
+    return Section(
+        anchor=f"{course_id}/note#{anchor_slug}",
+        course_id=course_id,
+        document_slug="note",
+        document_title="Дополнение",
+        section_title=title,
+        text=text,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "formats"),
+    [
+        ("Один SQL-файл `practice4.sql` с двумя запросами.", {"sql"}),
+        ("Сдайте practice4.sql.", {"sql"}),
+        ("Сдайте PDF-файлом `practice4.pdf`. Включите оба SQL-запроса.", {"pdf"}),
+        ("Что сдавать: CSV-файл `summary.csv`.", {"csv"}),
+        ("Отчёт в .docx и архив ZIP.", {"docx", "zip"}),
+        ("Формат файла указан в описании каждой практики.", set()),
+        ("Напишите SQL-запрос к базе.", set()),
+    ],
+)
+def test_submission_formats(text, formats):
+    assert drafting.submission_formats(text) == formats
+
+
+def test_format_conflict_finds_the_pdf_addendum(deps, clock):
+    set_pdf_conflict(deps.conn, clock, True)
+    base = deps.materials.document_sections("db", "praktika-4")
+    (addendum,) = deps.materials.document_sections("db", "praktika-4-format-pdf")
+    fmt = drafting.find_requirements([], base).format
+    first, second = drafting.format_conflict([fmt, addendum])
+    assert (first.anchor, second.anchor) == (fmt.anchor, addendum.anchor)
+
+
+def test_demo_materials_without_the_addendum_have_no_conflict(deps):
+    sections = [
+        section
+        for course_id, slug in (
+            ("db", "praktika-4"),
+            ("db", "metodichka"),
+            ("db", "lekciya-4"),
+            ("da", "praktikum"),
+        )
+        for section in deps.materials.document_sections(course_id, slug)
+    ]
+    assert drafting.format_conflict(sections) is None
+
+
+def test_format_conflict_needs_two_submission_sections_of_one_course():
+    sql = _note("a", "Формат сдачи", "Один SQL-файл practice4.sql.")
+    pdf = _note("b", "Формат сдачи", "Только PDF.")
+    same = _note("c", "Сдача работы", "Сдайте practice4.sql.")
+    not_submission = _note("d", "Учебная база", "Скачайте базу shop.pdf.")
+    other_course = _note("e", "Формат сдачи", "Только PDF.", course_id="da")
+    assert drafting.format_conflict([sql, same]) is None
+    assert drafting.format_conflict([sql, not_submission]) is None
+    assert drafting.format_conflict([sql, other_course]) is None
+    assert drafting.format_conflict([sql, same, pdf]) == (sql, pdf)
+
+
+def test_chosen_format_section_replaces_the_base_one(deps):
+    base = deps.materials.document_sections("db", "praktika-4")
+    chosen = _note("pdf", "Формат сдачи", "Сдайте одним PDF-файлом. Принимается только PDF.")
+    req = drafting.find_requirements([], base, format_override=chosen)
+    assert req.format == chosen and req.task.anchor == "db/praktika-4#zadanie"
+    body = drafting.assignment_body(req, None)
+    assert (
+        "Формат сдачи\nСдайте одним PDF-файлом. Принимается только PDF.\n"
+        "Источник: Дополнение — Формат сдачи"
+    ) in body
+    assert "practice4.sql" not in body
+
+
+def _doc_section(slug, document, title, text):
+    return Section(
+        anchor=f"db/{slug}#{title}",
+        course_id="db",
+        document_slug=slug,
+        document_title=document,
+        section_title=title,
+        text=text,
+    )
+
+
+def test_sections_about_different_works_do_not_conflict():
+    theme_3 = _doc_section("p", "Практикум", "Тема 3. Фильтрация", "Что сдавать: CSV-файл.")
+    theme_5 = _doc_section("p", "Практикум", "Тема 5. Отчёт", "Что сдавать: отчёт в PDF.")
+    assert drafting.format_conflict([theme_3, theme_5]) is None
+
+
+def test_a_numbered_work_conflicts_with_a_general_rule():
+    practice = _doc_section(
+        "praktika-4", "Практика 4. Соединения таблиц (JOIN)", "Формат сдачи", "Один SQL-файл."
+    )
+    general = _doc_section("rules", "Методичка", "Сдача работ", "Все работы сдаются в PDF.")
+    assert drafting.format_conflict([practice, general]) == (practice, general)
+
+
+def test_the_same_work_named_in_another_case_conflicts():
+    practice = _doc_section("a", "Практика 4", "Формат сдачи", "Один SQL-файл.")
+    addendum = _doc_section("b", "Дополнение к практике 4", "Сдача", "Только PDF.")
+    other = _doc_section("c", "Дополнение к практике 5", "Сдача", "Только PDF.")
+    assert drafting.format_conflict([practice, addendum]) == (practice, addendum)
+    assert drafting.format_conflict([practice, other]) is None
+
+
+def test_a_submission_cue_starts_a_word():
+    practice = _doc_section("a", "Практика 4", "Формат сдачи", "Один SQL-файл.")
+    course = _doc_section("b", "Курс", "Информатика", "Лекции лежат в PDF.")
+    assert drafting.format_conflict([practice, course]) is None

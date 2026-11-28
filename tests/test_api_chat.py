@@ -309,7 +309,7 @@ def test_review_over_http_is_a_feedback_draft_that_never_publishes(api):  # S10
     assert total(client, headers) == 0
 
 
-def test_chat_refuses_another_teachers_submission(api):
+def test_chat_refuses_another_teachers_submission(api):  # Review Focus 3
     client, llm = api([plan(), said("Здравствуйте!")])
     foreign = upload(client, login(client, "teacher-guest"))
     headers = login(client)

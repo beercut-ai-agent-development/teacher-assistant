@@ -121,7 +121,8 @@ SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
 _HISTORY_LIMIT = 6
 _HISTORY_CHARS = 500
 _CITATION = re.compile(r"\[(\d+)\]")
-_POINTS = re.compile(r"\d+\s*балл", re.IGNORECASE)
+# A score: «3 балла», «3 из 10», «10/10».
+_SCORE = re.compile(r"\d+\s*балл|\d+\s+из\s+\d+|\d+\s*/\s*\d+", re.IGNORECASE)
 
 
 def _sections_block(
@@ -274,7 +275,8 @@ def slides_points(
 def _finding(item: ReviewCriterion) -> str:
     """One finding for the model, without points: the comment never states them."""
     if item.points is None:
-        return f"- {item.criterion}: {item.advice}"
+        quoted = f" Найдено: {item.fragment}" if item.fragment else ""
+        return f"- {item.criterion}: {item.advice}{quoted}"
     if item.found:
         return f"- {item.criterion}: найдено — {item.fragment}"
     return f"- {item.criterion}: не найдено. {item.advice}"
@@ -295,8 +297,8 @@ def review_comment(llm: LLMClient, *, work: str, criteria: Sequence[ReviewCriter
 
 
 def states_points(text: str) -> bool:
-    """True if the text gives a score: a number followed by «балл…»."""
-    return _POINTS.search(text) is not None
+    """True if the text gives a score: «N балл…», «N из M» or «N/M»."""
+    return _SCORE.search(text) is not None
 
 
 def _edit_request(request: str, body: str) -> str:

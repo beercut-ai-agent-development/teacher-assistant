@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from typing import Any
 
-from app.agent import compose, render
+from app.agent import compose, formats, render
 from app.agent.deps import AgentDeps
 from app.agent.drafting import (
     MIN_LESSON_MINUTES,
@@ -35,6 +35,7 @@ from app.agent.plan import (
     ground_plan,
     make_plan,
     match_course,
+    match_side,
     replacement_request,
 )
 from app.agent.prompts import CurrentDraft
@@ -227,6 +228,7 @@ class _Turn:
             # A new turn withdraws the clarifying question whatever the answer is.
             self.deps.conversations.update_state(self.cid, pending_plan=None)
         plan = None if pending is None else self._resumed(pending, text)
+        resumed = plan is not None
         if plan is not None:
             self.question = pending["text"]
             user_text = f"{pending['text']}\n{text}"
@@ -238,6 +240,9 @@ class _Turn:
         plan = self._deadline_from_message(plan)
         if plan is None:
             return
+        if not resumed:
+            # After the deadline rule: an echoed deadline it drops does not clear `make`.
+            plan = self._only_what_was_asked(plan, text)
         self.plan = plan
         self.ctx = ToolContext(
             deps=self.deps,
@@ -250,10 +255,19 @@ class _Turn:
         if not self._resolve_scope():
             return
         if review_id is not None:
-            # A message without a work continues the review unless it asks for something else.
-            if self.submission_id is not None or not self._other_action():
+            # A message without a work continues the review unless it asks for something else,
+            # and only if it finds the assignment: one chance, then the work is forgotten and
+            # the message is an ordinary turn.
+            if self.submission_id is not None:
                 self._review(review_id)
                 return
+            if not self._other_action():
+                parts, course = len(self.parts), self.course
+                if self._review(review_id):
+                    return
+                del self.parts[parts:]
+                self.course = course
+                self.deps.conversations.update_state(self.cid, pending_plan=None)
             self.deps.conversations.update_state(self.cid, pending_submission_id=None)
         if not plan.make and (plan.edit or plan.deadline or plan.publish):
             self._current_draft_work()
@@ -271,6 +285,14 @@ class _Turn:
         )
 
     def _resumed(self, pending: dict[str, Any], text: str) -> TurnPlan | None:
+        if "conflict" in pending:
+            # The question of D5: the reply chooses one of two format sections.
+            side = match_side(text, pending["formats"])
+            if side is None:
+                return None
+            anchors = pending["conflict"]
+            formats.store_choice(self.deps.conversations, self.cid, anchors, anchors[side])
+            return TurnPlan.model_validate(pending["plan"])
         offered = [c for c in self.courses if c["id"] in pending["courses"]]
         course = match_course(text, offered)
         if course is None:
@@ -293,8 +315,7 @@ class _Turn:
         except LLMError as exc:
             self._unavailable(exc)
             return None
-        plan = ground_plan(plan, [text, *previous[-PREVIOUS_LIMIT:]])
-        return self._only_what_was_asked(plan, text)
+        return ground_plan(plan, [text, *previous[-PREVIOUS_LIMIT:]])
 
     def _only_what_was_asked(self, plan: TurnPlan, text: str) -> TurnPlan:
         """A repeated request to create the current draft's kind is about that draft (3.5).
@@ -329,7 +350,14 @@ class _Turn:
         draft = self._current_draft()
         if draft is not None and draft.current.deadline == stated:
             return plan  # the current draft's own deadline, echoed from the context
-        self.parts.append(render.DEADLINE_NOTICES["deadline_ignored"])
+        # `Agent.handle` has already stored the current message: it is the last one.
+        earlier = self.deps.conversations.user_texts(self.cid)[:-1]
+        named_before = any(
+            stated.astimezone(TZ).date() in stated_dates(t, self.today) for t in earlier
+        )
+        self.parts.append(
+            render.DEADLINE_EARLIER if named_before else render.DEADLINE_NOTICES["deadline_ignored"]
+        )
         has_action = plan.make or plan.edit or plan.publish or plan.schedule != "none"
         return plan if has_action or plan.search else None
 
@@ -457,6 +485,41 @@ class _Turn:
         self.deps.conversations.update_state(self.cid, pending_plan=pending)
         self.parts.append(render.clarify_course(courses))
 
+    # --- D5 conflicting submission formats ----------------------------------------------------
+
+    def _settle_formats(self, sections: Sequence[Section | SectionHit]) -> formats.Settled | None:
+        """The teacher's choices for the format conflicts these sections take part in (D5).
+
+        None when the turn stops: a pair without a choice asks the teacher (no model request,
+        nothing created), or the materials failed. The server's lookup goes to the store, not
+        through a tool, so the trace keeps its steps.
+        """
+        try:
+            pairs = formats.conflicts(
+                sections,
+                lambda course_id, query: self.deps.materials.search(
+                    course_ids=[course_id], query=query
+                ),
+            )
+            settled, open_pair = formats.settle(
+                pairs,
+                formats.stored_choices(self.deps.conversations, self.cid),
+                self.deps.materials.get_section,
+            )
+        except SourceUnavailable:
+            self.parts.append(render.MATERIALS_UNAVAILABLE)
+            return None
+        if open_pair is None:
+            return settled
+        plan = self.plan
+        if self.course is not None:
+            plan = plan.model_copy(update={"course": self.course["title"]})
+        pending = formats.pending_plan(plan.model_dump(), self.question, open_pair)
+        self.deps.conversations.update_state(self.cid, pending_plan=pending)
+        self.parts.append(render.format_conflict(*open_pair))
+        self.reply.sources = [section.ref() for section in open_pair]
+        return None
+
     def _publish(self) -> None:
         result = self._tool("prepare_publication")
         if result.status == "ok":
@@ -524,8 +587,14 @@ class _Turn:
             if hits is not None:
                 self._answer_from(hits, lessons)
 
-    def _answer_from(self, hits: list[SectionHit], lessons: list[dict[str, Any]]) -> None:
-        facts: list[str] = []
+    def _answer_from(self, found: list[SectionHit], lessons: list[dict[str, Any]]) -> None:
+        settled = self._settle_formats(found)
+        if settled is None:
+            return  # the conflict question ends the turn without a model request
+        # A rejected section reaches neither the model nor the sources.
+        hits = settled.kept(found)
+        facts = [render.chosen_requirement(title) for title in settled.titles()]
+        self.parts += facts
         if asks_deadline(self.question) and not any(
             stated_dates(hit.text, self.today) for hit in hits
         ):
@@ -589,18 +658,27 @@ class _Turn:
         except SourceUnavailable:
             self.parts.append(render.MATERIALS_UNAVAILABLE)
             return
-        context = context_sections(hits, base)
+        base_format = find_requirements(hits, base).format
+        settled = formats.Settled()
+        if {"lesson_plan", "slides", "assignment"} & set(make):
+            # Two formats in the materials stop the turn until the teacher chooses (D5).
+            settled = self._settle_formats([] if base_format is None else [base_format])
+            if settled is None:
+                return
+        hits = settled.kept(hits)
+        context = context_sections(hits, settled.kept(base))
+        format_override = settled.override(base_format)
         for kind in _CREATION_ORDER:
             if kind not in make:
                 continue
             if kind == "lesson_plan":
                 go_on = self._lesson_plan(course, schedule, lesson, context)
             elif kind == "slides":
-                go_on = self._slides(course, base, context, lesson, query)
+                go_on = self._slides(course, base, context, lesson, query, format_override)
             elif kind == "announcement":
                 go_on = self._announcement(course, lessons)
             else:
-                go_on = self._assignment(course, hits, base, lesson, query)
+                go_on = self._assignment(course, hits, base, lesson, query, format_override)
             if not go_on:
                 break
         # Publish only if every draft kind asked for was saved: else the current draft may be
@@ -670,6 +748,7 @@ class _Turn:
         context: list[Section],
         lesson: dict[str, Any] | None,
         query: str,
+        format_override: Section | None,
     ) -> bool:
         """Build the deck; False if the model failed and the other kinds must wait."""
         try:
@@ -692,6 +771,7 @@ class _Turn:
             base_sections=base,
             context=context,
             points=points,
+            format_override=format_override,
         )
         result = self._tool(
             "export_presentation",
@@ -749,8 +829,9 @@ class _Turn:
         base: list[Section],
         lesson: dict[str, Any] | None,
         query: str,
+        format_override: Section | None,
     ) -> bool:
-        requirements = find_requirements(hits, base)
+        requirements = find_requirements(hits, base, format_override=format_override)
         quoted = requirements.sections
         topic = lesson["topic"] if lesson else query
         title = requirements.document_title or f"Задание: {topic}"
@@ -894,38 +975,46 @@ class _Turn:
 
     # --- D4 the review of a submitted work ----------------------------------------------------
 
-    def _review(self, submission_id: str) -> None:
+    def _review(self, submission_id: str) -> bool:
         """Check the work by the rubric of its assignment and save a `feedback` draft.
 
         The server finds the assignment and decides the points; the model only writes a short
-        comment over the server's findings.
+        comment over the server's findings. False (with the server's text added) when the
+        assignment was not found.
         """
         work = self.deps.submissions.get(submission_id=submission_id, teacher_id=self.teacher_id)
         hits = self._search(
             self.plan.search or self.question, empty_text=render.REVIEW_NEEDS_ASSIGNMENT
         )
         if hits is None:
-            return
+            return False
         try:
             base = base_document(hits, self.deps.materials.document_sections)
         except SourceUnavailable:
             self.parts.append(render.MATERIALS_UNAVAILABLE)
-            return
+            return False
         requirements = find_requirements(hits, base)
         task, criteria = requirements.task, requirements.criteria
         if task is None or criteria is None:
             self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
-            return
+            return False
+        # The review does not quote the format, but it waits for the teacher's choice (D5):
+        # the work stays pending, so the reply to the question continues this review.
+        if (
+            self._settle_formats([] if requirements.format is None else [requirements.format])
+            is None
+        ):
+            return True
         try:
             result = check_submission(work.text, criteria)
         except NotSql:
             # The teacher sends the file again: this work is not reviewed later.
             self.deps.conversations.update_state(self.cid, pending_submission_id=None)
             self.parts.append(render.REVIEW_NOT_SQL)
-            return
+            return True
         if not result.criteria:
-            self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
-            return
+            self.parts.append(render.REVIEW_NO_SCALE)
+            return True
         comment, note = self._review_comment(work.text, result, [task.text, criteria.text])
         saved = self._tool(
             "review_submission",
@@ -938,7 +1027,7 @@ class _Turn:
         )
         if saved.status != "ok" or saved.draft_id is None:
             self.parts.append(render.tool_problem(saved))
-            return
+            return True
         self.deps.conversations.update_state(self.cid, pending_submission_id=None)
         draft = self.deps.drafts.get(draft_id=saved.draft_id, teacher_id=self.teacher_id)
         current = draft.current
@@ -966,6 +1055,7 @@ class _Turn:
             maximum=result.maximum,
             criteria=result.criteria,
         )
+        return True
 
     def _review_comment(
         self, work: str, result: ReviewResult, section_texts: Sequence[str]
