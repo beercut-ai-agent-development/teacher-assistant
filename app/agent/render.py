@@ -21,6 +21,10 @@ DEADLINE_NOTICES = {
     "Укажите его явно, например: 06.12.2026 18:00.",
 }
 FALLBACK_SECTIONS = 3  # sections shown without the model's retelling
+OFFLINE_NOTE = (
+    "Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания"
+    " и материалов, связный текст — заготовка."
+)
 
 SCHEDULE_UNAVAILABLE = "Расписание сейчас недоступно. Повторите запрос позже."
 MATERIALS_UNAVAILABLE = "Материалы курсов сейчас недоступны. Повторите запрос позже."
@@ -200,6 +204,13 @@ def draft_updated(
     head = [f"Черновик обновлён: {KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
     text = "\n".join(head)
     return f"{text}\n\n{body}" if body is not None else text
+
+
+def slides_ready(name: str, count: int) -> str:
+    return (
+        f"Презентация готова: {name}, слайдов: {count}."
+        " Скачайте её кнопкой под ответом или в разделе «Файлы»."
+    )
 
 
 def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:

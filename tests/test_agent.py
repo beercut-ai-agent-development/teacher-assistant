@@ -1,10 +1,20 @@
 import json
 from datetime import datetime
+from io import BytesIO
+
+from pptx import Presentation
 
 from app.agent import render
-from app.agent.compose import ADDITION_SYSTEM, ANSWER_SYSTEM, REVISION_SYSTEM, SMALL_TALK_SYSTEM
+from app.agent.compose import (
+    ADDITION_SYSTEM,
+    ANSWER_SYSTEM,
+    REVISION_SYSTEM,
+    SLIDES_SYSTEM,
+    SMALL_TALK_SYSTEM,
+)
 from app.agent.drafting import numbered_lines
-from app.agent.orchestrator import Agent
+from app.agent.offline import OfflineLLM
+from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
 from app.agent.reply import TIME_LIMIT_TEXT
 from app.agent.tools import build_registry
 from app.clock import TZ
@@ -1207,3 +1217,174 @@ def test_small_talk_never_sees_the_assistant_replies(deps):  # F8
     assert request[0].content == SMALL_TALK_SYSTEM
     assert [m.role for m in request[1:]] == ["user", "user"]
     assert not any("shop" in m.content or "Источники" in m.content for m in request)
+
+
+# --- the offline stand-in ---------------------------------------------------------------------
+
+
+def offline_agent():
+    return Agent(llm=OfflineLLM(), registry=build_registry())
+
+
+def test_offline_turn_is_marked_and_explained(deps):
+    reply = ask(
+        offline_agent(),
+        deps,
+        deps.conversations.create(TEACHER),
+        "Что сдавать по JOIN в курсе Анализ данных?",
+    )
+    assert reply.status == "ok" and reply.offline is True
+    assert reply.text.endswith(render.OFFLINE_NOTE)
+    assert [s.anchor for s in reply.sources] == ["da/praktikum#tema-4-sql-join"]
+
+
+def test_schedule_turn_offline_has_the_note_too(deps):
+    reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
+    assert reply.status == "ok" and reply.offline is True
+    assert reply.text == f"{SCHEDULE_TODAY}\n\n{render.OFFLINE_NOTE}"
+
+
+def test_online_turn_is_not_marked(deps):
+    agent, _ = make_agent([plan(schedule="today")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
+    assert reply.offline is False and render.OFFLINE_NOTE not in reply.text
+
+
+def test_offline_note_comes_before_the_preview(deps):
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание")
+    assert reply.offline is True and reply.preview is not None
+    note = reply.text.index(render.OFFLINE_NOTE)
+    assert note < reply.text.index("Предпросмотр публикации:")
+    assert reply.text.endswith(CONFIRMATION_QUESTION)
+
+
+# --- slides -----------------------------------------------------------------------------------
+
+S9_TEXT = "Сделай слайды по JOIN для ИС-21"
+POINTS = ["JOIN соединяет строки двух таблиц.", "INNER JOIN оставляет пары.", "LEFT JOIN всех."]
+
+
+def s9_plan(**over):
+    fields = {"schedule": "next", "search": "JOIN", "group": "ИС-21", "make": ["slides"], **over}
+    return plan(**fields)
+
+
+def points_reply(points=POINTS):
+    return said(json.dumps({"points": points}, ensure_ascii=False))
+
+
+def deck_of(deps, reply):
+    (stored,) = reply.files
+    content = deps.files.get(file_id=stored.id, teacher_id=TEACHER).content
+    return stored, Presentation(BytesIO(content))
+
+
+def slide_texts(slide):
+    return [p.text for p in slide.placeholders[1].text_frame.paragraphs]
+
+
+def files_of(deps):
+    return deps.files.list(teacher_id=TEACHER)
+
+
+def test_slides_from_course_materials(deps):  # S9
+    agent, llm = make_agent([s9_plan(), points_reply()])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, S9_TEXT)
+    assert steps(reply) == [
+        ("get_schedule", "ok"),
+        ("search_course", "ok"),
+        ("export_presentation", "ok"),
+    ]
+    assert len(llm.calls) == 2 and llm.calls[1][0][0].content == SLIDES_SYSTEM
+    assert reply.status == "ok" and reply.draft_id is None and drafts_of(deps) == []
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx" and stored.kind == "pptx"
+    assert stored.url == f"/api/files/{stored.id}"
+    assert stored.size == deps.files.get(file_id=stored.id, teacher_id=TEACHER).size
+    slides = list(deck.slides)
+    assert [slide.shapes.title.text for slide in slides] == [
+        "SQL JOIN",
+        "Цели",
+        "Объяснение с примером",
+        "Практическое задание",
+        "Источники",
+    ]
+    goals = deps.materials.get_section("db/praktika-4#celi").text
+    assert slide_texts(slides[1]) == [line.removeprefix("- ") for line in goals.splitlines()]
+    explanation = slide_texts(slides[2])
+    assert explanation[:3] == POINTS
+    lecture = deps.materials.get_section("db/lekciya-4#inner-join").text
+    first_block = lecture.split("```sql\n", 1)[1].split("\n```", 1)[0]
+    assert explanation[3:] == first_block.splitlines()
+    assert slide_texts(slides[3])[0] == "Напишите два запроса к базе shop:"
+    sources = slide_texts(slides[4])
+    assert any("Практика 4" in title for title in sources)
+    link = slides[4].placeholders[1].text_frame.paragraphs[0].runs[0].hyperlink.address
+    assert link.startswith("/api/sources?anchor=db%2F")
+    assert reply.text.startswith(
+        "Презентация готова: SQL JOIN, ИС-21.pptx, слайдов: 5. Скачайте её кнопкой под ответом"
+        " или в разделе «Файлы»."
+    )
+    assert reply.text.split("\n\n")[-1].startswith("Источники:\n[1] ")
+    assert [s.anchor for s in reply.sources][0] == "db/praktika-4#intro"
+    audit = deps.conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE tool = 'export_presentation'"
+    ).fetchone()[0]
+    assert audit == 1
+
+
+def test_slides_with_an_invented_date_are_not_built(deps):  # Review Focus 3
+    agent, _ = make_agent([s9_plan(), points_reply([*POINTS[:2], "Сдать до 15.12.2026."])])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert render.DATE_GUARD_DRAFT.format(dates="15.12.2026") in reply.text
+    assert reply.files == [] and files_of(deps) == []
+    assert "export_presentation" not in [s.tool for s in reply.trace]
+
+
+def test_slides_model_failure_builds_no_file(deps):  # Review Focus 4
+    agent, _ = make_agent([s9_plan(), LLMError("timeout")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "llm_unavailable" and reply.files == [] and files_of(deps) == []
+    assert reply.text.startswith("Модель сейчас недоступна (timeout).")
+
+
+def test_slides_failure_leaves_the_assignment_unmade(deps):
+    agent, _ = make_agent([s9_plan(make=["slides", "assignment"]), LLMError("timeout")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "llm_unavailable" and drafts_of(deps) == [] and files_of(deps) == []
+
+
+def test_slides_are_not_a_draft_and_nothing_is_published(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([s9_plan(publish=True), points_reply()])
+    reply = ask(agent, deps, cid, "Сделай слайды по JOIN для ИС-21 и опубликуй")
+    assert len(reply.files) == 1 and reply.preview is None and previews(deps) == 0
+    assert "prepare_publication" not in [s.tool for s in reply.trace]
+    assert deps.conversations.get_state(cid)["last_draft_id"] == draft.id
+    assert reply.draft_id is None
+
+
+def test_slides_use_the_chosen_template(deps):
+    agent, _ = make_agent([s9_plan(), points_reply()])
+    reply = agent.handle(
+        deps=deps,
+        teacher_id=TEACHER,
+        conversation_id=deps.conversations.create(TEACHER),
+        text=S9_TEXT,
+        request_id="req_1",
+        presentation_template="midnight",
+    )
+    _, deck = deck_of(deps, reply)
+    assert str(deck.slide_masters[0].background.fill.fore_color.rgb) == "13283C"
+
+
+def test_offline_model_builds_a_deck(deps):
+    reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "ok" and reply.offline is True
+    stored, deck = deck_of(deps, reply)
+    assert stored.name.endswith(", ИС-21.pptx") and len(deck.slides) == 5
+    assert reply.text.endswith(render.OFFLINE_NOTE)
