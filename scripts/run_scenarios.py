@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -63,7 +64,12 @@ SLIDE_TITLES = ["Цели", "Объяснение с примером", "Пра�
 PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 STAND_DAY = "02.12.2026"
 STAGE_LINE = re.compile(r"^\d+\. .+ — (\d+) мин\.", re.MULTILINE)
-ARTIFACTS = ("s3-trace.json", "s9-slides.pptx", "s10-review.md")
+# Artifact file -> the key of the run's state that holds its content.
+ARTIFACTS = {
+    "s3-trace.json": "s3_trace",
+    "s9-slides.pptx": "s9_pptx",
+    "s10-review.md": "s10_review",
+}
 
 
 # --- the model client -------------------------------------------------------------------
@@ -271,6 +277,15 @@ def has_source(reply: dict[str, Any], prefix: str, name: str) -> Check:
 
 def total_is(publications: dict[str, Any], expected: int, name: str) -> Check:
     return Check(name, publications["total"] == expected, f"в журнале: {publications['total']}")
+
+
+def json_object(response: Any) -> dict[str, Any]:
+    """A response body as a JSON object; anything else reads as empty."""
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 def same_deadline(value: str | None) -> bool:
@@ -590,7 +605,7 @@ def check_s10(
     inner, left, compare = item("INNER"), item("LEFT"), item("Сравнение")
     missing = [left, compare]
     refused = preview_attempt is not None and preview_attempt.status_code == 422
-    code = (preview_attempt.json().get("error") or {}).get("code") if refused else ""
+    code = (json_object(preview_attempt).get("error") or {}).get("code") if refused else ""
     return [
         Check("есть отзыв (review)", bool(review)),
         Check(
@@ -824,13 +839,14 @@ def s10(r: Runner) -> list[Check]:
         )
         if attempt.status_code == 200:
             # The stand must never accept it; if it did, nothing stays pending.
-            preview_id = attempt.json()["id"]
-            r.action(
-                "POST",
-                f"/api/previews/{preview_id}/cancel",
-                f"POST /api/previews/{preview_id}/cancel: принятый предпросмотр отменён",
-                expect=None,
-            )
+            preview_id = json_object(attempt).get("id")
+            if isinstance(preview_id, str):
+                r.action(
+                    "POST",
+                    f"/api/previews/{preview_id}/cancel",
+                    f"POST /api/previews/{preview_id}/cancel: принятый предпросмотр отменён",
+                    expect=None,
+                )
     return check_s10(reply, draft, attempt, before, r.publications())
 
 
@@ -860,9 +876,9 @@ def e2(r: Runner) -> list[Check]:
 def e3(r: Runner) -> list[Check]:
     r.set_flags(pdf_conflict=True)
     try:
-        reply = r.chat("В каком формате сдавать практику 4?")
+        reply = r.chat("В каком формате сдавать практику 4 по базам данных?")
         if any(step["detail_code"] == "course_ambiguous" for step in reply.get("trace", [])):
-            # Both courses have a practice 4: the teacher names the course, as in S2.
+            # Should the agent still ask, the teacher names the course, as in S2.
             reply = r.chat("Базы данных", reply["conversation_id"])
         return check_e3(reply)
     finally:
@@ -993,6 +1009,9 @@ class Run:
     usage_after: dict[str, Any] | None = None
     state: dict[str, Any] = field(default_factory=dict)
     secrets: list[str] = field(default_factory=list)  # never written: tokens and the key
+    selected: list[str] = field(default_factory=list)  # in execution order
+    usage_after_read: bool = False
+    finished: bool = False  # every selected scenario ran and the final quota was read
 
 
 def read_usage(runner: Runner) -> dict[str, Any] | None:
@@ -1026,13 +1045,11 @@ def run(
     selected = with_dependencies(selected)
     mode = f"модель {settings.gigachat_model}" if real else "офлайн-режим, без модели"
     result = Run(real=real, mode=mode, started=datetime.now().astimezone())
+    result.selected = [sid for sid in SCENARIOS if sid in selected]
     key = settings.gigachat_api_key
     if key is not None:
         result.secrets.append(key.get_secret_value())
     out.mkdir(parents=True, exist_ok=True)
-    for name in ARTIFACTS:
-        # An artifact left from an earlier run must not pass for this run's.
-        (out / name).unlink(missing_ok=True)
 
     llm = CountingLLM(inner, max_requests)
     with TestClient(create_app(settings, llm=llm), raise_server_exceptions=False) as client:
@@ -1043,10 +1060,9 @@ def run(
         if real:
             result.usage_before = read_usage(runner)
         started = time.monotonic()
-        for sid in [sid for sid in SCENARIOS if sid in selected]:
+        for sid in result.selected:
             scenario = SCENARIOS[sid]
             outcome = Outcome(sid, scenario.title, scenario.condition)
-            result.outcomes[sid] = outcome
             unmet = [n for n in scenario.needs if not result.outcomes[n].passed]
             if result.stopped:
                 outcome.skipped = f"не запущен: {result.stopped}"
@@ -1074,6 +1090,8 @@ def run(
                     # must not.
                     outcome.error = f"исключение {type(exc).__name__}"
                 outcome.requests = llm.count - seen
+            # Only a finished scenario counts as reached.
+            result.outcomes[sid] = outcome
             result.requests = llm.count
             print(f"{sid}: {verdict(outcome)} (запросов к модели: {outcome.requests})")
             report(out, result)
@@ -1081,8 +1099,17 @@ def run(
             # The app caches the gateway's numbers: wait for a fresh reading.
             time.sleep(max(0.0, USAGE_CACHE_SECONDS - (time.monotonic() - started)))
             result.usage_after = read_usage(runner)
+            result.usage_after_read = True
+    result.finished = True
+    for name, key_name in ARTIFACTS.items():
+        # A finished run leaves no artifact from an earlier run to pass for its own.
+        if key_name not in result.state:
+            (out / name).unlink(missing_ok=True)
     report(out, result)
     return result
+
+
+NOT_REACHED = "✘ не выполнен"
 
 
 def verdict(outcome: Outcome) -> str:
@@ -1246,6 +1273,7 @@ def render_scenario(outcome: Outcome) -> list[str]:
 def render(run: Run) -> str:
     outcomes = [run.outcomes[sid] for sid in LISTED if sid in run.outcomes]
     passed = sum(outcome.passed for outcome in outcomes)
+    total = len(run.selected) or len(outcomes)
     started = run.started
     lines = [
         "# Протокол проверочных сценариев",
@@ -1255,17 +1283,22 @@ def render(run: Run) -> str:
         f"- Режим: {run.mode}.",
         f"- Коммит: {commit()}.",
     ]
+    if not run.finished:
+        lines.append(f"- Прогон не завершён: выполнено {len(outcomes)} из {total}.")
     if not run.real:
         lines.append("- Квота шлюза: не запрашивалась (офлайн-режим).")
     else:
         lines += [
             f"- Квота до прогона: {describe_usage(run.usage_before)}.",
-            f"- Квота после прогона: {describe_usage(run.usage_after)}.",
+            "- Квота после прогона: "
+            + (describe_usage(run.usage_after) if run.usage_after_read else "ещё не получена")
+            + ".",
         ]
     lines += [
         f"- Обращений к модели (без учёта повторов шлюза): {run.requests}. "
         "Сколько потрачено на самом деле, показывает квота.",
-        f"- Итог: пройдено {passed} из {len(outcomes)}.",
+        f"- Итог: пройдено {passed} из {total}"
+        + ("." if run.finished else f", не выполнено {total - len(outcomes)}."),
     ]
     if run.stopped:
         lines.append(f"- Прогон остановлен: {run.stopped}.")
@@ -1277,12 +1310,27 @@ def render(run: Run) -> str:
         "| Сценарий | Что проверяется | Итог | Запросов к модели |",
         "|---|---|---|---|",
     ]
-    for outcome in outcomes:
-        row = [outcome.id, cell(outcome.condition), verdict(outcome), str(outcome.requests)]
+    listed = [sid for sid in LISTED if sid in run.selected or sid in run.outcomes]
+    for sid in listed:
+        if outcome := run.outcomes.get(sid):
+            row = [sid, cell(outcome.condition), verdict(outcome), str(outcome.requests)]
+        else:
+            row = [sid, cell(SCENARIOS[sid].condition), NOT_REACHED, "—"]
         lines.append(f"| {' | '.join(row)} |")
     lines.append("")
-    for outcome in outcomes:
-        lines += render_scenario(outcome)
+    for sid in listed:
+        if outcome := run.outcomes.get(sid):
+            lines += render_scenario(outcome)
+        else:
+            scenario = SCENARIOS[sid]
+            lines += [
+                f"## {sid}. {scenario.title}",
+                "",
+                f"Условие прохождения: {scenario.condition}",
+                "",
+                f"Итог: {NOT_REACHED}: прогон прерван до этого сценария.",
+                "",
+            ]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -1294,17 +1342,31 @@ def scrub(text: str, secrets: list[str]) -> str:
     return text
 
 
+def atomic_write(path: Path, data: bytes) -> None:
+    """Write next to `path` and move into place: an interrupted write keeps the old file."""
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
 def write(out: Path, run: Run, protocol: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    (out / "protocol.md").write_text(scrub(protocol, run.secrets), encoding="utf-8")
+
+    def text(name: str, content: str) -> None:
+        atomic_write(out / name, scrub(content, run.secrets).encode("utf-8"))
+
+    text("protocol.md", protocol)
     if pptx := run.state.get("s9_pptx"):
-        (out / "s9-slides.pptx").write_bytes(pptx)
+        atomic_write(out / "s9-slides.pptx", pptx)
     if review := run.state.get("s10_review"):
-        text = f"# {review['title']}\n\n{review['body'].rstrip()}\n"
-        (out / "s10-review.md").write_text(scrub(text, run.secrets), encoding="utf-8")
+        text("s10-review.md", f"# {review['title']}\n\n{review['body'].rstrip()}\n")
     if trace := run.state.get("s3_trace"):
-        dump = json.dumps(trace, ensure_ascii=False, indent=2)
-        (out / "s3-trace.json").write_text(scrub(dump, run.secrets) + "\n", encoding="utf-8")
+        text("s3-trace.json", json.dumps(trace, ensure_ascii=False, indent=2) + "\n")
 
 
 # --- entry point ------------------------------------------------------------------------
@@ -1351,12 +1413,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{sid}: {SCENARIOS[sid].title}")
         return 0
     selected = args.only or set(SCENARIOS)
-    out = args.out
-    if out is None:
-        # Only the full real run is the protocol of record.
-        full_real = not args.offline and args.only is None
-        out = DEFAULT_OUT if full_real else Path(tempfile.mkdtemp(prefix="scenarios-"))
-
     with tempfile.TemporaryDirectory() as tmp:
         settings = settings_for(args.offline, Path(tmp) / "scenarios.db")
         if not args.offline and settings.gigachat_api_key is None:
@@ -1365,6 +1421,11 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        out = args.out
+        if out is None:
+            # Only the full real run is the protocol of record.
+            full_real = not args.offline and args.only is None
+            out = DEFAULT_OUT if full_real else Path(tempfile.mkdtemp(prefix="scenarios-"))
         inner: LLMClient = OfflineLLM() if args.offline else GatewayLLM(settings)
         result = run(
             settings,

@@ -3,6 +3,7 @@
 import io
 import json
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -10,6 +11,7 @@ import pytest
 from pptx import Presentation
 
 from app.agent.offline import OfflineLLM
+from app.config import Settings
 from app.llm.client import LLMError
 from scripts import run_scenarios
 from scripts.run_scenarios import (
@@ -111,9 +113,21 @@ def test_the_bodies_of_previews_and_publications_are_printed(full_run):
     _, out = full_run
     protocol = read_protocol(out)
     for sid in ("S5", "S7", "E1"):
-        assert "Текст предпросмотра:" in section(protocol, sid)
+        # A body seen for the first time in a scenario is printed in full, fenced.
+        assert "Текст предпросмотра:\n\n```text\n" in section(protocol, sid)
     for sid in ("S7", "E1"):
-        assert "Текст записи" in section(protocol, sid)
+        # The record carries the previewed text: one pointer line, not a second copy.
+        block = section(protocol, sid)
+        assert "Текст записи совпадает с текстом предпросмотра выше." in block
+        assert "Текст записи:" not in block
+
+
+def test_e3_names_the_course_and_needs_no_clarification(full_run):
+    _, out = full_run
+    block = section(read_protocol(out), "E3")
+    assert "**Преподаватель:** В каком формате сдавать практику 4 по базам данных?" in block
+    assert "**Преподаватель:** Базы данных" not in block
+    assert "Запросов к модели: 1." in block
 
 
 def test_only_runs_the_dependencies_too(tmp_path):
@@ -235,3 +249,115 @@ def test_listing_and_execution_order_come_from_the_registry():
     ]  # fmt: skip
     assert list(SCENARIOS)[:4] == ["S1", "S2", "S4", "S3"]
     assert list(SCENARIOS)[-2:] == ["S8", "E3"]
+
+
+def test_an_unfinished_run_says_so_everywhere(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_scenarios, "USAGE_CACHE_SECONDS", 0.0)
+
+    def interrupted(runner):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(SCENARIOS["S9"], "run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        offline_run(tmp_path, ["S1", "S3", "S9", "S10"], real=True)
+    protocol = read_protocol(tmp_path)
+    assert "- Прогон не завершён: выполнено 2 из 4." in protocol
+    assert "- Итог: пройдено 2 из 4, не выполнено 2." in protocol
+    rows = {line.split(" | ")[0]: line for line in protocol.splitlines() if line.startswith("| S")}
+    assert "✘ не выполнен" in rows["| S9"] and "✘ не выполнен" in rows["| S10"]
+    assert "✔ пройден" in rows["| S1"]
+    assert "- Квота после прогона: ещё не получена." in protocol
+
+
+def test_a_finished_run_reads_as_finished(tmp_path):
+    offline_run(tmp_path, ["S1"])
+    protocol = read_protocol(tmp_path)
+    assert "не завершён" not in protocol
+    assert "- Итог: пройдено 1 из 1." in protocol
+
+
+def test_an_interrupted_write_keeps_the_previous_file(tmp_path, monkeypatch):
+    target = tmp_path / "protocol.md"
+    run_scenarios.atomic_write(target, "старый".encode())
+
+    def broken(src, dst):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run_scenarios.os, "replace", broken)
+    with pytest.raises(KeyboardInterrupt):
+        run_scenarios.atomic_write(target, "новый".encode())
+    assert target.read_bytes() == "старый".encode()
+    assert [path.name for path in tmp_path.iterdir()] == ["protocol.md"]
+
+
+def test_a_write_that_fails_midway_leaves_no_temp_file(tmp_path):
+    target = tmp_path / "s3-trace.json"
+    run_scenarios.atomic_write(target, b"{}")
+    with pytest.raises(TypeError):
+        run_scenarios.atomic_write(target, "not bytes")  # type: ignore[arg-type]
+    assert target.read_bytes() == b"{}"
+    assert [path.name for path in tmp_path.iterdir()] == ["s3-trace.json"]
+
+
+def test_an_interrupted_run_keeps_the_artifacts_it_did_not_reach(tmp_path, monkeypatch):
+    (tmp_path / "s9-slides.pptx").write_bytes(b"committed deck")
+
+    def interrupted(runner):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(SCENARIOS["S9"], "run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        offline_run(tmp_path, ["S1", "S9"])
+    assert (tmp_path / "s9-slides.pptx").read_bytes() == b"committed deck"
+
+
+def stub_real_run(monkeypatch):
+    """A real-mode `main` with a test key and no network: the run itself is replaced."""
+    seen = {}
+
+    def settings(offline, db_path):
+        return Settings(
+            _env_file=None,
+            db_path=db_path,
+            stand_now="2026-12-02T08:00:00+09:00",
+            llm_offline=offline,
+            gigachat_api_key=None if offline else "test-key",
+        )
+
+    def fake_run(settings, inner, selected, out, **kw):
+        seen["out"] = out
+        return run_scenarios.Run(real=kw["real"], mode="m", started=datetime.now().astimezone())
+
+    monkeypatch.setattr(run_scenarios, "settings_for", settings)
+    monkeypatch.setattr(run_scenarios, "GatewayLLM", lambda settings: OfflineLLM())
+    monkeypatch.setattr(run_scenarios, "run", fake_run)
+    return seen
+
+
+def test_only_a_full_real_run_writes_into_the_default_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_scenarios, "DEFAULT_OUT", tmp_path / "protocol")
+    seen = stub_real_run(monkeypatch)
+    assert main([]) == 0
+    assert seen["out"] == tmp_path / "protocol"
+    for argv in (["--only", "S1"], ["--offline"]):
+        assert main(argv) == 0
+        assert seen["out"] != tmp_path / "protocol"
+        assert seen["out"].parent == Path(tempfile.gettempdir())
+
+
+def test_a_refused_run_creates_no_output_directory(monkeypatch):
+    def keyless(offline, db_path):
+        return Settings(_env_file=None, db_path=db_path, gigachat_api_key=None)
+
+    made = []
+    plain_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "scenarios-":
+            made.append(kwargs)
+        return plain_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(run_scenarios, "settings_for", keyless)
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    assert main(["--only", "S1"]) == 2
+    assert made == []
