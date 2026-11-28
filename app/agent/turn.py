@@ -250,10 +250,19 @@ class _Turn:
         if not self._resolve_scope():
             return
         if review_id is not None:
-            # A message without a work continues the review unless it asks for something else.
-            if self.submission_id is not None or not self._other_action():
+            # A message without a work continues the review unless it asks for something else,
+            # and only if it finds the assignment: one chance, then the work is forgotten and
+            # the message is an ordinary turn.
+            if self.submission_id is not None:
                 self._review(review_id)
                 return
+            if not self._other_action():
+                parts, course = len(self.parts), self.course
+                if self._review(review_id):
+                    return
+                del self.parts[parts:]
+                self.course = course
+                self.deps.conversations.update_state(self.cid, pending_plan=None)
             self.deps.conversations.update_state(self.cid, pending_submission_id=None)
         if not plan.make and (plan.edit or plan.deadline or plan.publish):
             self._current_draft_work()
@@ -894,38 +903,39 @@ class _Turn:
 
     # --- D4 the review of a submitted work ----------------------------------------------------
 
-    def _review(self, submission_id: str) -> None:
+    def _review(self, submission_id: str) -> bool:
         """Check the work by the rubric of its assignment and save a `feedback` draft.
 
         The server finds the assignment and decides the points; the model only writes a short
-        comment over the server's findings.
+        comment over the server's findings. False (with the server's text added) when the
+        assignment was not found.
         """
         work = self.deps.submissions.get(submission_id=submission_id, teacher_id=self.teacher_id)
         hits = self._search(
             self.plan.search or self.question, empty_text=render.REVIEW_NEEDS_ASSIGNMENT
         )
         if hits is None:
-            return
+            return False
         try:
             base = base_document(hits, self.deps.materials.document_sections)
         except SourceUnavailable:
             self.parts.append(render.MATERIALS_UNAVAILABLE)
-            return
+            return False
         requirements = find_requirements(hits, base)
         task, criteria = requirements.task, requirements.criteria
         if task is None or criteria is None:
             self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
-            return
+            return False
         try:
             result = check_submission(work.text, criteria)
         except NotSql:
             # The teacher sends the file again: this work is not reviewed later.
             self.deps.conversations.update_state(self.cid, pending_submission_id=None)
             self.parts.append(render.REVIEW_NOT_SQL)
-            return
+            return True
         if not result.criteria:
-            self.parts.append(render.REVIEW_NEEDS_ASSIGNMENT)
-            return
+            self.parts.append(render.REVIEW_NO_SCALE)
+            return True
         comment, note = self._review_comment(work.text, result, [task.text, criteria.text])
         saved = self._tool(
             "review_submission",
@@ -938,7 +948,7 @@ class _Turn:
         )
         if saved.status != "ok" or saved.draft_id is None:
             self.parts.append(render.tool_problem(saved))
-            return
+            return True
         self.deps.conversations.update_state(self.cid, pending_submission_id=None)
         draft = self.deps.drafts.get(draft_id=saved.draft_id, teacher_id=self.teacher_id)
         current = draft.current
@@ -966,6 +976,7 @@ class _Turn:
             maximum=result.maximum,
             criteria=result.criteria,
         )
+        return True
 
     def _review_comment(
         self, work: str, result: ReviewResult, section_texts: Sequence[str]

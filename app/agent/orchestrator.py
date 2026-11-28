@@ -115,10 +115,10 @@ class Agent:
                 deps, teacher_id, reply, state.get("last_preview_id")
             )
         if answered_without_model:
-            # Like any new turn, this one withdraws a clarifying question that was pending.
-            deps.conversations.update_state(
-                conversation_id, pending_plan=None, pending_submission_id=None
-            )
+            # Like any new turn, this one withdraws a clarifying question that was pending. A
+            # pending review stays, and a work attached here waits for its review.
+            kept = {} if submission_id is None else {"pending_submission_id": submission_id}
+            deps.conversations.update_state(conversation_id, pending_plan=None, **kept)
         else:
             # A fresh runner per turn: it counts this turn's model requests.
             runner = TurnRunner(
