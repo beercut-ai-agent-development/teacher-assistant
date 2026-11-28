@@ -15,7 +15,7 @@ from app.agent.grounding import END_OF_DAY, stated_dates, stated_times
 from app.agent.intents import has_publish_intent
 from app.agent.plan import PLAN_RULES, TurnPlan, asks_to_create
 from app.clock import TZ
-from app.llm.client import ChatMessage, LLMResponse, ToolSpec
+from app.llm.client import ChatMessage, LLMError, LLMResponse, ToolSpec
 from app.sources.text import STOP_WORDS, stem_tokens
 
 ANSWER_CHARS = 300
@@ -54,8 +54,10 @@ _COURSE = re.compile(r"«([^»]+)»(?: \(группы: ([^)]*)\))?")
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)")
 _FIRST_SECTION = re.compile(r"^\[1\] [^\n]*\n", re.MULTILINE)
 _NEXT_SECTION = re.compile(r"\n\n\[2\] ")
+# A verb of adding and its object («добавь в задание»); without a colon it may stand anywhere.
 _ADDITION_VERB = re.compile(
-    r"^(?:добав|допиш)\w*(?:\s+в\s+(?:задани|текст|объявлени|черновик|план|конец)\w*)?\s+",
+    r"(?:^|(?<=\s))(?:добав|допиш|дополн|припиш|впиш)\w*"
+    r"(?:\s+в\s+(?:задани|текст|объявлени|черновик|план|конец)\w*)?(?:\s+|$)",
     re.IGNORECASE,
 )
 
@@ -241,28 +243,38 @@ def _request(user: str) -> str:
     return (request if data == -1 else request[:data]).strip()
 
 
-def _after_colon(request: str) -> str:
-    _, colon, after = request.partition(":")
-    return after.strip() if colon else request
-
-
 def _capitalized(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
 def _announcement(user: str) -> str:
-    body = _after_colon(_request(user))
-    return f"{ANNOUNCEMENT_PREFIX}{_capitalized(body)}" if body else ""
+    """The text after the colon; without one the request is an instruction, not the text."""
+    _, colon, body = _request(user).partition(":")
+    if not colon or not body.strip():
+        raise LLMError("needs_model")
+    return f"{ANNOUNCEMENT_PREFIX}{_capitalized(body.strip())}"
 
 
 def _addition(user: str) -> str:
-    fragment = _ADDITION_VERB.sub("", _after_colon(_request(user)), count=1).strip()
+    """The fragment to add: the text after the colon (a leading verb of adding dropped), or
+    without a colon the text after the verb of adding; never the instruction itself."""
+    request = _request(user)
+    _, colon, after = request.partition(":")
+    if colon:
+        verb = _ADDITION_VERB.match(after.strip())
+        fragment = after.strip()[verb.end() if verb else 0 :]
+    else:
+        verb = _ADDITION_VERB.search(request)
+        fragment = request[verb.end() :] if verb else ""
+    fragment = fragment.strip(" ,;:-—")
+    if not fragment:
+        raise LLMError("needs_model")
     return _capitalized(fragment)
 
 
 def _revision(user: str) -> str:
-    request = _request(user)
-    return json.dumps({"line": 0, "text": request}, ensure_ascii=False) if request else ""
+    """Which line to change is the model's judgement: the stand-in does not guess it."""
+    raise LLMError("needs_model")
 
 
 _ANSWERS = {

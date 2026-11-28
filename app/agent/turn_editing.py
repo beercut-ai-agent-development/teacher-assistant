@@ -70,7 +70,12 @@ def _edited(turn: _Turn, current: str) -> str | None:
             )
             written, body = edit.text, replace_line(current, edit.line, edit.text)
     except LLMError as exc:
-        turn._unavailable(exc)
+        if exc.code == "needs_model":
+            # The offline stand-in does not guess an edit: nothing changes.
+            turn.reply.status = "llm_unavailable"
+            turn.parts.append(render.EDIT_NEEDS_MODEL)
+        else:
+            turn._unavailable(exc)
         return None
     if turn._date_guard(written, [current], []):
         return None

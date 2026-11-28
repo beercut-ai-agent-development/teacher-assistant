@@ -205,7 +205,7 @@ class MaterialsStore:
         return [DocumentInfo(**dict(row)) for row in rows]
 
     def search(self, *, course_ids: list[str], query: str, limit: int = 5) -> list[SectionHit]:
-        self._require_available()
+        self.require_available()
         stems = list(dict.fromkeys(stem_tokens(query)))
         if not stems or not course_ids:
             return []
@@ -225,7 +225,7 @@ class MaterialsStore:
         return [SectionHit(**dict(row)) for row in rows]
 
     def get_section(self, anchor: str) -> Section | None:
-        self._require_available()
+        self.require_available()
         row = self._conn.execute(
             "SELECT s.anchor, s.course_id, s.document_slug, d.title AS document_title,"
             " s.title AS section_title, s.text FROM sections AS s"
@@ -237,7 +237,7 @@ class MaterialsStore:
 
     def document_sections(self, course_id: str, slug: str) -> list[Section]:
         """Sections of one document in document order; `[]` for an unknown document."""
-        self._require_available()
+        self.require_available()
         rows = self._conn.execute(
             "SELECT s.anchor, s.course_id, s.document_slug, d.title AS document_title,"
             " s.title AS section_title, s.text FROM sections AS s"
@@ -247,6 +247,7 @@ class MaterialsStore:
         ).fetchall()
         return [Section(**dict(row)) for row in rows]
 
-    def _require_available(self) -> None:
+    def require_available(self) -> None:
+        """Raise `SourceUnavailable` while the demo outage switch of the materials is on."""
         if get_demo_flag(self._conn, "materials_down"):
             raise SourceUnavailable("materials")

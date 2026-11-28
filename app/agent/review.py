@@ -12,7 +12,9 @@ Limits of the automatic check:
   LEFT JOIN must start from `customers`. Such a join earns the item's maximum.
 - A join of the item's kind that the code cannot confirm (other tables, `USING`, unqualified
   columns, an extra condition, a wrong key or direction, a subquery or CTE) is quoted and left
-  to the teacher: it earns neither 0 nor the maximum. No join of that kind earns 0.
+  to the teacher: it earns neither 0 nor the maximum. No join of that kind earns 0. A comma
+  join (`FROM orders o, customers c WHERE …`, a CROSS JOIN to the parser) is such an
+  unconfirmed INNER JOIN, quoted with its whole SELECT so that the condition shows.
 - The comparison is a comment naming INNER JOIN, LEFT JOIN, the rows without a pair and NULL.
   It earns its maximum next to two correct joins and is left to the teacher next to joins
   that are only present.
@@ -204,6 +206,11 @@ def _evidence(expressions: list[exp.Expression | None]) -> tuple[dict[str, str],
         if expression is None:
             continue
         for join in expression.find_all(exp.Join):
+            if join.kind == "CROSS" and isinstance(join.parent, exp.Select):
+                # `FROM orders o, customers c WHERE …` is an inner join the code cannot
+                # confirm: quoted with its condition and left to the teacher.
+                present.setdefault(INNER_JOIN, join.parent.sql(comments=False))
+                continue
             kind = _join_type(join)
             if kind is None:
                 continue

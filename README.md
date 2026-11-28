@@ -105,7 +105,7 @@ docker compose up --build
 | 422 | `deadline_required`, `deadline_in_past`, `group_required`, `not_publishable` | Черновик нельзя опубликовать |
 | 422 | `validation_error` | Некорректный запрос, в том числе группа не из курса черновика |
 | 500 | `internal_error` | Внутренняя ошибка, текст исключения не раскрывается |
-| 503 | `source_unavailable` | Источник недоступен; в `details` есть `source` |
+| 503 | `source_unavailable` | Источник недоступен (в том числе `/api/materials…` при сбое «Материалы недоступны»); в `details` есть `source`, текст тот же, что у агента |
 
 ### Демо-стенд
 
