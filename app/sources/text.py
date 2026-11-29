@@ -50,7 +50,10 @@ _TOKEN_RE = re.compile(r"[0-9a-zа-я]+")
 _CYRILLIC_RE = re.compile(r"[а-я]")
 # Snowball keeps «сдавать» (сдава), «сдать» (сдат) and «сдачи» (сдач) apart; one stem joins them.
 # «сдвиг» and «сдабривать» do not match.
-_SDAT_RE = re.compile(r"сда(?:[вдейлмнтчшю].*)?")
+_SDAT_RE = re.compile(r"сда(?:[вдейлмнстчшю].*)?")
+
+# Changes whenever `stem_tokens` stems differently: an index of another version is rebuilt.
+STEM_VERSION = "2"
 
 _stemmer = snowballstemmer.stemmer("russian")
 

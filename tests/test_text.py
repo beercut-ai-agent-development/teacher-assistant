@@ -27,6 +27,6 @@ def test_stemming_matches_word_forms():
 
 
 def test_forms_of_sdat_share_one_stem_and_sdvig_stays_apart():
-    forms = "сдать сдавать сдача сдачи сдаю сдадут сдайте сдаётся".split()
+    forms = "сдать сдавать сдача сдачи сдаю сдадут сдаст сдайте сдаётся".split()
     assert {stem for form in forms for stem in stem_tokens(form)} == {"сда"}
     assert stem_tokens("сдвиг") == ["сдвиг"]

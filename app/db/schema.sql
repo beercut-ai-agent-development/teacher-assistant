@@ -151,6 +151,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail_code TEXT
 );
 
+-- Version of the stemming the full-text index was built with (`stem_version`).
+CREATE TABLE IF NOT EXISTS search_index (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS demo_flags (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
