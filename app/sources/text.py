@@ -48,6 +48,9 @@ STOP_WORDS = frozenset(
 _NON_SLUG_RE = re.compile(r"[^0-9a-z]+")
 _TOKEN_RE = re.compile(r"[0-9a-zа-я]+")
 _CYRILLIC_RE = re.compile(r"[а-я]")
+# Snowball keeps «сдавать» (сдава), «сдать» (сдат) and «сдачи» (сдач) apart; one stem joins them.
+# «сдвиг» and «сдабривать» do not match.
+_SDAT_RE = re.compile(r"сда(?:[вдейлмнтчшю].*)?")
 
 _stemmer = snowballstemmer.stemmer("russian")
 
@@ -59,8 +62,9 @@ def slugify(text: str) -> str:
 
 def stem_tokens(text: str) -> list[str]:
     tokens = _TOKEN_RE.findall(text.lower().replace("ё", "е"))
-    return [
+    stems = [
         _stemmer.stemWord(token) if _CYRILLIC_RE.search(token) else token
         for token in tokens
         if token not in STOP_WORDS
     ]
+    return ["сда" if _SDAT_RE.fullmatch(stem) else stem for stem in stems]

@@ -14,12 +14,13 @@ from app.agent.compose import (
     SLIDES_SYSTEM,
     SMALL_TALK_SYSTEM,
 )
+from app.agent.deps import build_deps
 from app.agent.drafting import NO_TASK, numbered_lines
 from app.agent.offline import REVIEW_COMMENT, OfflineLLM
 from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
 from app.agent.reply import TIME_LIMIT_TEXT
 from app.agent.tools import build_registry
-from app.clock import TZ
+from app.clock import TZ, FixedClock
 from app.demo.flags import set_demo_flag
 from app.demo.seed import DATA_DIR, set_pdf_conflict
 from app.drafts import DraftKind
@@ -639,6 +640,17 @@ def test_preview_then_text_confirmation_publishes_once(deps):  # S5, S7
     assert [s.tool for s in first.trace] == ["confirm_publication"]
     tools = [r.tool for r in deps.audit.list()]
     assert tools[:2] == ["confirm_publication", "confirm_publication"]
+
+
+def test_confirmation_after_the_deadline_passed_publishes_nothing(deps):
+    agent, llm, cid, reply = publish_flow(deps)
+    late = build_deps(deps.conn, FixedClock(datetime(2026, 12, 6, 18, 0, tzinfo=TZ)))
+    refused = ask(agent, late, cid, "Подтверждаю")
+    assert refused.text == "Ничего не опубликовано. Срок сдачи уже прошёл. Назовите новый срок."
+    assert refused.publication is None and deps.publication.count_publications() == 0
+    assert [(s.tool, s.detail_code) for s in refused.trace] == [
+        ("confirm_publication", "deadline_in_past")
+    ]
 
 
 def test_cancel_edit_old_confirmation_offers_current_version(deps):  # S6

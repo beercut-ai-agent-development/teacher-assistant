@@ -59,6 +59,9 @@ from app.sources.schedule import SourceUnavailable
 
 # Continuations of a pending review that may keep the work waiting (an outage, a question).
 PENDING_REVIEW_TRIES = 2
+# Sections of the server's own lookup for a conflicting submission format: every form of
+# «сдать» shares one stem, so sections about submission rank close and five were too few.
+FORMAT_LOOKUP_LIMIT = 10
 
 
 class _TimeLimit(Exception):
@@ -548,7 +551,7 @@ class Turn:
             settled, open_pair = formats.settle(
                 sections,
                 lambda course_id, query: self.deps.materials.search(
-                    course_ids=[course_id], query=query
+                    course_ids=[course_id], query=query, limit=FORMAT_LOOKUP_LIMIT
                 ),
                 formats.stored_choices(self.deps.conversations, self.cid),
                 self.deps.materials.get_section,

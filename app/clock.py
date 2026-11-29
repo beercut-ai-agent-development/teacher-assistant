@@ -37,6 +37,11 @@ class SystemClock:
         return datetime.now(TZ)
 
 
+def real_now() -> datetime:
+    """The real time, also on a stand whose clock is fixed: for ages such as a session's."""
+    return datetime.now(TZ)
+
+
 class FixedClock:
     def __init__(self, at: datetime) -> None:
         self._at = _localize(at)
