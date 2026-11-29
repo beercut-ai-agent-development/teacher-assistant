@@ -6,6 +6,7 @@ export const palette = {
   light: {
     paper: '#FAFBFD',
     ink: '#172044',
+    graphite: '#586079',
     ballpoint: '#2A3FC0',
     highlighter: '#FFE14D',
     stamp: '#1B8457',
@@ -14,6 +15,7 @@ export const palette = {
   dark: {
     paper: '#11151E',
     ink: '#E6EAF4',
+    graphite: '#9BA4BC',
     ballpoint: '#8C9BFF',
     highlighter: '#E8C93A',
     stamp: '#4CC38A',

@@ -9,61 +9,28 @@ import { Card } from '@astryxdesign/core/Card'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
-import { FileInput } from '@astryxdesign/core/FileInput'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout'
 import { Link } from '@astryxdesign/core/Link'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
-import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
-import { TextArea } from '@astryxdesign/core/TextArea'
-import { TextInput } from '@astryxdesign/core/TextInput'
 import { InboxArrowDownIcon } from '@heroicons/react/24/outline'
-import { SUBMISSION_MAX_BYTES, useSubmission, useSubmissions, useUploadSubmission } from '../../api/queries'
+import { useSubmission, useSubmissions } from '../../api/queries'
 import type { SubmissionInfo } from '../../api/types'
 import { ScreenFrame } from '../../app/ScreenFrame'
 import { openChatWithWork } from '../../app/attachedWork'
 import { formatBytes, formatDayTime } from '../../app/format'
 import { LoadFailed, LoadingRows } from '../../components/states'
+import { WorkUpload } from '../../components/WorkUpload'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 
 type SubmissionRow = SubmissionInfo & Record<string, unknown>
-type UploadMode = 'file' | 'text'
-
-const TOO_LARGE = 'Файл больше 64 КБ: такую работу сервер не примет.'
-const TEXT_TOO_LARGE = 'Текст больше 64 КБ: такую работу сервер не примет.'
-const UPLOAD_PANEL = 'submission-upload-panel'
-
-const utf8Size = (text: string) => new TextEncoder().encode(text).length
 
 function UploadForm({ onCheck }: { onCheck: (id: string) => void }) {
-  const upload = useUploadSubmission()
-  const [mode, setMode] = useState<UploadMode>('file')
-  const [file, setFile] = useState<File | null>(null)
-  const [text, setText] = useState('')
-  const [name, setName] = useState('')
   const [uploaded, setUploaded] = useState<SubmissionInfo | null>(null)
-
-  const fileTooLarge = file !== null && file.size > SUBMISSION_MAX_BYTES
-  const textTooLarge = mode === 'text' && utf8Size(text) > SUBMISSION_MAX_BYTES
-  const canSend = mode === 'file' ? file !== null && !fileTooLarge : text.trim() !== '' && !textTooLarge
-
-  const send = () => {
-    if (!canSend) return
-    setUploaded(null)
-    upload.mutate(mode === 'file' && file ? { file } : { text, name: name.trim() || undefined }, {
-      onSuccess: info => {
-        setUploaded(info)
-        setFile(null)
-        setText('')
-        setName('')
-      },
-    })
-  }
-
   return (
     <Card padding={4} width="100%">
       <VStack gap={4}>
@@ -73,63 +40,15 @@ function UploadForm({ onCheck }: { onCheck: (id: string) => void }) {
             Файл .sql или .txt до 64 КБ в кодировке UTF-8, или текст работы целиком.
           </Text>
         </VStack>
-        <TabList role="tablist" value={mode} onChange={value => setMode(value as UploadMode)}>
-          <Tab value="file" label="Файл" panelId={UPLOAD_PANEL} />
-          <Tab value="text" label="Вставить текст" panelId={UPLOAD_PANEL} />
-        </TabList>
-        <VStack id={UPLOAD_PANEL} role="tabpanel" aria-label={mode === 'file' ? 'Файл' : 'Вставить текст'} gap={4}>
-          {mode === 'file' ? (
-            <FileInput
-              label="Файл работы"
-              mode="dropzone"
-              accept=".sql,.txt,text/plain"
-              value={file}
-              onChange={value => {
-                upload.reset()
-                setUploaded(null)
-                setFile(Array.isArray(value) ? (value[0] ?? null) : value)
-              }}
-              placeholder="Перетащите файл сюда или выберите его"
-              status={fileTooLarge ? { type: 'error', message: TOO_LARGE } : undefined}
-              width="100%"
-            />
-          ) : (
-            <VStack gap={4}>
-              <TextArea
-                label="Текст работы"
-                value={text}
-                onChange={value => {
-                  upload.reset()
-                  setText(value)
-                }}
-                rows={10}
-                hasSpellCheck={false}
-                status={textTooLarge ? { type: 'error', message: TEXT_TOO_LARGE } : undefined}
-                width="100%"
-              />
-              <TextInput
-                label="Имя работы"
-                isOptional
-                description="Например, ivanov-practice4.sql. Без имени работа сохранится как submission.sql."
-                value={name}
-                onChange={setName}
-                width={360}
-              />
-            </VStack>
-          )}
-          {upload.error && <Banner status="error" title="Работа не загружена" description={upload.error.message} />}
-          {uploaded && (
-            <Banner
-              status="success"
-              title={`Загружено: ${uploaded.name}`}
-              description={formatBytes(uploaded.size)}
-              endContent={<Button label="Проверить в чате" size="sm" onClick={() => onCheck(uploaded.id)} />}
-            />
-          )}
-          <HStack>
-            <Button label="Загрузить" variant="primary" isDisabled={!canSend} isLoading={upload.isPending} onClick={send} />
-          </HStack>
-        </VStack>
+        {uploaded && (
+          <Banner
+            status="success"
+            title={`Загружено: ${uploaded.name}`}
+            description={formatBytes(uploaded.size)}
+            endContent={<Button label="Проверить в чате" size="sm" onClick={() => onCheck(uploaded.id)} />}
+          />
+        )}
+        <WorkUpload panelId="submission-upload-panel" onUploaded={setUploaded} onEdit={() => setUploaded(null)} />
       </VStack>
     </Card>
   )
