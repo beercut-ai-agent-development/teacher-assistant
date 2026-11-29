@@ -11,11 +11,13 @@ from app.api.deps import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.api.errors import install_error_handlers
 from app.api.routes import api_router
 from app.api.routes.model import ModelUsage
+from app.api.web import mount_web_client
 from app.clock import make_clock
 from app.config import Settings, get_settings
 from app.db.connection import connect, init_schema
 from app.demo.seed import reset_demo
 from app.llm.client import GatewayLLM, LLMClient
+from app.sources.materials import MaterialsStore
 
 
 def _prepare_database(settings: Settings, app: FastAPI) -> None:
@@ -24,6 +26,8 @@ def _prepare_database(settings: Settings, app: FastAPI) -> None:
         init_schema(conn)
         if conn.execute("SELECT COUNT(*) FROM teachers").fetchone()[0] == 0:
             reset_demo(conn, app.state.clock)
+        # An index stemmed by an older version would miss words the new stems join.
+        MaterialsStore(conn, app.state.clock).rebuild_index_if_stale()
     finally:
         conn.close()
 
@@ -71,4 +75,5 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
         return {"status": "ok", "now": app.state.clock.now().isoformat()}
 
     app.include_router(api_router)
+    mount_web_client(app, settings.web_dist)
     return app

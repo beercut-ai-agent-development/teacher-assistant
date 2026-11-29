@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
     # Origin of the source links in generated slides; empty writes relative `/api/sources?...`.
     public_base_url: str = ""
+    # The built web client served on the same origin; absent, `/` says it is not built.
+    web_dist: Path = Path("web/dist")
 
     @field_validator("stand_now", "gigachat_api_key", "demo_access_code", mode="before")
     @classmethod

@@ -1,5 +1,9 @@
 import pytest
+from fastapi.testclient import TestClient
 
+from app.api.main import create_app
+from app.config import Settings
+from app.llm.client import ScriptedLLM
 from tests.helpers import create_draft, login
 
 BODY = "Уникальный текст задания про JOIN"
@@ -195,3 +199,29 @@ def test_guest_cannot_touch_the_demo_teachers_draft_or_preview(api, method, path
     r = client.get("/api/publications", params={"course_id": "db"}, headers=guest)
     assert r.json() == {"publications": [], "total": 0}
     assert total(client, headers) == 0
+
+
+def test_confirm_over_http_after_the_deadline_passed_is_422_and_audited(api, tmp_path):
+    client, headers, draft_id = setup_draft(api)
+    r = client.patch(
+        f"/api/drafts/{draft_id}", json={"deadline": "02.12.2026 09:00"}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    preview = client.post(f"/api/drafts/{draft_id}/preview", headers=headers).json()
+    later = create_app(
+        Settings(
+            _env_file=None, db_path=tmp_path / "api.db", stand_now="2026-12-02T10:00:00+09:00"
+        ),
+        llm=ScriptedLLM([]),
+    )
+    late = TestClient(later)
+    r = late.post(f"/api/previews/{preview['id']}/confirm", headers=headers)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "deadline_in_past"
+    assert total(late, headers) == 0
+    assert late.get(f"/api/previews/{preview['id']}", headers=headers).json()["status"] == "pending"
+    (record,) = late.get("/api/audit", params={"limit": 1}, headers=headers).json()["records"]
+    assert (record["tool"], record["status"], record["detail_code"]) == (
+        "confirm_publication",
+        "rejected",
+        "deadline_in_past",
+    )

@@ -61,7 +61,7 @@ EDIT_REPAIR_PROMPT = (
     " с полями line (номер строки из блока data или 0) и text."
 )
 
-SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, подготовить публикацию после подтверждения преподавателя.
+SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, сделать слайды по теме занятия, проверить присланную работу студента по критериям задания, подготовить публикацию после подтверждения преподавателя.
 Сейчас данных из источников нет. Не сообщай фактов о расписании, материалах, сроках и оценках. Ответь коротко по-русски; если просьба неясна, попроси уточнить."""  # noqa: E501
 
 SLIDES_SYSTEM = """Ты помогаешь преподавателю вуза подготовить слайд «Объяснение темы». В блоке data — разделы материалов курса. Верни один JSON-объект без текста вокруг: {"points": ["…", "…", "…"]} — три коротких тезиса, которые объясняют тему студентам.
@@ -121,6 +121,8 @@ SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
 _HISTORY_LIMIT = 6
 _HISTORY_CHARS = 500
 _CITATION = re.compile(r"\[(\d+)\]")
+# A list mark the model put before a point: «- », «• », «1. », «1) ».
+_LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
 _SCORE = re.compile(r"\d+\s*балл|\d+\s+из\s+\d+|\d+\s*/\s*\d+", re.IGNORECASE)
 
@@ -254,7 +256,8 @@ def slides_points(
 ) -> list[str]:
     """Three short points that explain the topic; a long point is cut by the server.
 
-    A wrong count, a non-string or an empty point is `bad_response`.
+    A leading list mark is stripped. A wrong count, a non-string or an empty point is
+    `bad_response`.
     """
     response_format = SLIDES_RESPONSE_FORMAT if constrained else None
     response = llm.complete(
@@ -266,7 +269,10 @@ def slides_points(
     points = obj.get("points") if obj is not None else None
     if not isinstance(points, list) or len(points) != SLIDES_POINTS:
         raise LLMError("bad_response")
-    stripped = [point.strip() if isinstance(point, str) else "" for point in points]
+    stripped = [
+        _LIST_MARK.sub("", point.strip()).strip() if isinstance(point, str) else ""
+        for point in points
+    ]
     if not all(stripped):
         raise LLMError("bad_response")
     return [shorten(point) for point in stripped]

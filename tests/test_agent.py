@@ -14,12 +14,13 @@ from app.agent.compose import (
     SLIDES_SYSTEM,
     SMALL_TALK_SYSTEM,
 )
+from app.agent.deps import build_deps
 from app.agent.drafting import NO_TASK, numbered_lines
 from app.agent.offline import REVIEW_COMMENT, OfflineLLM
 from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
-from app.agent.reply import TIME_LIMIT_TEXT
+from app.agent.reply import TIME_LIMIT_TEXT, AgentReply, ReplyDraft, add_draft
 from app.agent.tools import build_registry
-from app.clock import TZ
+from app.clock import TZ, FixedClock
 from app.demo.flags import set_demo_flag
 from app.demo.seed import DATA_DIR, set_pdf_conflict
 from app.drafts import DraftKind
@@ -641,6 +642,17 @@ def test_preview_then_text_confirmation_publishes_once(deps):  # S5, S7
     assert tools[:2] == ["confirm_publication", "confirm_publication"]
 
 
+def test_confirmation_after_the_deadline_passed_publishes_nothing(deps):
+    agent, llm, cid, reply = publish_flow(deps)
+    late = build_deps(deps.conn, FixedClock(datetime(2026, 12, 6, 18, 0, tzinfo=TZ)))
+    refused = ask(agent, late, cid, "Подтверждаю")
+    assert refused.text == "Ничего не опубликовано. Срок сдачи уже прошёл. Назовите новый срок."
+    assert refused.publication is None and deps.publication.count_publications() == 0
+    assert [(s.tool, s.detail_code) for s in refused.trace] == [
+        ("confirm_publication", "deadline_in_past")
+    ]
+
+
 def test_cancel_edit_old_confirmation_offers_current_version(deps):  # S6
     agent, llm, cid, reply = publish_flow(deps)
     cancelled = ask(agent, deps, cid, "Отмена")
@@ -1249,7 +1261,7 @@ def test_an_offline_edit_it_cannot_apply_changes_nothing(deps):  # wave 6
     draft = current_draft(deps, cid)
     reply = ask(offline_agent(), deps, cid, "Убери вторую строку из задания")
     assert render.EDIT_NEEDS_MODEL in reply.text and reply.offline is True
-    assert "update_draft" not in [s.tool for s in reply.trace]
+    assert steps(reply) == [("update_draft", "refused")] and deps.audit.list() == []
     current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
     assert (current.version, current.body) == (1, "Два запроса")
 
@@ -1268,7 +1280,8 @@ def test_an_offline_announcement_without_a_colon_asks_what_to_announce(deps):  #
     reply = ask(offline_agent(), deps, cid, "Напиши объявление для ИС-21 о переносе занятия")
     assert render.ANNOUNCEMENT_NEEDS_TEXT in reply.text
     assert "о переносе занятия" not in reply.text.replace(render.ANNOUNCEMENT_NEEDS_TEXT, "")
-    assert drafts_of(deps) == [] and "save_draft" not in [s.tool for s in reply.trace]
+    assert drafts_of(deps) == [] and ("save_draft", "ok") not in steps(reply)
+    assert all(record.tool != "save_draft" for record in deps.audit.list())
 
 
 def test_schedule_turn_offline_has_the_note_too(deps):
@@ -1291,6 +1304,100 @@ def test_offline_note_comes_before_the_preview(deps):
     note = reply.text.index(render.OFFLINE_NOTE)
     assert note < reply.text.index("Предпросмотр публикации:")
     assert reply.text.endswith(CONFIRMATION_QUESTION)
+
+
+# --- the reply's drafts and refused steps -----------------------------------------------------
+
+
+def reply_drafts(reply):
+    return [(d.id, d.kind, d.title, d.version) for d in reply.drafts]
+
+
+def test_s3_reply_names_both_drafts_lesson_plan_first(deps):  # S3
+    agent, _ = make_agent(s3_script())
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S3_TEXT)
+    (lesson_id, _), (assignment_id, _) = drafts_of(deps)
+    assert reply_drafts(reply) == [
+        (lesson_id, "lesson_plan", "План занятия: SQL JOIN", 1),
+        (assignment_id, "assignment", "Практика 4. Соединения таблиц (JOIN)", 1),
+    ]
+    assert reply.draft_id == assignment_id
+
+
+def test_an_edit_names_the_edited_draft_at_its_new_version(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "Измени задание, добавь пункт про NULL")
+    assert reply_drafts(reply) == [(draft.id, "assignment", "Практика 4", 2)]
+
+
+def test_a_review_names_its_feedback_draft(deps):  # S10
+    reply, _, _ = review_turn(deps, [s10_plan(), said(COMMENT)])
+    ((draft_id, _),) = drafts_of(deps)
+    assert [(d.id, d.kind, d.version) for d in reply.drafts] == [(draft_id, "feedback", 1)]
+
+
+def test_an_announcement_names_itself(deps):  # E1
+    agent, _ = make_agent(
+        [
+            plan(make=["announcement"], group="ИС-21", search="практика"),
+            said("Уважаемые студенты! Практика 4 декабря пройдёт в аудитории А-101."),
+        ]
+    )
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), ANNOUNCEMENT_TEXT)
+    assert reply_drafts(reply) == [
+        (reply.draft_id, "announcement", "Объявление для группы ИС-21", 1)
+    ]
+
+
+def test_a_turn_that_saves_nothing_names_no_draft(deps):  # S1
+    agent, _ = make_agent([plan(schedule="today")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
+    assert reply.drafts == []
+
+
+def test_a_preview_turn_names_only_the_draft_it_changed(deps):  # S5
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    dated = ask(offline_agent(), deps, cid, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание")
+    assert dated.preview is not None
+    assert reply_drafts(dated) == [(draft.id, "assignment", "Практика 4", 2)]
+    again = ask(offline_agent(), deps, cid, "Опубликуй задание")
+    assert again.preview is not None and again.drafts == []
+
+
+def test_a_draft_touched_twice_is_named_once_at_its_last_version():
+    reply = AgentReply(conversation_id="c", request_id="r", trace_id="t", text="")
+    add_draft(reply, ReplyDraft(id="d1", kind="lesson_plan", title="План", version=1))
+    add_draft(reply, ReplyDraft(id="d2", kind="assignment", title="Задание", version=1))
+    add_draft(reply, ReplyDraft(id="d1", kind="lesson_plan", title="План", version=2))
+    assert reply_drafts(reply) == [
+        ("d1", "lesson_plan", "План", 2),
+        ("d2", "assignment", "Задание", 1),
+    ]
+
+
+def test_an_offline_edit_it_cannot_understand_is_a_refused_step(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    # «Сделай …» alone has no edit cue for the offline planner: it reads as small talk.
+    reply = ask(offline_agent(), deps, cid, "Исправь текст, сделай его понятнее")
+    assert render.EDIT_NEEDS_MODEL in reply.text
+    assert [(s.tool, s.status, s.detail_code) for s in reply.trace] == [
+        ("update_draft", "refused", "needs_model")
+    ]
+    assert reply.drafts == [] and deps.audit.list() == []
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert (current.version, current.body) == (1, "Два запроса")
+
+
+def test_an_offline_announcement_it_cannot_write_is_a_refused_step(deps):
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(offline_agent(), deps, cid, "Напиши объявление для ИС-21 о переносе занятия")
+    refused = [s for s in reply.trace if s.status == "refused"]
+    assert [(s.tool, s.detail_code) for s in refused] == [("save_draft", "needs_model")]
+    assert all(record.tool != "save_draft" for record in deps.audit.list())
+    assert drafts_of(deps) == [] and reply.drafts == []
 
 
 # --- slides -----------------------------------------------------------------------------------
@@ -1320,6 +1427,23 @@ def slide_texts(slide):
 
 def files_of(deps):
     return deps.files.list(teacher_id=TEACHER)
+
+
+def test_a_slide_point_that_states_a_score_is_dropped(deps):  # final minor 5
+    scored = "За два запроса — 6 баллов."
+    agent, _ = make_agent([s9_plan(), points_reply([POINTS[0], scored, POINTS[2]])])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "ok" and len(reply.files) == 1
+    assert deck_texts(deps, reply)[1] == [POINTS[0], POINTS[2]]
+    assert render.SLIDES_POINTS_REJECTED in reply.text
+
+
+def test_slides_without_any_usable_point_name_the_topic(deps):  # final minor 5
+    agent, _ = make_agent([s9_plan(), points_reply(["3 из 10.", "6 баллов.", "10/10."])])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert len(reply.files) == 1
+    assert deck_texts(deps, reply)[1] == ["Тема занятия: SQL JOIN"]
+    assert render.SLIDES_POINTS_REJECTED in reply.text
 
 
 def test_slides_from_course_materials(deps):  # S9
@@ -1697,8 +1821,11 @@ def test_a_pending_review_is_released_after_two_kept_continuations(deps):  # fix
     agent, _ = make_agent([plan(search="SQL JOIN")])
     second = ask(agent, deps, cid, "Что такое LEFT JOIN?")
     assert second.text.endswith(render.REVIEW_RELEASED) and second.review is None
+    # The release never comes with a question: the course question is withdrawn with it.
+    assert second.text == render.REVIEW_RELEASED
     state = deps.conversations.get_state(cid)
     assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+    assert "pending_plan" not in state
     agent, _ = make_agent([plan(), said("Пожалуйста!")])
     third = ask(agent, deps, cid, "спасибо")
     assert third.text == "Пожалуйста!" and third.review is None
@@ -2045,6 +2172,42 @@ def test_a_choice_holds_only_for_its_pair(deps, pdf_conflict):  # E3
     assert SQL_FORMAT not in [s.anchor for s in reply.sources]
 
 
+def add_zip_requirement(deps):
+    deps.materials.upsert_document(
+        course_id="db",
+        slug="praktika-4-zip",
+        title="Ещё одно дополнение к практике 4",
+        kind="note",
+        markdown="## Сдача архивом\n\nСдайте практику 4 одним ZIP-архивом.",
+    )
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [("первое", "первое"), ("первое", "второе"), ("второе", "первое"), ("второе", "второе")],
+)
+def test_three_conflicting_formats_never_ask_the_same_pair_twice(deps, pdf_conflict, answers):
+    # final item 11: SQL, PDF and ZIP in one course, chosen one after another.
+    add_zip_requirement(deps)
+    agent, _ = make_agent([assignment_plan(), said(SUGGESTION)])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, E3_ASSIGNMENT)
+    asked = []
+    for answer in [*answers, "первое"]:
+        pending = deps.conversations.get_state(cid).get("pending_plan")
+        if pending is None:
+            break
+        asked.append(frozenset(pending["conflict"]))
+        reply = ask(agent, deps, cid, answer)
+    assert len(asked) == len(set(asked)) == 2
+    assert "pending_plan" not in deps.conversations.get_state(cid)
+    ((draft_id, kind),) = drafts_of(deps)
+    assert kind == "assignment" and reply.draft_id == draft_id
+    body = deps.drafts.get(draft_id=draft_id, teacher_id=TEACHER).current.body
+    shown = [fmt for fmt in ("practice4.sql", "PDF-файлом", "ZIP-архивом") if fmt in body]
+    assert len(shown) == 1
+
+
 ADDENDUM_QUERY = "дополнение"
 
 
@@ -2112,6 +2275,58 @@ def test_a_review_asks_about_conflicting_formats_once(deps, pdf_conflict):  # E3
     assert finished.review is not None and finished.review.points == 3
     assert [s.tool for s in finished.trace] == ["search_course", "review_submission"]
     assert "pending_submission_id" not in deps.conversations.get_state(cid)
+
+
+def assert_review_saved_unpublished(deps, cid, reply):
+    assert [s.tool for s in reply.trace] == ["search_course", "review_submission"]
+    assert reply.review is not None and reply.review.points == 3
+    assert [kind for _, kind in drafts_of(deps)] == ["feedback"]
+    assert reply.text.endswith(render.NOT_PUBLISHABLE) and reply.preview is None
+    assert previews(deps) == 0 and deps.publication.count_publications() == 0
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+
+
+def test_a_format_choice_finishes_a_review_asked_to_be_published(deps, pdf_conflict):  # final F1
+    reply, llm, cid = review_turn(
+        deps, [s10_plan(publish=True), said(COMMENT)], text=f"{S10_TEXT} и опубликуй"
+    )
+    assert reply.text == CONFLICT_TEXT and reply.review is None
+    finished = ask(Agent(llm=llm, registry=build_registry()), deps, cid, "второе")
+    assert_review_saved_unpublished(deps, cid, finished)
+
+
+def test_a_course_answer_finishes_a_review_asked_to_be_published(deps):  # final F1
+    reply, llm, cid = review_turn(
+        deps,
+        [plan(search="SQL JOIN", publish=True), said(COMMENT)],
+        text="Проверь работу по JOIN и опубликуй",
+    )
+    assert reply.text == render.clarify_course(COURSES)
+    finished = ask(Agent(llm=llm, registry=build_registry()), deps, cid, "Базы данных")
+    assert_review_saved_unpublished(deps, cid, finished)
+
+
+def test_answers_that_lead_to_the_next_question_keep_the_review(deps, pdf_conflict):  # final F2
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    asked = ask(agent, deps, cid, "Это работа по JOIN")
+    assert asked.text == render.clarify_course(COURSES)
+    assert deps.conversations.get_state(cid)["pending_submission_tries"] == 1
+    agent, _ = make_agent([])
+    formats_asked = ask(agent, deps, cid, "Базы данных")
+    assert formats_asked.text.startswith("В материалах курса два разных требования")
+    assert formats_asked.text.endswith("Ответьте «первое» или «второе», и я продолжу.")
+    assert render.REVIEW_RELEASED not in formats_asked.text
+    state = deps.conversations.get_state(cid)
+    assert state["pending_submission_tries"] == 1 and "conflict" in state["pending_plan"]
+    agent, _ = make_agent([said(COMMENT)])
+    finished = ask(agent, deps, cid, "второе")
+    assert [s.tool for s in finished.trace] == ["search_course", "review_submission"]
+    assert finished.review is not None and finished.review.points == 3
+    assert [kind for _, kind in drafts_of(deps)] == ["feedback"]
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
 
 
 def test_without_the_addendum_the_format_question_is_answered(deps):  # E3 off, S2-S4 as before

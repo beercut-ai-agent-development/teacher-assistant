@@ -1,6 +1,11 @@
 import pytest
+from fastapi.testclient import TestClient
 
+from app.api.main import create_app
+from app.config import Settings
+from app.db.connection import connect
 from app.demo.flags import set_demo_flag
+from app.llm.client import ScriptedLLM
 from app.sources.materials import MaterialsStore
 from app.sources.schedule import SourceUnavailable
 
@@ -29,6 +34,11 @@ def test_join_submission_in_data_analysis_is_csv(conn, clock):  # S2, second hal
     assert top.ref().title == "Практикум по курсу «Анализ данных» — Тема 4. SQL JOIN"
 
 
+def test_join_question_in_databases_finds_the_submission_format(conn, clock):
+    hits = MaterialsStore(conn, clock).search(course_ids=["db"], query="Что сдавать по JOIN?")
+    assert "db/praktika-4#format-sdachi" in [h.anchor for h in hits[:3]]
+
+
 def test_criteria_section_is_found(conn, clock):  # S3, S10
     hits = MaterialsStore(conn, clock).search(
         course_ids=["db"], query="критерии и шкала практики по JOIN"
@@ -49,6 +59,44 @@ def test_search_respects_course_scope_and_empty_inputs(conn, clock):
 def test_code_fences_are_not_headings(conn, clock):
     section = MaterialsStore(conn, clock).get_section("db/lekciya-4#inner-join")
     assert "INNER JOIN customers" in section.text
+
+
+@pytest.mark.parametrize(
+    ("opening", "inner", "closing"),
+    [("```", "~~~", "```"), ("~~~", "```", "~~~"), ("````", "```", "````")],
+)
+def test_a_fence_closes_only_on_its_own_character_and_length(conn, clock, opening, inner, closing):
+    store = MaterialsStore(conn, clock)
+    markdown = f"## Код\n\n{opening}\n{inner}\n## Не раздел\n{closing}\n\n## После\n\nТекст."
+    anchors = store.upsert_document(
+        course_id="db", slug="kod", title="Код", kind="note", markdown=markdown
+    )
+    assert anchors == ["db/kod#kod", "db/kod#posle"]
+    assert "## Не раздел" in store.get_section("db/kod#kod").text
+
+
+def test_search_limit_is_clamped_and_the_query_keeps_20_stems(conn, clock):
+    store = MaterialsStore(conn, clock)
+    many = "\n\n".join(f"## Раздел {n}\n\nJOIN номер {n}." for n in range(60))
+    store.upsert_document(course_id="db", slug="mnogo", title="Много", kind="note", markdown=many)
+    assert len(store.search(course_ids=["db"], query="JOIN", limit=-1)) == 1
+    assert len(store.search(course_ids=["db"], query="JOIN", limit=0)) == 1
+    assert len(store.search(course_ids=["db"], query="JOIN", limit=1000)) == 50
+    fillers = " ".join(f"zz{n}" for n in range(20))
+    assert store.search(course_ids=["db"], query=f"{fillers} JOIN") == []
+    assert store.search(course_ids=["db"], query=f"JOIN {fillers}") != []
+
+
+def test_get_and_put_document(conn, clock):
+    store = MaterialsStore(conn, clock)
+    assert store.get_document("db", "net-takogo") is None
+    anchors = store.put_document(
+        course_id="db", slug="zametka", title="Заметка", kind="note", markdown="## Раздел\n\nТ."
+    )
+    assert anchors == ["db/zametka#razdel"] and not conn.in_transaction
+    doc = store.get_document("db", "zametka")
+    assert (doc.course_id, doc.slug, doc.title, doc.kind) == ("db", "zametka", "Заметка", "note")
+    assert doc.markdown == "## Раздел\n\nТ."
 
 
 def test_upsert_replaces_sections_and_keeps_stable_anchors(conn, clock):
@@ -108,3 +156,25 @@ def test_intro_section_is_titled_as_the_document(conn, clock):
     assert hit.ref().title == "Практика 4. Соединения таблиц (JOIN)"
     task = store.get_section("db/praktika-4#zadanie")
     assert task.ref().title == "Практика 4. Соединения таблиц (JOIN) — Задание"
+
+
+def test_an_index_of_another_stemming_version_is_rebuilt_at_start(tmp_path, clock):
+    def start():
+        settings = Settings(
+            _env_file=None, db_path=tmp_path / "old.db", stand_now="2026-12-02T08:00:00+09:00"
+        )
+        TestClient(create_app(settings, llm=ScriptedLLM([])))
+
+    start()
+    conn = connect(tmp_path / "old.db")
+    with conn:  # an index written by an older stemmer: «сдачи» kept as «сдач»
+        conn.execute("UPDATE sections_fts SET body_stems = replace(body_stems, 'сда', 'сдач')")
+        conn.execute("UPDATE sections_fts SET title_stems = replace(title_stems, 'сда', 'сдач')")
+        conn.execute("UPDATE search_index SET value = 'old' WHERE key = 'stem_version'")
+    store = MaterialsStore(conn, clock)
+    hits = store.search(course_ids=["db"], query="Что сдавать по JOIN?")
+    assert "db/praktika-4#format-sdachi" not in [h.anchor for h in hits[:3]]
+    start()
+    hits = store.search(course_ids=["db"], query="Что сдавать по JOIN?")
+    assert "db/praktika-4#format-sdachi" in [h.anchor for h in hits[:3]]
+    conn.close()
