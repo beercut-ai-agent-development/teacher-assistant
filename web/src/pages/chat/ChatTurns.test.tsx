@@ -195,13 +195,13 @@ describe('the parts of a reply', () => {
 
   it('shows one card per draft of the turn, in order, without the review’s own draft', async () => {
     const { user } = await chatWith(
-      {
-        ...agentReply({ draft_id: 'drf_assign' }),
+      agentReply({
+        draft_id: 'drf_assign',
         drafts: [
           { id: 'drf_plan', kind: 'lesson_plan', title: 'План занятия: SQL JOIN', version: 1 },
           { id: 'drf_assign', kind: 'assignment', title: 'Практика 4. Соединения таблиц (JOIN)', version: 1 },
         ],
-      } as ReturnType<typeof agentReply>,
+      }),
       {
         'GET /api/drafts/drf_plan': () => json(200, draft({ id: 'drf_plan', kind: 'lesson_plan' }, { draft_id: 'drf_plan', title: 'План занятия: SQL JOIN', version: 1 })),
         'GET /api/drafts/drf_plan/versions': () => json(200, { versions: [] }),

@@ -1,21 +1,12 @@
 // Parts of a reply the transcript shows apart from the text.
-import type { AgentReply, DraftKind } from '../../api/types'
-
-/** A draft the turn saved or changed, as `AgentReply.drafts` lists them (S3: the plan, then the assignment). */
-export interface ReplyDraft {
-  id: string
-  kind: DraftKind
-  title: string
-  version: number
-}
+import type { AgentReply, ReplyDraft } from '../../api/types'
 
 /**
- * The drafts of the turn in order. `drafts` is new on the server and optional until the schema
- * is regenerated; without it the reply names one draft by `draft_id` and the card reads it.
+ * The drafts of the turn in order (S3: the plan, then the assignment). A reply without them
+ * names one draft by `draft_id`, and the card reads it.
  */
-export function replyDrafts(reply: AgentReply): ReplyDraft[] {
-  const drafts = (reply as AgentReply & { drafts?: ReplyDraft[] | null }).drafts
-  return Array.isArray(drafts) ? drafts : []
+export function replyDrafts(reply: AgentReply): readonly ReplyDraft[] {
+  return reply.drafts ?? []
 }
 
 /**

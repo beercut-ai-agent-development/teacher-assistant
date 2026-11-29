@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toolStatusLabel } from './labels'
+import { draftKindLabel, toolStatusLabel } from './labels'
 
 describe('toolStatusLabel', () => {
   it('agrees with the tool’s name', () => {
@@ -22,5 +22,13 @@ describe('toolStatusLabel', () => {
     expect(toolStatusLabel('search_course', 'needs_clarification')).toBe('нужно уточнение')
     expect(toolStatusLabel('get_schedule', 'unavailable')).toBe('источник недоступен')
     expect(toolStatusLabel('get_schedule', 'weird')).toBe('weird')
+  })
+})
+
+describe('draftKindLabel', () => {
+  it('names the kinds in Russian and an unknown kind of a reply as a draft, never blank', () => {
+    expect(draftKindLabel('lesson_plan')).toBe('План занятия')
+    expect(draftKindLabel('assignment')).toBe('Задание')
+    expect(draftKindLabel('quiz')).toBe('Черновик')
   })
 })

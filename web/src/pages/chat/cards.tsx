@@ -1,7 +1,7 @@
 // The cards under a reply, each from a part of the server's answer: the draft it saved, the files
 // it made, the review of an attached work, and the publication it recorded. (The preview is the
 // shared PreviewCard.) A card shows only what the server returned; the draft card reads the draft.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
@@ -11,16 +11,15 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
 import { Table, type TableColumn } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
-import { useEntryAnimation } from '@astryxdesign/core/hooks'
 import { ArrowDownTrayIcon, DocumentTextIcon, PresentationChartBarIcon } from '@heroicons/react/24/outline'
 import { api } from '../../api/client'
 import { useDraft } from '../../api/queries'
-import type { Publication, ReplyFile, ReviewCriterion, ReviewReply } from '../../api/types'
+import type { Publication, ReplyDraft, ReplyFile, ReviewCriterion, ReviewReply } from '../../api/types'
 import { formatBytes, formatDayTime } from '../../app/format'
-import { DRAFT_KIND_LABELS } from '../../app/labels'
+import { DRAFT_KIND_LABELS, draftKindLabel } from '../../app/labels'
 import { saveBlob } from '../../app/saveFile'
-import { PHONE_QUERY, useMediaPreference, usePrefersReducedMotion } from '../../motion/useMediaPreference'
-import type { ReplyDraft } from './replyParts'
+import { useStampEntrance } from '../../motion/stamp'
+import { PHONE_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 import { criterionPoints } from './review'
 
 /** A card's row: what it is beside its action; on a phone the action goes under it at full size. */
@@ -63,7 +62,7 @@ function DraftCardFrame({ title, kindLine, onOpen }: { title: ReactNode; kindLin
 
 /** A draft of the turn as the reply lists it: kind, title and the version the turn left. */
 function ListedDraftCard({ draft, onOpen }: { draft: ReplyDraft; onOpen: () => void }) {
-  return <DraftCardFrame title={draft.title} kindLine={`${DRAFT_KIND_LABELS[draft.kind]}, версия ${draft.version}`} onOpen={onOpen} />
+  return <DraftCardFrame title={draft.title} kindLine={`${draftKindLabel(draft.kind)}, версия ${draft.version}`} onOpen={onOpen} />
 }
 
 /** A draft named only by `draft_id`: the card reads it and shows its current version. */
@@ -212,12 +211,12 @@ export function ReviewCard({ review, onOpen }: { review: ReviewReply; onOpen: ()
   )
 }
 
-export function PublicationCard({ publication }: { publication: Publication }) {
-  const isReduced = usePrefersReducedMotion()
-  // The stamp presses in once; with reduced motion it only fades.
-  const entryStyle = useEntryAnimation(isReduced ? 'fadeIn' : 'scaleIn')
+/** A publication the turn recorded; in a reply of this session (`isFresh`) its stamp presses in once. */
+export function PublicationCard({ publication, isFresh }: { publication: Publication; isFresh: boolean }) {
+  const stampRef = useRef<HTMLElement>(null)
+  useStampEntrance(stampRef, isFresh ? publication.id : null)
   return (
-    <VStack xstyle={entryStyle ?? undefined} width="100%">
+    <VStack ref={stampRef} data-stamp="" width="100%">
       <Banner
         status="success"
         title="Опубликовано"
