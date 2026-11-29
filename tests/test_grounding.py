@@ -68,6 +68,25 @@ def test_dotted_numbers_without_context_are_not_times(text):  # I5
     assert stated_times(text, TODAY) == set()
 
 
+@pytest.mark.parametrize(
+    ("text", "dates", "times"),
+    [
+        ("к 10.12", {date(2026, 12, 10)}, set()),
+        ("6.12, 7.12", {DEC6, date(2026, 12, 7)}, set()),
+        ("в 10.12", {date(2026, 12, 10)}, set()),
+        ("на 2 часа", set(), set()),
+        ("6 маяков", set(), set()),
+        ("Срок сдачи 06.12.2026 в 18:00", {DEC6}, {(18, 0)}),
+        ("до 6 декабря 18:00", {DEC6}, {(18, 0)}),
+        ("в пятницу в 18:00", set(), {(18, 0)}),
+        ("6 декабря, 18 ч", {DEC6}, {(18, 0)}),
+        ("к 18 часам", set(), set()),
+    ],
+)
+def test_a_date_is_not_also_a_time_and_counts_are_not_times(text, dates, times):
+    assert (stated_dates(text, TODAY), stated_times(text, TODAY)) == (dates, times)
+
+
 def _deadline(day, hour, minute):
     return datetime(2026, 12, day, hour, minute, tzinfo=TZ)
 
