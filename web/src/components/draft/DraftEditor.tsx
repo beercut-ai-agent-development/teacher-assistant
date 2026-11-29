@@ -1,6 +1,6 @@
 // The editor of a draft: title, text, group and deadline. Only changed fields are sent; a server
 // message about one field is shown at that field. Leaving with unsaved changes asks first.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput'
@@ -25,9 +25,11 @@ export interface DraftEditorProps {
   offset: string
   onSaved: (draft: Draft) => void
   onClose: () => void
+  /** Told whether the fields hold unsaved changes (false again when the editor closes). */
+  onDirtyChange?: (isDirty: boolean) => void
 }
 
-export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEditorProps) {
+export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyChange }: DraftEditorProps) {
   const current = draft.current
   const [title, setTitle] = useState(current.title)
   const [body, setBody] = useState(current.body)
@@ -44,6 +46,11 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   if (deadline !== current.deadline) changes.deadline = deadline
   const isDirty = Object.keys(changes).length > 0 && !patch.isSuccess
   const { guard, dialog } = useUnsavedChanges(isDirty)
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   const groupOptions = [
     ...(current.group_id === null ? [{ value: NO_GROUP, label: 'Не выбрана' }] : []),
