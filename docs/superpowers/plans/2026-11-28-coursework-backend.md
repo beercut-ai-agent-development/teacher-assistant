@@ -436,3 +436,45 @@ sign-in; container and CI hygiene (the delivery task rewrites the Dockerfile).
 
 Finish: the full suite once, both ruff commands, the offline scenario run 13 of 13 (never without
 `--offline`).
+
+---
+
+### Task 9: A reply names every draft of its turn
+
+The web client's walk of the scenarios showed two gaps in what a reply tells a client. One `feat:` commit,
+tests first.
+
+**Files:**
+- Modify: `app/agent/reply.py`, `app/agent/turn.py`, `app/agent/turn_creation.py`, `app/agent/turn_editing.py`,
+  `app/agent/turn_review.py`, `app/agent/orchestrator.py` (only where a reply is assembled or stored),
+  `README.md`, `docs/ARCHITECTURE.md`
+- Test: `tests/test_agent.py`, `tests/test_api_chat.py` (or where the chat route is tested today),
+  `tests/test_scenarios_offline.py`, `scripts/run_scenarios.py` (one added check)
+
+**Interfaces:**
+- Produces: `ReplyDraft(BaseModel)`: `id: str`, `kind: str`, `title: str`, `version: int`.
+  `AgentReply.drafts: list[ReplyDraft] = []` — every draft the turn saved or changed, in the order it
+  happened, each at the version the turn left it; a draft touched twice in one turn appears once, at its
+  last version. `AgentReply.draft_id` keeps its meaning (the conversation's current draft).
+
+1. **Every saved draft is in `drafts`.** S3 («Подготовь план занятия и задание по JOIN для ИС-21») saves a
+   lesson plan and an assignment but the reply carries one `draft_id`, so a client cannot open the lesson
+   plan from the reply. After: `drafts` has both, lesson plan first; an edit (`update_draft`) lists the
+   edited draft at its new version; a review lists its feedback draft; an announcement lists itself; a turn
+   that saves nothing has an empty list. The stored conversation message keeps whatever it keeps today —
+   do not widen the history format.
+   Tests through `Agent.handle` for S3, an edit, a review and an answer; the chat route's response schema
+   has the field. The scenario runner's S3 gains the check «в ответе названы оба черновика» (two entries,
+   kinds `lesson_plan` and `assignment`, ids equal to the drafts listed by `GET /api/drafts`).
+2. **A refused edit is a step on the trace.** When the offline stand-in cannot understand an edit or an
+   announcement request (`needs_model`), the reply says so but the trace has no step, so a client's line of
+   the turn shows nothing happened. After: the trace carries a step with the tool the turn would have called
+   (`update_draft` or `save_draft`), status `refused` and detail code `needs_model`. No tool is executed and
+   nothing is written to the audit journal beyond what a refused step writes today — look at how the
+   existing refusals (for example the date guard) appear in the trace and follow the same shape.
+   Test: the offline «Сделай текст понятнее» on a current draft → the step, the unchanged draft.
+
+README (`AgentReply` table) and `docs/ARCHITECTURE.md` (the reply's fields; the trace statuses) follow.
+
+Finish: the full suite once, both ruff commands, the offline scenario run 13 of 13 (never without
+`--offline`).

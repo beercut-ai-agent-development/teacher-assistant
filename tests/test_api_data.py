@@ -1,3 +1,5 @@
+import pytest
+
 from tests.helpers import create_draft, login
 
 KRITERII = "db/praktika-4#kriterii-i-shkala"
@@ -111,6 +113,23 @@ def test_new_document_requires_title(api):
     assert r.status_code == 200 and r.json() == {"anchors": ["db/zametka#razdel"]}
     doc = client.get("/api/materials/db/zametka", headers=headers).json()
     assert (doc["title"], doc["kind"]) == ("Заметка", "note")
+
+
+@pytest.mark.parametrize("slug", ["a%23b", "a%20b", "a%D0%B1", "a%3Fb", "a" * 300, "-a"])
+def test_malformed_document_address_is_422(api, slug):
+    client, _ = api()
+    headers = login(client)
+    put = {"markdown": "## Раздел\n\nТекст.", "title": "Заметка"}
+    before = client.get("/api/materials", headers=headers).json()["documents"]
+    for r in (
+        client.get(f"/api/materials/db/{slug}", headers=headers),
+        client.put(f"/api/materials/db/{slug}", json=put, headers=headers),
+    ):
+        assert r.status_code == 422, r.text
+        error = r.json()["error"]
+        assert (error["code"], error["details"]) == ("validation_error", {"field": "slug"})
+        assert error["message"].startswith("Адрес документа")
+    assert client.get("/api/materials", headers=headers).json()["documents"] == before
 
 
 def test_guest_cannot_read_or_edit_other_course(api):

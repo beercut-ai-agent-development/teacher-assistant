@@ -32,7 +32,7 @@ _DATE_PATTERNS = (
     re.compile(r"(?<!\d)(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?!\d)"),
     re.compile(r"(?<!\d)(?<!\d\.)(?P<day>\d{1,2})\.(?P<month>\d{1,2})(?!\d)(?!\.\d)"),
     re.compile(
-        rf"(?<!\d)(?P<day>\d{{1,2}})\s+(?P<month>{'|'.join(_MONTHS)})"
+        rf"(?<!\d)(?P<day>\d{{1,2}})\s+(?P<month>{'|'.join(_MONTHS)})(?!\w)"
         r"(?:\s+(?P<year>\d{4})(?!\d)(?:\s*(?:года|г\.?))?)?",
         re.IGNORECASE,
     ),
@@ -42,7 +42,10 @@ _COLON_TIME = re.compile(r"(?<!\d)(?P<hour>\d{1,2}):(?P<minute>\d{2})(?!\d)")
 _DOT_TIME = r"(?P<hour>\d{1,2})\.(?P<minute>\d{2})(?!\d)(?!\.\d)"
 _DOT_TIME_AFTER_PREPOSITION = re.compile(rf"(?<!\w)[вк]\s+{_DOT_TIME}", re.IGNORECASE)
 _DOT_TIME_AFTER_DATE = re.compile(rf"(?:[\s,]+|[\s,]*(?<!\w)[вк]\s+)+{_DOT_TIME}", re.IGNORECASE)
-_HOUR_TIME = re.compile(r"(?<!\d)(?P<hour>\d{1,2})\s*(?:часов|часа|час|ч\.?)(?!\w)", re.IGNORECASE)
+_HOUR = r"(?P<hour>\d{1,2})\s*(?:часов|часа|час|ч\.?)(?!\w)"
+# «N часов» is a time only after «в», «к», «до» or right after a date: «на 2 часа» is a span.
+_HOUR_TIME_AFTER_PREPOSITION = re.compile(rf"(?<!\w)(?:в|к|до)\s+{_HOUR}", re.IGNORECASE)
+_HOUR_TIME_AFTER_DATE = re.compile(rf"(?:[\s,]+|[\s,]*(?<!\w)(?:в|к|до)\s+)+{_HOUR}", re.IGNORECASE)
 
 
 def _nearest_year(day: int, month: int, today: date) -> int | None:
@@ -61,9 +64,9 @@ def _month(value: str) -> int:
     return _MONTHS[value.lower()] if not value.isdigit() else int(value)
 
 
-def _date_matches(text: str, today: date) -> list[tuple[date, int]]:
-    """Every stated date with the index right after its expression."""
-    found: list[tuple[date, int]] = []
+def _date_matches(text: str, today: date) -> list[tuple[date, int, int]]:
+    """Every stated date with the start and the end index of its expression."""
+    found: list[tuple[date, int, int]] = []
     for pattern in _DATE_PATTERNS:
         for match in pattern.finditer(text):
             day, month = int(match["day"]), _month(match["month"])
@@ -72,7 +75,7 @@ def _date_matches(text: str, today: date) -> list[tuple[date, int]]:
             if year is None:
                 continue
             try:
-                found.append((date(year, month, day), match.end()))
+                found.append((date(year, month, day), match.start(), match.end()))
             except ValueError:
                 continue
     return found
@@ -80,7 +83,7 @@ def _date_matches(text: str, today: date) -> list[tuple[date, int]]:
 
 def stated_dates(text: str, today: date) -> set[date]:
     """Dates the text states; a date without a year is its nearest one from `today`."""
-    return {day for day, _ in _date_matches(text, today)}
+    return {day for day, _, _ in _date_matches(text, today)}
 
 
 def _valid(hour: int, minute: int) -> bool:
@@ -89,15 +92,20 @@ def _valid(hour: int, minute: int) -> bool:
 
 def stated_times(text: str, today: date) -> set[tuple[int, int]]:
     """Times the text states, as (hour, minute)."""
+    dates = _date_matches(text, today)
+    # A `D.M` read as a date is not also a time: «к 10.12», «6.12, 7.12».
+    date_starts = {start for _, start, _ in dates}
     times: set[tuple[int, int]] = set()
-    for pattern in (_COLON_TIME, _DOT_TIME_AFTER_PREPOSITION):
-        for match in pattern.finditer(text):
+    for match in _COLON_TIME.finditer(text):
+        times.add((int(match["hour"]), int(match["minute"])))
+    dot_times = list(_DOT_TIME_AFTER_PREPOSITION.finditer(text))
+    dot_times += [m for _, _, end in dates if (m := _DOT_TIME_AFTER_DATE.match(text, end))]
+    for match in dot_times:
+        if match.start("hour") not in date_starts:
             times.add((int(match["hour"]), int(match["minute"])))
-    for _, end in _date_matches(text, today):
-        match = _DOT_TIME_AFTER_DATE.match(text, end)
-        if match:
-            times.add((int(match["hour"]), int(match["minute"])))
-    for match in _HOUR_TIME.finditer(text):
+    hour_times = list(_HOUR_TIME_AFTER_PREPOSITION.finditer(text))
+    hour_times += [m for _, _, end in dates if (m := _HOUR_TIME_AFTER_DATE.match(text, end))]
+    for match in hour_times:
         times.add((int(match["hour"]), 0))
     return {time for time in times if _valid(*time)}
 
