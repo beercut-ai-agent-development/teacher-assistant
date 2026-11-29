@@ -9,6 +9,7 @@ from app.agent.drafting import (
     replace_line,
     replace_text,
 )
+from app.demo.seed import set_pdf_conflict
 from app.sources.materials import Section
 
 LESSON_1 = {
@@ -303,3 +304,434 @@ def test_replace_text_respects_word_boundaries():
         "Файл `join4.sql`."
     )
     assert replace_text("Напишите «два» запроса.", "«два»", "«три»") == "Напишите «три» запроса."
+
+
+# --- slides -----------------------------------------------------------------------------------
+
+POINTS = ["Первый тезис.", "Второй тезис.", "Третий тезис."]
+INNER_JOIN_EXAMPLE = (
+    "SELECT o.id, c.name, o.amount\n"
+    "FROM orders AS o\n"
+    "INNER JOIN customers AS c ON c.id = o.customer_id;"
+)
+
+
+def _slides(deps, **over):
+    hits = deps.materials.search(course_ids=["db"], query="JOIN", limit=5)
+    base = drafting.base_document(hits, deps.materials.document_sections)
+    args = {
+        "topic": "SQL JOIN",
+        "course_title": "Базы данных",
+        "group": "ИС-21",
+        "base_sections": base,
+        "context": drafting.context_sections(hits, base),
+        "points": POINTS,
+        **over,
+    }
+    deck, _ = drafting.slides_plan(**args)
+    return deck
+
+
+def test_slides_plan_quotes_the_materials(deps):
+    deck = _slides(deps)
+    assert deck.title == "SQL JOIN" and deck.subtitle == "Базы данных, группа ИС-21"
+    assert deck.goals == [
+        "Научиться соединять таблицы запросами INNER JOIN и LEFT JOIN.",
+        "Понимать, какие строки попадают в результат каждого вида соединения.",
+    ]
+    assert deck.explanation == POINTS
+    assert deck.example == INNER_JOIN_EXAMPLE
+    assert deck.practice == [
+        "Напишите два запроса к базе shop:",
+        # List items keep a mark, so the deck nests them under the line with the colon.
+        "- INNER JOIN: список заказов с именем клиента (таблицы orders и customers).",
+        "- LEFT JOIN: список всех клиентов с их заказами, включая клиентов без заказов.",
+        "Добавьте пояснение: сравните результаты двух запросов и объясните, почему число строк"
+        " различается.",
+        "Один SQL-файл practice4.sql с двумя запросами.",
+    ]
+
+
+def test_slides_plan_without_a_group_names_the_course_only(deps):
+    assert _slides(deps, group=None).subtitle == "Базы данных"
+
+
+def test_slides_plan_without_a_course_title_or_group_names_the_topic(deps):
+    assert _slides(deps, course_title="", group=None).subtitle == "SQL JOIN"
+
+
+def test_slides_plan_quotes_the_chosen_format_section(deps):
+    chosen = _section("pdf", "Формат сдачи", "Один PDF-файл practice4.pdf. Принимается только PDF.")
+    deck = _slides(deps, format_override=chosen)
+    assert deck.practice[-1] == "Один PDF-файл practice4.pdf."
+
+
+def test_slides_plan_without_goals_takes_the_intro_and_without_code_has_no_example(deps):
+    sections = deps.materials.document_sections("db", "praktika-4")
+    base = [s for s in sections if s.section_title != "Цели"]
+    deck = _slides(deps, base_sections=base, context=base)
+    assert deck.goals == ["Практическое занятие по теме «SQL JOIN» курса «Базы данных»."]
+    assert deck.example is None
+
+
+def test_slides_plan_cuts_a_long_line_at_a_word():
+    long = "слово " * 60
+    section = Section(
+        anchor="db/x#zadanie",
+        course_id="db",
+        document_slug="x",
+        document_title="X",
+        section_title="Задание",
+        text=long,
+    )
+    deck, _ = drafting.slides_plan(
+        topic="X",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[section],
+        context=[section],
+        points=POINTS,
+    )
+    assert len(deck.practice[0]) <= 240 and deck.practice[0].endswith("слово…")
+
+
+def _slide_section(slug, title, text, document="X"):
+    return Section(
+        anchor=f"db/{slug}#{title}",
+        course_id="db",
+        document_slug=slug,
+        document_title=document,
+        section_title=title,
+        text=text,
+    )
+
+
+def test_slides_plan_returns_the_quoted_sections_in_order(deps):
+    hits = deps.materials.search(course_ids=["db"], query="JOIN", limit=5)
+    base = drafting.base_document(hits, deps.materials.document_sections)
+    _, used = drafting.slides_plan(
+        topic="SQL JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=base,
+        context=drafting.context_sections(hits, base),
+        points=POINTS,
+    )
+    assert [s.anchor for s in used] == [
+        "db/praktika-4#celi",
+        "db/lekciya-4#inner-join",
+        "db/praktika-4#zadanie",
+        "db/praktika-4#format-sdachi",
+    ]
+
+
+AGGREGATION = "db/metodichka#praktika-po-agregacii"
+LECTURE = "db/lekciya-4#inner-join"
+GOALS = "db/praktika-4#celi"
+
+
+def _topical_slides(deps, context, lookup=None):
+    return drafting.slides_plan(
+        topic="SQL JOIN",
+        search="практика 4 JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[deps.materials.get_section(GOALS)],
+        context=context,
+        points=POINTS,
+        lookup=lookup,
+    )
+
+
+def test_slides_plan_takes_the_example_about_the_topic(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    lecture = deps.materials.get_section(LECTURE)
+    asked = []
+    deck, used = _topical_slides(deps, [aggregation, lecture], lookup=asked.append)
+    assert deck.example == INNER_JOIN_EXAMPLE
+    assert [s.anchor for s in used] == [GOALS, LECTURE]
+    assert asked == []  # the context had the example: no lookup
+
+
+def test_slides_plan_looks_the_example_up_when_the_context_has_none(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    asked = []
+
+    def lookup(query):
+        asked.append(query)
+        return deps.materials.search(course_ids=["db"], query=query, limit=10)
+
+    deck, used = _topical_slides(deps, [aggregation], lookup=lookup)
+    assert "JOIN" in deck.example and "GROUP BY" not in deck.example
+    assert deck.example == INNER_JOIN_EXAMPLE
+    assert LECTURE in [s.anchor for s in used]
+    assert AGGREGATION not in [s.anchor for s in used]
+    assert len(asked) == 1 and "join" in asked[0].lower()
+
+
+def test_slides_plan_without_topical_code_in_the_course_takes_the_first_block(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    deck, used = _topical_slides(deps, [aggregation], lookup=lambda query: [aggregation])
+    assert deck.example.startswith("SELECT customer_id, COUNT(*)")
+    assert [s.anchor for s in used] == [GOALS, AGGREGATION]
+
+
+def test_slides_plan_compares_the_topic_with_the_code_only():
+    # «join» in the prose of the first section does not make its GROUP BY query the example.
+    prose = _slide_section("a", "А", "Про JOIN.\n```sql\nSELECT a FROM t GROUP BY a;\n```")
+    joined = "SELECT * FROM a left join b ON a.id = b.id;"
+    code = _slide_section("b", "Б", f"Текст.\n```sql\n{joined}\n```")
+    goals = _slide_section("x", "Цели", "Цель.")
+    deck, used = drafting.slides_plan(
+        topic="SQL JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[goals],
+        context=[prose, code],
+        points=POINTS,
+    )
+    assert deck.example == joined
+    assert [s.anchor for s in used] == [goals.anchor, code.anchor]
+
+
+def _example(context, topic="SQL JOIN", search="", lookup=None):
+    deck, _ = drafting.slides_plan(
+        topic=topic,
+        search=search,
+        course_title="Базы данных",
+        group=None,
+        base_sections=[_slide_section("x", "Цели", "Цель.")],
+        context=context,
+        points=POINTS,
+        lookup=lookup,
+    )
+    return deck.example
+
+
+def _coded(slug, code, title="Пример"):
+    return _slide_section(slug, title, f"Текст.\n```sql\n{code}\n```")
+
+
+def test_a_topic_word_matches_only_as_a_whole_word():
+    sqlite = _coded("a", "SELECT name FROM sqlite_master;")
+    comment = _coded("b", "-- sql\nSELECT 1;")
+    assert _example([sqlite, comment]) == "-- sql\nSELECT 1;"
+    assert _example([_coded("a", "SELECT * FROM rejoined;"), comment]) == "-- sql\nSELECT 1;"
+
+
+def test_the_block_with_the_most_topic_words_wins():
+    comment = _coded("a", "-- SQL\nSELECT 1;")
+    joined = _coded("b", "SELECT * FROM a INNER JOIN b ON a.id = b.a_id;")
+    # «sql», «join» and «inner» are topic words: the JOIN block has two, the comment one.
+    example = _example([comment, joined], search="INNER JOIN")
+    assert example == "SELECT * FROM a INNER JOIN b ON a.id = b.a_id;"
+    # A tie keeps the first block in order.
+    assert _example([comment, joined]) == "-- SQL\nSELECT 1;"
+
+
+def test_no_topic_words_make_no_lookup():
+    def lookup(query):
+        raise AssertionError(f"looked up {query!r}")
+
+    assert _example([_coded("a", "SELECT 1;")], topic="по 4", lookup=lookup) == "SELECT 1;"
+
+
+def test_a_russian_topic_finds_its_example_by_the_section_title(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    lecture = deps.materials.get_section(LECTURE)
+    example = _example([lecture, aggregation], topic="Агрегация", search="агрегирование данных")
+    assert "GROUP BY" in example
+    # The title rule also reads the lookup's sections.
+    found = _example(
+        [lecture], topic="Агрегация", search="агрегирование данных", lookup=lambda q: [aggregation]
+    )
+    assert "GROUP BY" in found
+
+
+def test_a_join_lesson_searched_in_russian_still_gets_the_join_query(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    lecture = deps.materials.get_section(LECTURE)
+    assert _example([aggregation, lecture], search="соединения таблиц") == INNER_JOIN_EXAMPLE
+
+
+def test_slides_plan_never_makes_an_empty_slide():
+    goals = _slide_section("x", "Цели", "  \n- \n")
+    task = _slide_section("x", "Задание", "\n   \n")
+    deck, used = drafting.slides_plan(
+        topic="SQL JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[goals, task],
+        context=[goals, task],
+        points=POINTS,
+    )
+    assert deck.goals == ["Тема занятия: SQL JOIN"]
+    assert deck.practice == [drafting.NO_TASK]
+    assert used == []
+
+
+def test_slides_plan_ignores_an_unclosed_code_fence():
+    section = _slide_section("x", "Задание", "Запрос:\n```sql\nSELECT 1;\n")
+    deck, _ = drafting.slides_plan(
+        topic="X",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[section],
+        context=[section],
+        points=POINTS,
+    )
+    assert deck.example is None
+
+
+# --- conflicting submission formats (D5) ------------------------------------------------------
+
+
+def _note(anchor_slug, title, text, course_id="db"):
+    return Section(
+        anchor=f"{course_id}/note#{anchor_slug}",
+        course_id=course_id,
+        document_slug="note",
+        document_title="Дополнение",
+        section_title=title,
+        text=text,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "formats"),
+    [
+        ("Один SQL-файл `practice4.sql` с двумя запросами.", {"sql"}),
+        ("Сдайте practice4.sql.", {"sql"}),
+        ("Сдайте PDF-файлом `practice4.pdf`. Включите оба SQL-запроса.", {"pdf"}),
+        ("Что сдавать: CSV-файл `summary.csv`.", {"csv"}),
+        ("Отчёт в .docx и архив ZIP.", {"docx", "zip"}),
+        ("Формат файла указан в описании каждой практики.", set()),
+        ("Напишите SQL-запрос к базе.", set()),
+    ],
+)
+def test_submission_formats(text, formats):
+    assert drafting.submission_formats(text) == formats
+
+
+def test_format_conflict_finds_the_pdf_addendum(deps, clock):
+    set_pdf_conflict(deps.conn, clock, True)
+    base = deps.materials.document_sections("db", "praktika-4")
+    (addendum,) = deps.materials.document_sections("db", "praktika-4-format-pdf")
+    fmt = drafting.find_requirements([], base).format
+    first, second = drafting.format_conflict([fmt, addendum])
+    assert (first.anchor, second.anchor) == (fmt.anchor, addendum.anchor)
+
+
+def test_demo_materials_without_the_addendum_have_no_conflict(deps):
+    sections = [
+        section
+        for course_id, slug in (
+            ("db", "praktika-4"),
+            ("db", "metodichka"),
+            ("db", "lekciya-4"),
+            ("da", "praktikum"),
+        )
+        for section in deps.materials.document_sections(course_id, slug)
+    ]
+    assert drafting.format_conflict(sections) is None
+
+
+def test_format_conflict_needs_two_submission_sections_of_one_course():
+    sql = _note("a", "Формат сдачи", "Один SQL-файл practice4.sql.")
+    pdf = _note("b", "Формат сдачи", "Только PDF.")
+    same = _note("c", "Сдача работы", "Сдайте practice4.sql.")
+    not_submission = _note("d", "Учебная база", "Скачайте базу shop.pdf.")
+    other_course = _note("e", "Формат сдачи", "Только PDF.", course_id="da")
+    assert drafting.format_conflict([sql, same]) is None
+    assert drafting.format_conflict([sql, not_submission]) is None
+    assert drafting.format_conflict([sql, other_course]) is None
+    assert drafting.format_conflict([sql, same, pdf]) == (sql, pdf)
+
+
+LECTURE_FORMATS = "Слайды лекции выложены в формате PDF, примеры JOIN в формате CSV."
+
+
+@pytest.mark.parametrize(
+    ("title", "text", "speaks"),
+    [
+        ("Материалы лекции", LECTURE_FORMATS, False),  # wave 8: «формат» alone is no cue
+        ("Формат", "Файлы в формате PDF.", False),
+        ("Формат сдачи", "Только PDF.", True),  # the title is about submission
+        ("Сдача работы", "Один SQL-файл practice4.sql.", True),
+        ("Материалы", "Работы присылайте в формате PDF.", True),
+        ("Материалы", "Отчёт загружается в формате DOCX.", True),
+        ("Материалы", "Архив отправьте как ZIP.", True),
+        ("Материалы", "Что сдавать: CSV-файл summary.csv.", True),
+        ("Требования", "Работы принимаются в формате PDF.", True),  # fix 3
+        ("Требования", "Отчёт оформляется в формате PDF.", True),  # fix 3
+        # The known limit: a format demanded with no submission word is not seen.
+        ("Требования", "Файл должен быть в формате PDF.", False),
+        # The submission word must be in the sentence that names the format.
+        ("Материалы", "Работы сдаются в срок. Слайды выложены в формате PDF.", False),
+        ("Материалы", "Работа сдаётся вовремя. Пример: файл demo.sql.", False),
+    ],
+)
+def test_a_section_speaks_about_submission_only_with_a_submission_word(title, text, speaks):
+    assert drafting.names_submission_format(_note("x", title, text)) is speaks
+
+
+def test_a_lecture_naming_formats_is_no_conflict_but_the_demo_pair_is(deps, clock):
+    base = deps.materials.document_sections("db", "praktika-4")
+    fmt = drafting.find_requirements([], base).format
+    lecture = _doc_section("lekciya-4", "Лекция 4. Соединения таблиц", "Материалы", LECTURE_FORMATS)
+    assert drafting.format_conflict([fmt, lecture]) is None
+    set_pdf_conflict(deps.conn, clock, True)
+    (addendum,) = deps.materials.document_sections("db", "praktika-4-format-pdf")
+    assert drafting.format_conflict([fmt, lecture, addendum]) == (fmt, addendum)
+
+
+def test_chosen_format_section_replaces_the_base_one(deps):
+    base = deps.materials.document_sections("db", "praktika-4")
+    chosen = _note("pdf", "Формат сдачи", "Сдайте одним PDF-файлом. Принимается только PDF.")
+    req = drafting.find_requirements([], base, format_override=chosen)
+    assert req.format == chosen and req.task.anchor == "db/praktika-4#zadanie"
+    body = drafting.assignment_body(req, None)
+    assert (
+        "Формат сдачи\nСдайте одним PDF-файлом. Принимается только PDF.\n"
+        "Источник: Дополнение — Формат сдачи"
+    ) in body
+    assert "practice4.sql" not in body
+
+
+def _doc_section(slug, document, title, text):
+    return Section(
+        anchor=f"db/{slug}#{title}",
+        course_id="db",
+        document_slug=slug,
+        document_title=document,
+        section_title=title,
+        text=text,
+    )
+
+
+def test_sections_about_different_works_do_not_conflict():
+    theme_3 = _doc_section("p", "Практикум", "Тема 3. Фильтрация", "Что сдавать: CSV-файл.")
+    theme_5 = _doc_section("p", "Практикум", "Тема 5. Отчёт", "Что сдавать: отчёт в PDF.")
+    assert drafting.format_conflict([theme_3, theme_5]) is None
+
+
+def test_a_numbered_work_conflicts_with_a_general_rule():
+    practice = _doc_section(
+        "praktika-4", "Практика 4. Соединения таблиц (JOIN)", "Формат сдачи", "Один SQL-файл."
+    )
+    general = _doc_section("rules", "Методичка", "Сдача работ", "Все работы сдаются в PDF.")
+    assert drafting.format_conflict([practice, general]) == (practice, general)
+
+
+def test_the_same_work_named_in_another_case_conflicts():
+    practice = _doc_section("a", "Практика 4", "Формат сдачи", "Один SQL-файл.")
+    addendum = _doc_section("b", "Дополнение к практике 4", "Сдача", "Только PDF.")
+    other = _doc_section("c", "Дополнение к практике 5", "Сдача", "Только PDF.")
+    assert drafting.format_conflict([practice, addendum]) == (practice, addendum)
+    assert drafting.format_conflict([practice, other]) is None
+
+
+def test_a_submission_cue_starts_a_word():
+    practice = _doc_section("a", "Практика 4", "Формат сдачи", "Один SQL-файл.")
+    course = _doc_section("b", "Курс", "Информатика", "Лекции лежат в PDF.")
+    assert drafting.format_conflict([practice, course]) is None

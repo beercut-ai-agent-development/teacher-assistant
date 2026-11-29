@@ -14,13 +14,8 @@ from pydantic import BaseModel
 
 from app.access import AccessService
 from app.clock import Clock
-from app.drafts import (
-    PUBLISHABLE_KINDS,
-    DraftKind,
-    DraftService,
-    DraftVersion,
-    immediate_transaction,
-)
+from app.db.connection import immediate_transaction
+from app.drafts import PUBLISHABLE_KINDS, DraftKind, DraftService, DraftVersion
 from app.ids import new_id
 
 
@@ -149,6 +144,9 @@ class PublicationService:
                         "preview_status": str(status),
                     },
                 )
+            elif current.deadline is not None and current.deadline <= self._clock.now():
+                # The preview stays pending: a new deadline makes it stale in the usual way.
+                error = PublicationError("deadline_in_past")
             else:
                 result = self._publish(preview, draft, current, teacher_id)
         if error is not None:

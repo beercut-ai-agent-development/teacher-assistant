@@ -5,8 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Final, cast
@@ -15,6 +14,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from app.access import AccessService
 from app.clock import TZ, Clock
+from app.db.connection import immediate_transaction
 from app.ids import new_id
 from app.sources.materials import SourceRef
 
@@ -67,32 +67,6 @@ class UnknownGroup(ValueError):
         super().__init__(f"group {group_id!r} does not belong to course {course_id!r}")
         self.course_id = course_id
         self.group_id = group_id
-
-
-class TransactionAlreadyOpen(RuntimeError):
-    """The connection already has an open transaction, so `BEGIN IMMEDIATE` cannot start."""
-
-
-@contextmanager
-def immediate_transaction(conn: sqlite3.Connection) -> Iterator[None]:
-    """Run the block in one `BEGIN IMMEDIATE` transaction and always leave no transaction open.
-
-    The write lock is taken up front, so concurrent writers on other connections serialize
-    (waiting up to the connection's busy timeout) instead of interleaving their checks.
-    The caller's open transaction is never committed or rolled back here: it is reported
-    with `TransactionAlreadyOpen` instead.
-    """
-    if conn.in_transaction:
-        raise TransactionAlreadyOpen(
-            "connection already has an open transaction; commit or roll it back first"
-        )
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
 
 
 def _localize(value: datetime | None) -> datetime | None:
@@ -262,6 +236,14 @@ class DraftService:
             content_hash=row["content_hash"],
             created_at=row["created_at"],
         )
+
+    def versions(self, *, draft_id: str, teacher_id: str) -> list[DraftVersion]:
+        """Every version of the teacher's draft, newest first; `DraftNotFound` for another's."""
+        draft = self.get(draft_id=draft_id, teacher_id=teacher_id)
+        return [
+            self.get_version(draft_id=draft_id, version=version)
+            for version in range(draft.current.version, 0, -1)
+        ]
 
     def list(self, *, teacher_id: str, kind: DraftKind | None = None) -> list[Draft]:
         query = "SELECT * FROM drafts WHERE teacher_id = ?"

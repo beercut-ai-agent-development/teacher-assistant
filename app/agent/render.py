@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from app.agent.drafting import first_sentence
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -20,7 +21,15 @@ DEADLINE_NOTICES = {
     "deadline_ignored": "Срок не найден в ваших сообщениях и источниках, поэтому не сохранён. "
     "Укажите его явно, например: 06.12.2026 18:00.",
 }
+# The turn's own notice: the plan's deadline is named only in an earlier teacher message.
+DEADLINE_EARLIER = (
+    "Срок назван в прошлом сообщении. Повторите его в этом сообщении, и я сохраню его."
+)
 FALLBACK_SECTIONS = 3  # sections shown without the model's retelling
+OFFLINE_NOTE = (
+    "Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания"
+    " и материалов, связный текст — заготовка."
+)
 
 SCHEDULE_UNAVAILABLE = "Расписание сейчас недоступно. Повторите запрос позже."
 MATERIALS_UNAVAILABLE = "Материалы курсов сейчас недоступны. Повторите запрос позже."
@@ -48,13 +57,40 @@ DATE_GUARD_DRAFT = (
 SUGGESTIONS_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому задание сохранено без предложений."
 )
+REVIEW_RELEASED = "Работа осталась в разделе «Работы»: прикрепите её снова, когда назовёте задание."
+EDIT_NEEDS_MODEL = (
+    "Эту правку без модели не применить, черновик не изменён. Напишите «Замени … на …»"
+    " или «Добавь: …» с готовым текстом либо повторите просьбу, когда модель будет доступна."
+)
+ANNOUNCEMENT_NEEDS_TEXT = (
+    "Что объявить? Без модели я беру текст объявления после двоеточия, например:"
+    " «Объявление для ИС-21: практика пройдёт в аудитории А-101». Черновик не создан."
+)
 EDIT_NOT_FOUND = (
     "Не удалось найти в черновике место для правки"
     ". Назовите строку точнее или измените черновик вручную."
 )
+NOT_PUBLISHABLE = "Этот вид черновика не публикуется. Публикуются задания и объявления."
 SUGGESTIONS_SKIPPED_DATES = (
     "Модель добавила в предложения дату, которой нет в материалах,"
     " поэтому задание сохранено без предложений."
+)
+REVIEW_NEEDS_ASSIGNMENT = (
+    "Не нашёл в материалах задание и критерии для этой работы."
+    " Назовите практику или курс, и я проверю её."
+)
+REVIEW_NO_SCALE = (
+    "В разделе с критериями не найдена шкала с баллами. Добавьте шкалу в материалы или назовите её."
+)
+REVIEW_NOT_SQL = "Не удалось разобрать работу как SQL. Проверьте файл и отправьте его ещё раз."
+REVIEW_COMMENT_SKIPPED = (
+    "Модель сейчас недоступна ({code}), поэтому отзыв сохранён без комментария."
+)
+SLIDES_POINTS_REJECTED = (
+    "Модель указала в тезисах баллы, поэтому такие тезисы на слайд «Объяснение» не попали."
+)
+REVIEW_COMMENT_REJECTED = (
+    "Комментарий модели содержал оценку или дату, поэтому отзыв сохранён без него."
 )
 
 KIND_NAMES = {
@@ -69,7 +105,7 @@ _TOOL_PROBLEMS = {
     "publish_intent_required": (
         "Публикация готовится только по вашей прямой просьбе. Ничего не опубликовано."
     ),
-    "not_publishable": "Этот вид черновика не публикуется. Публикуются задания и объявления.",
+    "not_publishable": NOT_PUBLISHABLE,
     "group_required": "Для публикации нужна группа. Назовите группу.",
     "deadline_required": (
         "Для публикации задания нужен срок сдачи. Назовите срок, например: 06.12.2026 18:00."
@@ -200,6 +236,31 @@ def draft_updated(
     head = [f"Черновик обновлён: {KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
     text = "\n".join(head)
     return f"{text}\n\n{body}" if body is not None else text
+
+
+def slides_ready(name: str, count: int) -> str:
+    return (
+        f"Презентация готова: {name}, слайдов: {count}."
+        " Скачайте её кнопкой под ответом или в разделе «Файлы»."
+    )
+
+
+def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -> str:
+    """The question of D5: two submission formats in the materials, the teacher chooses."""
+    return "\n".join(
+        [
+            "В материалах курса два разных требования к формату сдачи:",
+            *(
+                f"[{n}] {section.ref().title}: {first_sentence(section.text)}"
+                for n, section in enumerate((first, second), start=1)
+            ),
+            "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу.",
+        ]
+    )
+
+
+def chosen_requirement(title: str) -> str:
+    return f"Действующим вы назвали требование: {title}."
 
 
 def unknown_course_text(courses: Sequence[dict[str, str]]) -> str:

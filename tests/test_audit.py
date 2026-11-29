@@ -65,3 +65,38 @@ def test_failed_write_leaves_no_open_transaction(conn, clock):
     finally:
         other.rollback()
         other.close()
+
+
+VALID = {
+    "request_id": "req_1",
+    "trace_id": "trc_1",
+    "teacher_id": "teacher-demo",
+    "tool": "get_schedule",
+    "status": "ok",
+}
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("request_id", "has space"),
+        ("trace_id", "x" * 65),
+        ("tool", "Опубликуй"),
+        ("status", "published"),
+        ("teacher_id", "teacher demo; DROP"),
+        ("teacher_id", ""),
+    ],
+)
+def test_record_rejects_malformed_identifiers_and_unknown_status(conn, clock, field, bad):
+    log = AuditLog(conn, clock)
+    with pytest.raises(ValueError):
+        log.record(**{**VALID, field: bad})
+    assert log.list() == []
+
+
+def test_list_returns_at_least_one_record(conn, clock):
+    log = AuditLog(conn, clock)
+    log.record(**VALID)
+    log.record(**{**VALID, "request_id": "req_2"})
+    assert [r.request_id for r in log.list(limit=0)] == ["req_2"]
+    assert [r.request_id for r in log.list(limit=-1)] == ["req_2"]

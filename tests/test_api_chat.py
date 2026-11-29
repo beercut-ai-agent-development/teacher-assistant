@@ -1,9 +1,15 @@
+import json
 import sqlite3
+from io import BytesIO
 
 from fastapi.testclient import TestClient
+from pptx import Presentation
 
+from app.agent.fallback import FallbackLLM
 from app.api.main import create_app
 from app.config import Settings
+from app.demo.seed import DATA_DIR
+from app.llm.client import GatewayLLM, LLMError
 from tests.helpers import chat, lesson_fields, login, plan, said
 
 S3_TEXT = "Подготовь план занятия и задание по JOIN для ИС-21"
@@ -41,6 +47,15 @@ def test_schedule_over_http(api):  # S1
     again = chat(client, headers, "Спасибо", reply["conversation_id"])
     assert again["conversation_id"] == reply["conversation_id"] and again["text"] == "Пожалуйста."
     assert len(llm.calls) == 3
+
+
+def test_chat_response_schema_names_the_drafts_of_the_turn(api):
+    client, _ = api([])
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    drafts = schemas["AgentReply"]["properties"]["drafts"]
+    assert drafts["items"] == {"$ref": "#/components/schemas/ReplyDraft"}
+    assert drafts["default"] == []
+    assert set(schemas["ReplyDraft"]["required"]) == {"id", "kind", "title", "version"}
 
 
 def test_chat_rejects_foreign_or_unknown_conversation(api):
@@ -137,6 +152,12 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
         "save_draft",
     ]
 
+    listed = client.get("/api/drafts", headers=headers).json()["drafts"]
+    assert [(d["id"], d["kind"], d["version"]) for d in made["drafts"]] == [
+        (d["id"], d["kind"], 1) for d in sorted(listed, key=lambda d: d["kind"] != "lesson_plan")
+    ]
+    assert made["drafts"][1]["id"] == draft_id
+
     ready = chat(client, headers, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание", cid)
     assert [(s["tool"], s["status"]) for s in ready["trace"]] == [
         ("update_draft", "ok"),
@@ -145,6 +166,7 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
     assert ready["preview"]["status"] == "pending" and ready["preview"]["draft_id"] == draft_id
     assert ready["preview"]["deadline"] == "2026-12-06T18:00:00+09:00"
     assert ready["preview"]["version"] == 2 and total(client, headers) == 0
+    assert [(d["id"], d["version"]) for d in ready["drafts"]] == [(draft_id, 2)]
 
     assert "отменена" in chat(client, headers, "Отмена", cid)["text"]
     edited = chat(client, headers, "Добавь пояснение к каждому запросу", cid)
@@ -166,3 +188,151 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
     assert records["total"] == 1
     assert records["publications"][0]["id"] == published["publication"]["id"]
     assert len(llm.calls) == calls + 1
+
+
+def test_offline_setting_serves_chat_without_a_key(tmp_path):  # S1 without the gateway
+    app = create_app(
+        Settings(
+            _env_file=None,
+            db_path=tmp_path / "offline.db",
+            stand_now="2026-12-02T08:00:00+09:00",
+            gigachat_api_key=None,
+            llm_offline=True,
+        )
+    )
+    client = TestClient(app)
+    reply = chat(client, login(client), "Что у меня сегодня?")
+    assert reply["status"] == "ok" and reply["offline"] is True
+    assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
+
+
+def test_fallback_setting_answers_when_the_gateway_fails(api):
+    client, llm = api([LLMError("unavailable")], llm_fallback_offline=True)
+    reply = chat(client, login(client), "Что у меня сегодня?")
+    assert reply["status"] == "ok" and reply["offline"] is True
+    assert reply["text"].startswith("Занятия на сегодня (02.12.2026):\n")
+    assert len(llm.calls) == 1
+
+
+def test_fallback_gateway_gets_one_attempt(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        db_path=tmp_path / "fallback.db",
+        stand_now="2026-12-02T08:00:00+09:00",
+        gigachat_api_key="test-key",
+        llm_max_retries=2,
+        llm_fallback_offline=True,
+    )
+    llm = create_app(settings).state.agent._llm
+    assert isinstance(llm, FallbackLLM) and isinstance(llm._primary, GatewayLLM)
+    assert llm._primary._max_retries == 0  # the stand-in is the retry
+    assert isinstance(
+        create_app(settings.model_copy(update={"llm_fallback_offline": False})).state.agent._llm,
+        GatewayLLM,
+    )
+
+
+S9_TEXT = "Сделай слайды по JOIN для ИС-21"
+
+
+def s9_script():
+    points = {"points": ["Первый тезис.", "Второй тезис.", "Третий тезис."]}
+    return [
+        plan(schedule="next", search="JOIN", group="ИС-21", make=["slides"]),
+        said(json.dumps(points, ensure_ascii=False)),
+    ]
+
+
+def test_slides_from_the_chat_download_as_a_file(api):  # S9
+    client, _ = api(s9_script())
+    headers = login(client)
+    reply = chat(client, headers, S9_TEXT)
+    assert [s["tool"] for s in reply["trace"]][-1] == "export_presentation"
+    assert reply["draft_id"] is None
+    (stored,) = reply["files"]
+    assert stored["name"] == "SQL JOIN, ИС-21.pptx" and stored["kind"] == "pptx"
+    assert stored["url"] == f"/api/files/{stored['id']}"
+    r = client.get(stored["url"], headers=headers)
+    assert r.status_code == 200 and len(r.content) == stored["size"]
+    deck = Presentation(BytesIO(r.content))
+    assert deck.slides[1].shapes.title.text == "Цели"
+    listed = client.get("/api/files", headers=headers).json()["files"]
+    assert [f["id"] for f in listed] == [stored["id"]]
+
+
+def _background(content):
+    deck = Presentation(BytesIO(content))
+    return str(deck.slide_masters[0].background.fill.fore_color.rgb)
+
+
+def test_presentation_template_is_honoured(api):
+    client, _ = api([*s9_script(), *s9_script()])
+    headers = login(client)
+    sage = chat(client, headers, S9_TEXT)["files"][0]
+    r = client.post(
+        "/api/chat", json={"text": S9_TEXT, "presentation_template": "midnight"}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    midnight = r.json()["files"][0]
+    contents = [client.get(f["url"], headers=headers).content for f in (sage, midnight)]
+    assert _background(contents[0]) != _background(contents[1])
+    bad = client.post(
+        "/api/chat", json={"text": S9_TEXT, "presentation_template": "neon"}, headers=headers
+    )
+    assert bad.status_code == 422
+
+
+# --- review of a submission (S10) -------------------------------------------------------------
+
+PARTIAL = (DATA_DIR / "submissions" / "practice4-partial.sql").read_text(encoding="utf-8")
+S10_TEXT = "Проверь работу по практике 4 для ИС-21"
+
+
+def upload(client, headers, text=PARTIAL):
+    r = client.post(
+        "/api/submissions", json={"name": "practice4.sql", "text": text}, headers=headers
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_review_over_http_is_a_feedback_draft_that_never_publishes(api):  # S10
+    client, _ = api(
+        [plan(search="Практика 4", group="ИС-21"), said("Добавьте LEFT JOIN."), plan(publish=True)]
+    )
+    headers = login(client)
+    submission_id = upload(client, headers)
+    r = client.post(
+        "/api/chat", json={"text": S10_TEXT, "submission_id": submission_id}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    reply = r.json()
+    review = reply["review"]
+    assert review["submission_id"] == submission_id and review["draft_id"] == reply["draft_id"]
+    assert (review["points"], review["maximum"]) == (3, 10)
+    assert set(review["criteria"][0]) == {
+        "criterion",
+        "points",
+        "maximum",
+        "found",
+        "fragment",
+        "advice",
+    }
+    draft = client.get(f"/api/drafts/{reply['draft_id']}", headers=headers).json()
+    assert draft["kind"] == "feedback"
+    later = chat(client, headers, "Опубликуй", reply["conversation_id"])
+    assert later["preview"] is None and later["trace"][-1]["detail_code"] == "not_publishable"
+    assert total(client, headers) == 0
+
+
+def test_chat_refuses_another_teachers_submission(api):  # Review Focus 3
+    client, llm = api([plan(), said("Здравствуйте!")])
+    foreign = upload(client, login(client, "teacher-guest"))
+    headers = login(client)
+    r = client.post("/api/chat", json={"text": S10_TEXT, "submission_id": foreign}, headers=headers)
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "submission_not_found"
+    assert llm.calls == []
+    assert client.get("/api/conversations", headers=headers).json()["conversations"] == []
+    plain = chat(client, headers, "Привет")
+    assert plain["review"] is None

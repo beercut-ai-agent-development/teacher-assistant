@@ -68,6 +68,26 @@ def test_dotted_numbers_without_context_are_not_times(text):  # I5
     assert stated_times(text, TODAY) == set()
 
 
+@pytest.mark.parametrize(
+    ("text", "dates", "times"),
+    [
+        ("к 10.12", {date(2026, 12, 10)}, set()),
+        ("6.12, 7.12", {DEC6, date(2026, 12, 7)}, set()),
+        ("в 10.12", {date(2026, 12, 10)}, set()),
+        ("на 2 часа", set(), set()),
+        ("6 маяков", set(), set()),
+        ("Срок сдачи 06.12.2026 в 18:00", {DEC6}, {(18, 0)}),
+        ("до 6 декабря 18:00", {DEC6}, {(18, 0)}),
+        ("в пятницу в 18:00", set(), {(18, 0)}),
+        ("6 декабря, 18 ч", {DEC6}, {(18, 0)}),
+        ("к 18 часам", set(), {(18, 0)}),
+        ("в 9.11", {date(2027, 11, 9)}, set()),
+    ],
+)
+def test_a_date_is_not_also_a_time_and_counts_are_not_times(text, dates, times):
+    assert (stated_dates(text, TODAY), stated_times(text, TODAY)) == (dates, times)
+
+
 def _deadline(day, hour, minute):
     return datetime(2026, 12, day, hour, minute, tzinfo=TZ)
 
@@ -80,6 +100,18 @@ def test_dotted_time_after_date_is_kept():  # I5
 def test_morning_time_after_genitive_date_is_kept():  # I5
     kept, code = ground_deadline(_deadline(6, 8, 0), ["срок 6 декабря в 8:00"], TODAY)
     assert (kept, code) == (_deadline(6, 8, 0), None)
+
+
+@pytest.mark.parametrize(
+    ("text", "hour", "minute"),
+    [("до 6 декабря в 13.10", 13, 10), ("6 декабря в 9.05", 9, 5), ("6.12 в 13.10", 13, 10)],
+)
+def test_a_dotted_time_after_a_date_through_v_or_k_is_kept(text, hour, minute):
+    assert stated_dates(text, TODAY) == {DEC6}
+    assert ground_deadline(_deadline(6, hour, minute), [text], TODAY) == (
+        _deadline(6, hour, minute),
+        None,
+    )
 
 
 def test_time_must_be_stated_with_the_date():  # I5

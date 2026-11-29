@@ -13,6 +13,8 @@ from app.agent.compose import (
     LESSON_PLAN_SYSTEM,
     REVISION_RESPONSE_FORMAT,
     REVISION_SYSTEM,
+    SLIDES_RESPONSE_FORMAT,
+    SLIDES_SYSTEM,
     SMALL_TALK_SYSTEM,
     SUGGESTIONS_SYSTEM,
     addition,
@@ -21,7 +23,9 @@ from app.agent.compose import (
     cited_numbers,
     lesson_plan_fields,
     revision,
+    slides_points,
     small_talk,
+    states_points,
     suggestions,
     ungrounded_dates,
 )
@@ -380,3 +384,85 @@ def test_ungrounded_dates():
     ) == {date(2026, 12, 10)}
     assert ungrounded_dates("Дат нет.", [], today) == set()
     assert ungrounded_dates("Сегодня, 02.12.2026, занятия нет.", [], today) == set()
+
+
+SLIDES_SYSTEM_TEXT = """Ты помогаешь преподавателю вуза подготовить слайд «Объяснение темы». В блоке data — разделы материалов курса. Верни один JSON-объект без текста вокруг: {"points": ["…", "…", "…"]} — три коротких тезиса, которые объясняют тему студентам.
+Правила: опирайся только на разделы из блока data. Каждый тезис — одно предложение до 160 символов. Не называй даты, сроки и баллы."""  # noqa: E501
+POINTS_REPLY = json.dumps({"points": ["Один.", "Два.", "Три."]}, ensure_ascii=False)
+
+
+def test_slides_points_request_and_result():
+    llm = scripted(f"Тезисы: {POINTS_REPLY}")
+    assert slides_points(llm, sections=[SECTION]) == ["Один.", "Два.", "Три."]
+    system, user = system_and_user(llm)
+    assert system == SLIDES_SYSTEM == SLIDES_SYSTEM_TEXT
+    assert user.startswith("<data>\n[1] Практика 4 — Задание\nНапишите два запроса.")
+    assert llm.response_formats == [SLIDES_RESPONSE_FORMAT]
+    loose = scripted(POINTS_REPLY)
+    slides_points(loose, sections=[SECTION], constrained=False)
+    assert loose.response_formats == [None]
+
+
+def test_slides_schema_is_strict():
+    spec = SLIDES_RESPONSE_FORMAT["json_schema"]
+    assert SLIDES_RESPONSE_FORMAT["type"] == "json_schema" and spec["strict"] is True
+    schema = spec["schema"]
+    assert schema["properties"] == {"points": {"type": "array", "items": {"type": "string"}}}
+    assert schema["required"] == ["points"] and schema["additionalProperties"] is False
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "нет",
+        json.dumps({"points": ["Один.", "Два."]}),
+        json.dumps({"points": ["Один.", "Два.", " "]}),
+        json.dumps({"points": ["Один.", "Два.", 3]}),
+        json.dumps({"points": ["Один.", "Два.", "Три.", "Четыре."]}),
+    ],
+)
+def test_unusable_slides_points_are_a_failure(reply):
+    llm = scripted(reply)
+    with pytest.raises(LLMError) as error:
+        slides_points(llm, sections=[SECTION])
+    assert error.value.code == "bad_response" and len(llm.calls) == 1
+
+
+def test_long_slides_points_are_cut_not_rejected():
+    words = "слово " * 60
+    llm = scripted(json.dumps({"points": ["x" * 161, words, "y" * 300]}, ensure_ascii=False))
+    long_word, many_words, no_space = slides_points(llm, sections=[SECTION])
+    assert long_word == "x" * 161
+    assert len(many_words) <= 240 and many_words.endswith("слово…")
+    assert no_space == "y" * 239 + "…"
+
+
+def test_slides_points_are_stripped():
+    llm = scripted(json.dumps({"points": [" Один. ", "Два.", "Три."]}, ensure_ascii=False))
+    assert slides_points(llm, sections=[SECTION])[0] == "Один."
+
+
+def test_list_marks_the_model_wrote_are_stripped_from_slides_points():  # final minor 5
+    points = ["- Один.", "1. Два.", "• 2) Три."]
+    llm = scripted(json.dumps({"points": points}, ensure_ascii=False))
+    assert slides_points(llm, sections=[SECTION]) == ["Один.", "Два.", "2) Три."]
+    bare = scripted(json.dumps({"points": ["Один.", "Два.", "- "]}, ensure_ascii=False))
+    with pytest.raises(LLMError):
+        slides_points(bare, sections=[SECTION])
+
+
+@pytest.mark.parametrize(
+    ("text", "scored"),
+    [
+        ("Работа на 3 балла.", True),
+        ("Это 10 баллов.", True),
+        ("Вы набрали 3 из 10.", True),
+        ("Итог 10/10.", True),
+        ("Итог 3 / 10.", True),
+        ("Запрос INNER JOIN написан верно, добавьте LEFT JOIN.", False),
+        ("Пересдайте работу до 20.12.2026.", False),
+        ("Добавьте сравнение двух запросов.", False),
+    ],
+)
+def test_states_points(text, scored):
+    assert states_points(text) is scored

@@ -1,5 +1,10 @@
 import re
+from datetime import datetime, timedelta
 
+import pytest
+
+from app.clock import TZ
+from app.db.connection import connect
 from tests.helpers import login
 
 DEMO_COURSES = [
@@ -35,6 +40,35 @@ def test_requests_without_token_are_401(api):
         assert error["code"] == "unauthorized" and error["message"] and error["details"] == {}
 
 
+def _age_session(db_path, headers, hours):
+    token = headers["Authorization"].removeprefix("Bearer ")
+    conn = connect(db_path)
+    with conn:
+        created = (datetime.now(TZ) - timedelta(hours=hours)).isoformat()
+        conn.execute("UPDATE sessions SET created_at = ? WHERE token = ?", (created, token))
+    conn.close()
+
+
+def test_login_stamps_the_session_with_real_time_not_the_stand_time(api, tmp_path):
+    client, _ = api()
+    login(client)
+    conn = connect(tmp_path / "api.db")
+    (created,) = conn.execute("SELECT created_at FROM sessions").fetchone()
+    conn.close()
+    assert abs(datetime.now(TZ) - datetime.fromisoformat(created)) < timedelta(minutes=5)
+
+
+@pytest.mark.parametrize(("hours", "status"), [(11, 200), (13, 401)])
+def test_a_session_older_than_12_hours_is_refused(api, tmp_path, hours, status):
+    client, _ = api()
+    headers = login(client)
+    _age_session(tmp_path / "api.db", headers, hours)
+    r = client.get("/api/me", headers=headers)
+    assert r.status_code == status
+    if status == 401:
+        assert r.json() == client.get("/api/me").json()
+
+
 def test_access_code_is_enforced_when_configured(api):
     client, _ = api(demo_access_code="let-me-in")
     for body in ({}, {"access_code": "wrong"}):
@@ -64,3 +98,15 @@ def test_request_id_is_echoed_or_generated(api):
     # Error responses carry the id as well.
     r = client.get("/api/me", headers={"X-Request-ID": "abc-124"})
     assert r.status_code == 401 and r.headers["X-Request-ID"] == "abc-124"
+
+
+@pytest.mark.parametrize("created", ["garbage", "2026-11-29T08:00:00"])
+def test_a_malformed_or_naive_session_stamp_is_401(api, tmp_path, created):
+    client, _ = api()
+    headers = login(client)
+    conn = connect(tmp_path / "api.db")
+    with conn:
+        conn.execute("UPDATE sessions SET created_at = ?", (created,))
+    conn.close()
+    r = client.get("/api/me", headers=headers)
+    assert r.status_code == 401 and r.json() == client.get("/api/me").json()

@@ -1,0 +1,260 @@
+"""An editable PPTX deck rendered from a plan over one of two Slide Master templates.
+
+Every text is a plain run in a placeholder, so the teacher can edit the deck; nothing is a
+picture.
+"""
+
+import re
+from collections.abc import Sequence
+from io import BytesIO
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlencode
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.oxml.ns import qn
+from pptx.slide import SlideLayout
+from pptx.util import Emu, Pt
+from pydantic import BaseModel, Field, StringConstraints
+
+TemplateName = Literal["sage", "midnight"]
+TEMPLATES_DIR = Path(__file__).with_name("templates")
+LINK_COLORS = {"sage": "185C42", "midnight": "86DCFA"}
+# The example's background: a tint of each template's slide background.
+CODE_FILLS = {"sage": "E3EBDF", "midnight": "1E3A52"}
+BULLET_CHARS = 240
+
+Bullet = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=BULLET_CHARS)
+]
+
+TITLE_LAYOUT = "Title Slide"
+BODY_LAYOUT = "Title and Body"
+CODE_FONT = "Courier New"
+EXAMPLE_LINES = 8  # a longer example is cut and the line «…» added
+EXAMPLE_LINE_CHARS = 100  # a longer example line is cut and «…» added
+NAME_CHARS = 80  # the file name before `.pptx`
+
+# The body placeholder of both templates in points (width less the bullet indent, height with
+# a margin), the font sizes tried, largest first, and average character widths in em.
+_BODY_WIDTH = 834.0
+_BODY_HEIGHT = 300.0
+_FONT_SIZES = (28, 24, 22, 20, 18, 16, 14, 12)
+_PARAGRAPH_GAP = 10.0  # the masters' space before a paragraph
+_TEXT_EM, _CODE_EM = 0.6, 0.62
+# The example block: its font sizes, largest first, its line height in em, the text inset and
+# the gap above it, in points; it takes at most this share of the body placeholder's height.
+_CODE_SIZES = (16, 14, 12, 11, 10)
+_CODE_LINE = 1.2
+_CODE_INSET = 8.0
+_CODE_GAP = 12.0
+_CODE_SHARE = 0.6
+
+_UNSAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+# The mark the server puts on a list item of the practice slide (`drafting.slides_plan`); under
+# a line ending with «:» the item is a second-level bullet.
+_ITEM_MARK = "- "
+
+
+class PresentationPlan(BaseModel):
+    title: Bullet
+    subtitle: Bullet
+    goals: list[Bullet] = Field(min_length=1)
+    explanation: list[Bullet] = Field(min_length=1)
+    example: str | None = None  # a code block, shown verbatim in a monospace font
+    practice: list[Bullet] = Field(min_length=1)
+
+
+def file_name(topic: str, group: str | None) -> str:
+    """`{topic}.pptx`, or `{topic}, {group}.pptx`; unsafe characters become one space and the
+    topic is cut so the name before `.pptx` has at most 80 characters."""
+    suffix = f", {group}" if group else ""
+    safe = " ".join(_UNSAFE_NAME.sub(" ", topic).split())
+    safe = safe[: NAME_CHARS - len(suffix)].rstrip() or "Презентация"
+    return f"{safe}{suffix}.pptx"
+
+
+def _example_lines(example: str) -> list[str]:
+    """At most 8 lines of the example, each at most 100 characters, cut lines marked «…»."""
+    lines = [
+        line if len(line) <= EXAMPLE_LINE_CHARS else f"{line[:EXAMPLE_LINE_CHARS]}…"
+        for line in example.splitlines()
+    ]
+    return lines if len(lines) <= EXAMPLE_LINES else [*lines[:EXAMPLE_LINES], "…"]
+
+
+def _font_size(texts: Sequence[str], height: float = _BODY_HEIGHT) -> int:
+    """The largest size at which the paragraphs fit `height` points of the body placeholder."""
+    for size in _FONT_SIZES:
+        line_height = size * 1.1
+        lines = 0
+        for text in texts:
+            per_line = max(1, int(_BODY_WIDTH / (size * _TEXT_EM)))
+            lines += max(1, -(-len(text) // per_line))
+        if lines * line_height + _PARAGRAPH_GAP * len(texts) <= height:
+            return size
+    return _FONT_SIZES[-1]
+
+
+def _code_size(lines: Sequence[str]) -> int:
+    """The largest size at which every example line fits the width and the block its share."""
+    longest = max(len(line) for line in lines)
+    for size in _CODE_SIZES:
+        fits_width = longest * size * _CODE_EM <= _BODY_WIDTH
+        fits_height = _code_height(len(lines), size) <= _BODY_HEIGHT * _CODE_SHARE
+        if fits_width and fits_height:
+            return size
+    return _CODE_SIZES[-1]
+
+
+def _code_height(lines: int, size: int) -> float:
+    return lines * size * _CODE_LINE + 2 * _CODE_INSET
+
+
+def _style(layout: SlideLayout, idx: int) -> tuple[str, str | None]:
+    """(colour, font) of the first level of a placeholder of a layout, as the template sets it."""
+    (rpr,) = layout.placeholders.get(idx=idx)._element.xpath(
+        "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr"
+    )
+    fill = rpr.find(qn("a:solidFill"))
+    color = fill.find(qn("a:srgbClr")) if fill is not None else None
+    latin = rpr.find(qn("a:latin"))
+    return (
+        "" if color is None else color.get("val"),
+        None if latin is None else latin.get("typeface"),
+    )
+
+
+def _levels(bullets: Sequence[str]) -> list[tuple[str, int]]:
+    """(text, level) of each practice line: an item marked by the server right under a line
+    ending with «:», or under another such item, is second-level; the mark is dropped (the
+    bullet shows it)."""
+    lines: list[tuple[str, int]] = []
+    under = False
+    for text in bullets:
+        if text.startswith(_ITEM_MARK):
+            lines.append((text.removeprefix(_ITEM_MARK), 1 if under else 0))
+            continue
+        lines.append((text, 0))
+        under = text.endswith(":")
+    return lines
+
+
+def _body_slide(
+    deck,
+    title: str,
+    bullets: Sequence[str],
+    *,
+    links: Sequence[str] = (),
+    link_color: str = "",
+    nested: bool = False,
+) -> None:
+    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(BODY_LAYOUT))
+    slide.shapes.title.text = title
+    frame = slide.placeholders[1].text_frame
+    size = Pt(_font_size(bullets))
+    lines = _levels(bullets) if nested else [(text, 0) for text in bullets]
+    for index, (text, level) in enumerate(lines):
+        paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+        paragraph.level = level
+        run = paragraph.add_run()
+        run.text = text
+        run.font.size = size
+        if index < len(links):
+            run.hyperlink.address = links[index]
+            run.font.color.rgb = RGBColor.from_string(link_color)
+
+
+def _example_slide(deck, title: str, bullets: Sequence[str], code: list[str], fill: str) -> None:
+    """The points above, the example below: one text box in the monospace font with tight
+    lines on a tinted background, the width of the body placeholder."""
+    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(BODY_LAYOUT))
+    slide.shapes.title.text = title
+    body = slide.placeholders[1]
+    left, top, width, height = body.left, body.top, body.width, body.height
+    code_size = _code_size(code)
+    code_height = Pt(_code_height(len(code), code_size))
+    code_top = top + height - code_height
+    # Set all four: a placeholder that sets only its height loses the layout's position.
+    body.left, body.top, body.width = left, top, width
+    body.height = Emu(code_top - top - Pt(_CODE_GAP))
+    margin = Emu(height).pt - _BODY_HEIGHT  # the same margin as on the other body slides
+    points = Pt(_font_size(bullets, Emu(body.height).pt - margin))
+    for index, text in enumerate(bullets):
+        paragraph = body.text_frame.paragraphs[0] if index == 0 else body.text_frame.add_paragraph()
+        run = paragraph.add_run()
+        run.text = text
+        run.font.size = points
+    color, _ = _style(slide.slide_layout, 1)
+    box = slide.shapes.add_textbox(left, code_top, width, code_height)
+    box.fill.solid()
+    box.fill.fore_color.rgb = RGBColor.from_string(fill)
+    frame = box.text_frame
+    frame.word_wrap = False
+    frame.margin_left = frame.margin_right = Pt(_CODE_INSET * 1.5)
+    frame.margin_top = frame.margin_bottom = Pt(_CODE_INSET)
+    for index, line in enumerate(code):
+        paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+        paragraph.line_spacing = 1.0
+        paragraph.space_before = paragraph.space_after = Pt(0)
+        run = paragraph.add_run()
+        run.text = line
+        run.font.name = CODE_FONT
+        run.font.size = Pt(code_size)
+        if color:
+            run.font.color.rgb = RGBColor.from_string(color)
+
+
+def _title_slide(deck, title: str, subtitle: str) -> None:
+    """The title and subtitle in the colours and fonts of the content slides' title and body:
+    the template's own title layout leaves them to the theme (black Aptos)."""
+    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(TITLE_LAYOUT))
+    content = deck.slide_layouts.get_by_name(BODY_LAYOUT)
+    for idx, text in ((0, title), (1, subtitle)):
+        color, font = _style(content, idx)
+        frame = slide.placeholders[idx].text_frame
+        run = frame.paragraphs[0].add_run()
+        run.text = text
+        run.font.name = font
+        if color:
+            run.font.color.rgb = RGBColor.from_string(color)
+
+
+def slide_count(content: bytes) -> int:
+    """The number of slides in a rendered deck."""
+    return len(Presentation(BytesIO(content)).slides)
+
+
+def render_presentation(
+    plan: PresentationPlan,
+    sources: Sequence[tuple[str, str]],
+    origin: str,
+    template: TemplateName = "sage",
+) -> bytes:
+    """The deck as PPTX bytes; `sources` are (anchor, title) pairs linked under `origin`.
+
+    Without sources the deck has no sources slide.
+    """
+    deck = Presentation(str(TEMPLATES_DIR / f"{template}.pptx"))
+    deck.core_properties.title = plan.title
+    _title_slide(deck, plan.title, plan.subtitle)
+    _body_slide(deck, "Цели", plan.goals)
+    if plan.example:
+        code = _example_lines(plan.example)
+        _example_slide(deck, "Объяснение с примером", plan.explanation, code, CODE_FILLS[template])
+    else:
+        _body_slide(deck, "Объяснение с примером", plan.explanation)
+    _body_slide(deck, "Практическое задание", plan.practice, nested=True)
+    if sources:
+        base = origin.rstrip("/")
+        _body_slide(
+            deck,
+            "Источники",
+            [label for _, label in sources],
+            links=[f"{base}/api/sources?{urlencode({'anchor': anchor})}" for anchor, _ in sources],
+            link_color=LINK_COLORS[template],
+        )
+    output = BytesIO()
+    deck.save(output)
+    return output.getvalue()

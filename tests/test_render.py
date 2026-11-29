@@ -331,3 +331,49 @@ def test_tool_problem_without_data_lists_nothing():
     assert render.tool_problem(ToolResult(status="invalid", detail_code="unknown_course")) == (
         "Курс не найден. Доступные курсы: ."
     )
+
+
+def test_format_conflict_text():
+    def section(slug, document, title, text):
+        return Section(
+            anchor=f"db/{slug}#x",
+            course_id="db",
+            document_slug=slug,
+            document_title=document,
+            section_title=title,
+            text=text,
+        )
+
+    first = section(
+        "praktika-4",
+        "Практика 4. Соединения таблиц (JOIN)",
+        "Формат сдачи",
+        "Один SQL-файл `practice4.sql` с двумя запросами. Пояснение оформляется комментарием.",
+    )
+    second = section(
+        "dop",
+        "Дополнение к практике 4",
+        "Формат сдачи",
+        "Сдайте практику 4 одним PDF-файлом `practice4.pdf`. Принимается только PDF.",
+    )
+    assert render.format_conflict(first, second) == (
+        "В материалах курса два разных требования к формату сдачи:\n"
+        "[1] Практика 4. Соединения таблиц (JOIN) — Формат сдачи:"
+        " Один SQL-файл practice4.sql с двумя запросами.\n"
+        "[2] Дополнение к практике 4 — Формат сдачи:"
+        " Сдайте практику 4 одним PDF-файлом practice4.pdf.\n"
+        "Какое считать действующим? Ответьте «первое» или «второе», и я продолжу."
+    )
+
+
+def test_chosen_requirement_text():
+    assert render.chosen_requirement("Дополнение к практике 4 — Формат сдачи") == (
+        "Действующим вы назвали требование: Дополнение к практике 4 — Формат сдачи."
+    )
+
+
+def test_deadline_notices_hold_only_tool_codes():
+    assert set(render.DEADLINE_NOTICES) == {"deadline_time_defaulted", "deadline_ignored"}
+    assert render.DEADLINE_EARLIER == (
+        "Срок назван в прошлом сообщении. Повторите его в этом сообщении, и я сохраню его."
+    )
