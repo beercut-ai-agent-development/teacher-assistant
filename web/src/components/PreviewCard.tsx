@@ -16,7 +16,7 @@ import { Link } from '@astryxdesign/core/Link'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
-import { useAnnounce, useEntryAnimation } from '@astryxdesign/core/hooks'
+import { useAnnounce } from '@astryxdesign/core/hooks'
 import { ApiError } from '../api/client'
 import { useCancelPreview, useConfirmPreview } from '../api/queries'
 import type { Preview, Publication } from '../api/types'
@@ -25,6 +25,7 @@ import { DRAFT_KIND_LABELS } from '../app/labels'
 import { draftHref } from '../app/links'
 import { useThemeMode } from '../app/theme-mode'
 import { palette } from '../motion/palette'
+import { useStampEntrance } from '../motion/stamp'
 import { PHONE_QUERY, useMediaPreference, usePrefersReducedMotion } from '../motion/useMediaPreference'
 import ClickSpark from '../reactbits/ClickSpark/ClickSpark'
 import { PlainText } from './PlainText'
@@ -113,10 +114,16 @@ function stageOf(outcome: PreviewOutcome | null, failed: boolean): PublicationSt
   }
 }
 
-function PublishedResult({ outcome }: { outcome: Extract<PreviewOutcome, { kind: 'published' | 'confirmed-earlier' }> }) {
-  const isReduced = usePrefersReducedMotion()
-  // The stamp presses in once; with reduced motion it only fades.
-  const entryStyle = useEntryAnimation(isReduced ? 'fadeIn' : 'scaleIn')
+function PublishedResult({
+  outcome,
+  stampKey,
+}: {
+  outcome: Extract<PreviewOutcome, { kind: 'published' | 'confirmed-earlier' }>
+  /** The record of the teacher's own confirmation on this card: its stamp presses in once. */
+  stampKey: string | null
+}) {
+  const stampRef = useRef<HTMLElement>(null)
+  useStampEntrance(stampRef, outcome.kind === 'published' ? stampKey : null)
   const journal = <Link href="/publications">Открыть журнал публикаций</Link>
   if (outcome.kind === 'confirmed-earlier') {
     return (
@@ -130,7 +137,7 @@ function PublishedResult({ outcome }: { outcome: Extract<PreviewOutcome, { kind:
   }
   const { publication, created } = outcome
   return (
-    <VStack xstyle={entryStyle ?? undefined}>
+    <VStack ref={stampRef} data-stamp="">
       <Banner
         status="success"
         title={created ? 'Опубликовано' : 'Эта версия уже опубликована'}
@@ -176,6 +183,8 @@ export function PreviewCard({
   const resultRef = useRef<HTMLElement>(null)
   // Counts outcomes from the teacher's actions; each one moves focus to the result.
   const [focusRequest, setFocusRequest] = useState(0)
+  // Set by the teacher's own confirmation that created a record: the stamp presses in for it.
+  const [stampKey, setStampKey] = useState<string | null>(null)
 
   // The buttons go away with an outcome, so focus moves to the result that replaced them.
   useEffect(() => {
@@ -184,6 +193,7 @@ export function PreviewCard({
 
   const settle = (next: PreviewOutcome) => {
     setOutcome(next)
+    if (next.kind === 'published' && next.created) setStampKey(next.publication.id)
     setFailure(null)
     setFocusRequest(n => n + 1)
     announce(...announcement(next))
@@ -253,7 +263,7 @@ export function PreviewCard({
 
   let result = null
   if (shown?.kind === 'published' || shown?.kind === 'confirmed-earlier') {
-    result = <PublishedResult outcome={shown} />
+    result = <PublishedResult outcome={shown} stampKey={stampKey} />
   } else if (shown?.kind === 'stale') {
     result = (
       <Banner
@@ -322,7 +332,8 @@ export function PreviewCard({
             <HStack gap={2} wrap="wrap" vAlign="center">
               <ClickSpark
                 isInline
-                disabled={isReduced}
+                // One burst per confirmation: a second click while it is in flight sparks nothing.
+                disabled={isReduced || isBusy}
                 sparkColor={[colors.stamp, colors.ballpoint]}
                 sparkCount={10}
                 sparkRadius={24}

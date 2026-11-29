@@ -105,7 +105,7 @@ export function Reply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onO
       {reply.preview && (
         <ChatPreviewCard preview={reply.preview} onShowCurrentVersion={id => onOpen({ kind: 'draft', draftId: id })} />
       )}
-      {reply.publication && <PublicationCard publication={reply.publication} />}
+      {reply.publication && <PublicationCard publication={reply.publication} isFresh={isFresh} />}
       {isLatest && <QuickReplies reply={reply} courses={courses} isBusy={isBusy} onSend={onSend} />}
     </VStack>
   )

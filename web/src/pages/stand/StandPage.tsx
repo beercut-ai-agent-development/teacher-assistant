@@ -177,7 +177,10 @@ function ModelQuota() {
             <Text type="supporting" color="secondary">
               Токенов осталось
             </Text>
-            <AnimatedNumber value={data.remaining_tokens} label="Токенов осталось" />
+            {/* The Design counts up the requests left; the tokens are a plain number beside them. */}
+            <Text size="2xl" weight="semibold" hasTabularNumbers>
+              {formatNumber(data.remaining_tokens)}
+            </Text>
           </VStack>
         )}
       </HStack>

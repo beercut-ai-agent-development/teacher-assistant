@@ -88,6 +88,11 @@ export const DRAFT_KIND_LABELS: Record<DraftKind, string> = {
   feedback: 'Отзыв на работу',
 }
 
+/** A kind as a reply lists it (a plain string in the schema): an unknown one reads «Черновик». */
+export function draftKindLabel(kind: string): string {
+  return Object.hasOwn(DRAFT_KIND_LABELS, kind) ? DRAFT_KIND_LABELS[kind as DraftKind] : 'Черновик'
+}
+
 /** Kinds the server publishes; the others stay with the teacher. */
 export const PUBLISHABLE_KINDS: readonly DraftKind[] = ['assignment', 'announcement']
 
