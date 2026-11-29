@@ -20,5 +20,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     include: ['src/**/*.test.{ts,tsx}'],
+    // Above the 5 s that `findBy…` waits (test/setup.ts), so a failing wait reports its own output.
+    testTimeout: 15_000,
   },
 })

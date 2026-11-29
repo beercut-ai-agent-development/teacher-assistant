@@ -39,7 +39,7 @@ function sourcesText(count: number) {
 }
 
 function Node({ step, index, isVertical, onOpen }: { step: TraceStep; index: number; isVertical: boolean; onOpen: () => void }) {
-  const look = stepLook(step.status)
+  const look = stepLook(step.tool, step.status, step.detail_code)
   const name = toolLabel(step.tool)
   const status = step.detail_code ? (
     <Tooltip content={`Код: ${step.detail_code}`}>{look.label}</Tooltip>
@@ -119,23 +119,15 @@ export function TurnLine({ trace, replyKey, isFresh, onOpenSources }: TurnLinePr
     const list = listRef.current
     if (!list || !isFresh || isReduced || appeared.has(replyKey)) return
     const nodes = Array.from(list.children) as HTMLElement[]
-    // Hidden before the first paint, so no node flashes in before its turn.
-    nodes.forEach(node => {
-      node.style.opacity = '0'
-    })
+    // Started before the first paint: motion applies the first keyframe at once, so no node
+    // flashes in before its turn. It owns the nodes' opacity and offset until it finishes.
     const controls = animate(
       nodes,
-      { opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0px)'] },
+      { opacity: [0, 1], y: [4, 0] },
       { delay: stagger(NODE_DELAY_S), duration: NODE_DURATION_S, ease: 'easeOut' },
     )
     void controls.finished.then(() => appeared.add(replyKey))
-    return () => {
-      controls.stop()
-      nodes.forEach(node => {
-        node.style.opacity = ''
-        node.style.transform = ''
-      })
-    }
+    return () => controls.complete()
   }, [isFresh, isReduced, replyKey])
 
   if (!trace.length) return null
