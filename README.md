@@ -12,22 +12,31 @@
 
 ## Запуск
 
-Нужен [uv](https://docs.astral.sh/uv/); Python 3.12 он скачает сам.
+### Docker — одна команда
 
-```bash
-uv sync                      # установить зависимости
-cp .env.example .env         # заполнить GIGACHAT_API_KEY в .env
-uv run uvicorn app.api.main:create_app --factory --reload
-uv run pytest -q             # тесты
-```
-
-Проверка: `GET http://localhost:8000/api/health`.
-
-Через Docker:
+Нужен Docker с Compose 2.24 или новее.
 
 ```bash
 docker compose up --build
 ```
+
+Откройте http://localhost:8000: веб-клиент и API (`/api/...`) отвечают с одного адреса. Файл `.env` не обязателен: без ключа модели стенд отвечает детерминированной офлайн-заменой (`LLM_FALLBACK_OFFLINE=true`), время стенда — `STAND_NOW=2026-12-02T08:00:00+09:00`. Чтобы подключить GigaChat, скопируйте `.env.example` в `.env` и впишите `GIGACHAT_API_KEY`. База SQLite лежит в `./data` и переживает перезапуск контейнера. Проверка: `GET http://localhost:8000/api/health`.
+
+### Без Docker
+
+Нужны [uv](https://docs.astral.sh/uv/) (Python 3.12 он скачает сам) и Node 24 или новее.
+
+```bash
+uv sync                                  # зависимости Python
+cp .env.example .env                     # заполнить GIGACHAT_API_KEY в .env
+(cd web && npm ci && npm run build)      # собрать веб-клиент в web/dist
+uv run uvicorn app.api.main:create_app --factory --reload
+uv run pytest -q                         # тесты
+```
+
+Сервер отдаёт собранный клиент из каталога `WEB_DIST` (по умолчанию `web/dist`) на том же адресе, что и API. Если клиент не собран, API работает, а `GET /` отвечает, что клиент не собран. Для разработки клиента с горячей перезагрузкой: `cd web && npm run dev` (http://localhost:5173, запросы `/api` уходят на порт 8000).
+
+Выкладка на стенд команды — [deploy/README.md](deploy/README.md).
 
 ## API
 
