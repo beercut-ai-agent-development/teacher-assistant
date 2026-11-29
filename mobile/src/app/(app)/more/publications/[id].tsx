@@ -1,7 +1,6 @@
 // One record of the journal: its facts and the text exactly as published, under the green stamp.
 import { router, useLocalSearchParams } from 'expo-router'
 import { ScrollView, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useMe, usePublications } from '@/api/queries'
 import { courseTitle, PlainText, Stamp } from '@/components'
@@ -13,7 +12,6 @@ import { AppText, Button, EmptyView, ErrorView, Facts, LoadingView, PaperSheet }
 export default function PublicationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
-  const insets = useSafeAreaInsets()
   const publications = usePublications()
   const me = useMe()
   const publication = publications.data?.publications.find(p => p.id === id)
@@ -59,7 +57,7 @@ export default function PublicationScreen() {
   return (
     <ScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, paddingBottom: insets.bottom + theme.space.xxl, flexGrow: 1 }}>
+      contentContainerStyle={{ padding: theme.space.lg, paddingBottom: theme.space.xxl, flexGrow: 1 }}>
       {content}
     </ScrollView>
   )

@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { api, clearDownloads, getAuthToken, setAuthToken, setUnauthorizedHandler } from '@/api/client'
 import { sessionKeys } from '@/api/queries'
+import { claimEdits } from '@/lib/unsavedEdits'
 import type { LoginRequest, LoginResponse, TeacherInfo } from '@/api/types'
 
 export const TOKEN_KEY = 'kafedra.session.token'
@@ -57,9 +58,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     Promise.all([SecureStore.getItemAsync(TOKEN_KEY), SecureStore.getItemAsync(TEACHER_KEY)])
       .then(([storedToken, storedTeacher]) => {
         if (!alive || signedInDuringRestore.current || !storedToken) return
+        const restored = parseTeacher(storedTeacher)
+        // Unsaved text belongs to its teacher: another teacher's is dropped here, not in a render.
+        if (restored) claimEdits(restored.id)
         setAuthToken(storedToken)
         setToken(storedToken)
-        setTeacher(parseTeacher(storedTeacher))
+        setTeacher(restored)
       })
       .catch(() => {
         // An unreadable keychain entry means signed out.
@@ -91,6 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await forgetting.current
       await SecureStore.setItemAsync(TOKEN_KEY, response.token)
       await SecureStore.setItemAsync(TEACHER_KEY, JSON.stringify(response.teacher))
+      claimEdits(response.teacher.id)
       setAuthToken(response.token)
       queryClient.setQueryData(sessionKeys.me, { teacher: response.teacher, courses: response.courses })
       setToken(response.token)

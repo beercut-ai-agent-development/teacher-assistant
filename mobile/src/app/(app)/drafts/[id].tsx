@@ -4,7 +4,6 @@ import { useLocalSearchParams } from 'expo-router'
 import { useRef, type ComponentRef } from 'react'
 import { RefreshControl } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useDraft, useDraftVersions } from '@/api/queries'
 import { DraftSheet } from '@/components'
@@ -13,15 +12,15 @@ import { useTheme } from '@/theme'
 export default function DraftScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
-  const insets = useSafeAreaInsets()
   const draft = useDraft(id)
   const versions = useDraftVersions(id)
   const scroll = useRef<ComponentRef<typeof KeyboardAwareScrollView>>(null)
   return (
     <KeyboardAwareScrollView
       ref={scroll}
+      testID="draft-scroll"
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ paddingTop: theme.space.lg, paddingBottom: insets.bottom + theme.space.xxl }}
+      contentContainerStyle={{ paddingTop: theme.space.lg, paddingBottom: theme.space.xxl }}
       // Room for the buttons under the field being typed in (the deadline sits above «Сохранить»).
       bottomOffset={theme.touchTarget * 2 + theme.space.xl}
       keyboardShouldPersistTaps="handled"

@@ -5,8 +5,6 @@ import { Tabs } from 'expo-router/js-tabs'
 import type { ComponentProps } from 'react'
 import type { ColorValue } from 'react-native'
 
-import { claimEdits } from '@/lib/unsavedEdits'
-import { useSession } from '@/session'
 import { useTheme } from '@/theme'
 import { ScreenHeader } from '@/ui'
 
@@ -21,9 +19,6 @@ function tabIcon(name: IconName) {
 
 export default function AppTabsLayout() {
   const theme = useTheme()
-  const { teacher } = useSession()
-  // Unsaved text survives a 401 for the same teacher; another teacher starts clean.
-  if (teacher) claimEdits(teacher.id)
   return (
     <Tabs
       screenOptions={{

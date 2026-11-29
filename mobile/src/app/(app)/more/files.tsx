@@ -1,15 +1,14 @@
 // «Файлы»: presentations the assistant made. «Скачать» fetches the file with the bearer header and
 // opens the share sheet.
 import { router } from 'expo-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { FlatList, RefreshControl, View } from 'react-native'
 
-import { errorMessage } from '@/api/errors'
 import { useFiles, useMe } from '@/api/queries'
 import type { StoredFile } from '@/api/types'
 import { courseTitle } from '@/components'
 import { formatBytes, formatDayTime, plural } from '@/lib/format'
-import { saveFile } from '@/lib/saveFile'
+import { saveFailure, saveFile } from '@/lib/saveFile'
 import { useTheme } from '@/theme'
 import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row } from '@/ui'
 
@@ -22,17 +21,21 @@ export default function FilesScreen() {
   const courses = me.data?.courses ?? []
   const rows = files.data?.files ?? []
   const [downloading, setDownloading] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ title: string; description: string } | null>(null)
+  // A ref, not state: two taps in one frame must not start two downloads.
+  const busy = useRef(false)
 
   const download = async (file: StoredFile) => {
-    if (downloading) return
+    if (busy.current) return
+    busy.current = true
     setDownloading(file.id)
     setFailure(null)
     try {
       await saveFile(file)
     } catch (error) {
-      setFailure(`«${file.name}» не скачан. ${errorMessage(error)}`)
+      setFailure(saveFailure(error, file.name))
     } finally {
+      busy.current = false
       setDownloading(null)
     }
   }
@@ -45,7 +48,7 @@ export default function FilesScreen() {
           : 'Презентации, которые сделал помощник'}
       </AppText>
       {failure ? (
-        <Notice tone="error" title="Файл не скачан" description={failure}>
+        <Notice tone="error" title={failure.title} description={failure.description}>
           <Button label="Скрыть" variant="ghost" onPress={() => setFailure(null)} />
         </Notice>
       ) : null}

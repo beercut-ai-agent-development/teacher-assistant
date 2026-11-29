@@ -5,11 +5,12 @@ import { PlainText } from './PlainText'
 
 describe('PlainText', () => {
   it('keeps line breaks and paragraphs, shows backticks as code and markup as plain characters', async () => {
-    await render(<PlainText text={'Условие\nНапишите запрос к `orders`.\n\n<b>не жирный</b> **и не это**'} />)
-    expect(screen.getByText('Условие')).toBeOnTheScreen()
+    await render(<PlainText testID="text" text={'Условие\nНапишите запрос к `orders`.\n\n\n<b>не жирный</b> **и не это**'} />)
+    // One selectable text for the whole body: a teacher can select and copy all of it.
+    const text = screen.getByTestId('text')
+    expect(text.props.selectable).toBe(true)
+    expect(text).toHaveTextContent('Условие\nНапишите запрос к orders.\n\n<b>не жирный</b> **и не это**')
     expect(screen.getByText('orders')).toBeOnTheScreen()
-    expect(screen.getByText(/Напишите запрос к/)).toBeOnTheScreen()
-    expect(screen.getByText('<b>не жирный</b> **и не это**')).toBeOnTheScreen()
   })
 
   it('leaves an odd backtick as it is', async () => {

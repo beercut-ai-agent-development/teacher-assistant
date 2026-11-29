@@ -2,7 +2,8 @@
 // motion table: records in the journal, model requests left). The first value and every value
 // under Reduce Motion are shown as they are. Screen readers hear only the final value.
 import { useEffect, useState } from 'react'
-import Animated, { Easing, runOnJS, useAnimatedReaction, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import Animated, { Easing, useAnimatedReaction, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { formatNumber } from '@/lib/format'
 import { AppText } from '@/ui'
@@ -22,7 +23,7 @@ export function CountingNumber({ value, label, testID }: CountingNumberProps) {
   useAnimatedReaction(
     () => Math.round(progress.value),
     (current, before) => {
-      if (current !== before) runOnJS(setShown)(current)
+      if (current !== before) scheduleOnRN(setShown, current)
     },
   )
 
@@ -33,7 +34,7 @@ export function CountingNumber({ value, label, testID }: CountingNumberProps) {
     }
     progress.set(
       withTiming(value, { duration: 700, easing: Easing.out(Easing.cubic) }, finished => {
-        if (finished) runOnJS(setShown)(value)
+        if (finished) scheduleOnRN(setShown, value)
       }),
     )
   }, [value, isReduced, progress])

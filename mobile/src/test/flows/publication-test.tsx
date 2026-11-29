@@ -173,7 +173,7 @@ describe('the draft sheet', () => {
 
     await user.press(await screen.findByRole('button', { name: 'Изменить' }))
     await user.type(screen.getByLabelText('Текст'), '\nДобавлено.')
-    await user.press(screen.getByRole('button', { name: 'Сохранить' }))
+    await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
 
     expect(await screen.findByText('Сохранено, версия 3')).toBeOnTheScreen()
     const patch = requests.find(r => r.method === 'PATCH')
@@ -227,7 +227,7 @@ describe('the draft sheet', () => {
     await user.press(await screen.findByRole('button', { name: 'Изменить' }))
     await user.clear(screen.getByLabelText('Срок сдачи'))
     await user.type(screen.getByLabelText('Срок сдачи'), '01.12.2026 10:00')
-    await user.press(screen.getByRole('button', { name: 'Сохранить' }))
+    await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
     expect(await screen.findByText('Срок сдачи уже прошёл.')).toBeOnTheScreen()
   })
 })

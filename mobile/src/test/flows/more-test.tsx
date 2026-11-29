@@ -131,7 +131,7 @@ describe('works', () => {
   it('shows the text of a work with line numbers', async () => {
     stubServer({ ...SIGNED_IN_ROUTES, [`GET /api/submissions/${SUBMISSION.id}`]: { body: SUBMISSION } })
     await open(`/more/submissions/${SUBMISSION.id}`, SUBMISSION.name)
-    expect(screen.getByText(SUBMISSION.text.split('\n')[0])).toBeOnTheScreen()
+    expect(screen.getByTestId('submission-code')).toHaveTextContent(SUBMISSION.text.split('\n')[0], { exact: false })
     expect(screen.getByRole('button', { name: 'Проверить в чате' })).toBeOnTheScreen()
   })
 })
@@ -184,7 +184,7 @@ describe('materials', () => {
     expect(screen.getByTestId('section-zadanie')).toBeOnTheScreen()
     await user.press(screen.getAllByRole('button', { name: 'Изменить' })[0])
     await user.type(screen.getByLabelText('Текст документа'), '\nНовая строка.')
-    await user.press(screen.getByRole('button', { name: 'Сохранить' }))
+    await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
     expect(await screen.findByText('Сохранено')).toBeOnTheScreen()
     expect(requests.find(r => r.method === 'PUT')?.body).toEqual({ markdown: `${MATERIAL.markdown}\nНовая строка.` })
   })

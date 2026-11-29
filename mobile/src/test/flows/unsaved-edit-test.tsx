@@ -23,7 +23,7 @@ it('keeps the unsaved draft edit through a 401 and restores it for the same teac
   const user = userEvent.setup()
   await user.press(await screen.findByRole('button', { name: 'Изменить' }))
   await user.type(screen.getByLabelText('Заголовок'), ' — черновик к среде')
-  await user.press(screen.getByRole('button', { name: 'Сохранить' }))
+  await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
 
   await user.press(await screen.findByRole('button', { name: 'Войти' }))
   await screen.findByText('Раздел появится в следующей версии')

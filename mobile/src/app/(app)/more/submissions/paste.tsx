@@ -4,7 +4,6 @@ import { router } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { SUBMISSION_MAX_BYTES, useUploadSubmission } from '@/api/queries'
 import { openChatWithWork } from '@/lib/attachedWork'
@@ -19,7 +18,6 @@ const utf8Size = (text: string) => new TextEncoder().encode(text).length
 
 export default function PasteSubmissionScreen() {
   const theme = useTheme()
-  const insets = useSafeAreaInsets()
   const upload = useUploadSubmission()
   const [form, setForm] = useState(() => recallEdit<{ text: string; name: string }>(KEY) ?? { text: '', name: '' })
   const size = utf8Size(form.text)
@@ -45,7 +43,7 @@ export default function PasteSubmissionScreen() {
   return (
     <KeyboardAwareScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: insets.bottom + theme.space.xxl }}
+      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl }}
       bottomOffset={theme.touchTarget * 2 + theme.space.xl}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive">

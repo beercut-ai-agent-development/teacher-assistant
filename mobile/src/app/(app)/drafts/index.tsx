@@ -44,7 +44,6 @@ export default function DraftsScreen() {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        accessibilityRole="tablist"
         accessibilityLabel="Вид черновика"
         contentContainerStyle={{ gap: theme.space.sm, paddingHorizontal: theme.space.lg }}>
         {FILTERS.map(item => (

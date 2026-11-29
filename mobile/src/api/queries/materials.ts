@@ -33,7 +33,11 @@ export interface PutMaterial {
   body: DocumentPut
 }
 
-/** `PUT /api/materials/{course}/{slug}` replaces the whole document. */
+/**
+ * `PUT /api/materials/{course}/{slug}` replaces the whole document. The answer lists the new
+ * section anchors; nothing here needs them: the sent text is shown at once and the document and
+ * the list are read again from the server.
+ */
 export function usePutMaterial() {
   const queryClient = useQueryClient()
   return useMutation({

@@ -12,7 +12,7 @@ import { useRef, useState } from 'react'
 import { AccessibilityInfo, StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/errors'
-import { useCancelPreview, useConfirmPreview } from '@/api/queries'
+import { useCancelPreview, useConfirmPreview, usePreparePreview } from '@/api/queries'
 import type { Preview, Publication } from '@/api/types'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
@@ -44,8 +44,28 @@ export interface PreviewCardProps {
   onOutcome?: (outcome: PreviewOutcome) => void
   /** The four steps above the card; on by default. */
   hasSteps?: boolean
+  /**
+   * What the server already says about the preview (read from `GET /api/previews/{id}` by the
+   * caller); it wins over the preview's own status. The teacher's own action wins over both.
+   */
+  settled?: PreviewOutcome | null
+  /**
+   * Whether the draft's current version is known yet. While it is checked, and when the check
+   * failed, no confirmation is offered: an outdated preview must not look confirmable.
+   */
+  versionCheck?: VersionCheck
+  /**
+   * «Подготовить заново» on a cancelled or outdated preview prepares a new one of the draft's
+   * current version and hands it here (the screen replaces its route, a chat card shows it).
+   */
+  onPrepared?: (preview: Preview) => void
   testID?: string
 }
+
+export type VersionCheck =
+  | { status: 'known' }
+  | { status: 'checking' }
+  | { status: 'failed'; message: string; onRetry: () => void; isRetrying?: boolean }
 
 function announcement(outcome: PreviewOutcome): string {
   switch (outcome.kind) {
@@ -129,7 +149,39 @@ function PublishedResult({ outcome, isFresh }: { outcome: Extract<PreviewOutcome
   )
 }
 
-export function PreviewCard({ preview, currentVersion, onShowCurrentVersion, onOutcome, hasSteps = true, testID }: PreviewCardProps) {
+function PrepareAgain({ draftId, onPrepared }: { draftId: string; onPrepared: (preview: Preview) => void }) {
+  const prepare = usePreparePreview(draftId)
+  return (
+    <>
+      <Button
+        label="Подготовить заново"
+        variant="secondary"
+        isLoading={prepare.isPending}
+        accessibilityHint="Готовит новый предпросмотр актуальной версии черновика"
+        onPress={() => {
+          if (!prepare.isPending) prepare.mutate(undefined, { onSuccess: onPrepared })
+        }}
+      />
+      {prepare.error ? (
+        <AppText tone="redPen" accessibilityRole="alert" style={{ width: '100%' }}>
+          {`Предпросмотр не подготовлен. ${prepare.error.message}`}
+        </AppText>
+      ) : null}
+    </>
+  )
+}
+
+export function PreviewCard({
+  preview,
+  currentVersion,
+  onShowCurrentVersion,
+  onOutcome,
+  hasSteps = true,
+  settled: told = null,
+  versionCheck = { status: 'known' },
+  onPrepared,
+  testID,
+}: PreviewCardProps) {
   const theme = useTheme()
   const confirm = useConfirmPreview()
   const cancel = useCancelPreview()
@@ -139,7 +191,7 @@ export function PreviewCard({ preview, currentVersion, onShowCurrentVersion, onO
   // A ref, not state: two taps in one frame must not both get through.
   const inFlight = useRef(false)
   // The teacher's own action wins; before it, what the server's state of the preview tells.
-  const outcome = settled ?? initialOutcome(preview, currentVersion)
+  const outcome = settled ?? told ?? initialOutcome(preview, currentVersion)
 
   const settle = (next: PreviewOutcome) => {
     setSettled(next)
@@ -172,7 +224,7 @@ export function PreviewCard({ preview, currentVersion, onShowCurrentVersion, onO
   }
 
   const run = (action: 'confirm' | 'cancel') => {
-    if (inFlight.current || outcome) return
+    if (inFlight.current || outcome || versionCheck.status !== 'known') return
     inFlight.current = true
     setFailure(null)
     const done = () => {
@@ -220,6 +272,7 @@ export function PreviewCard({ preview, currentVersion, onShowCurrentVersion, onO
             : 'Ничего не опубликовано.'
         }>
         <Button label="Показать актуальную версию" variant="secondary" onPress={() => showCurrent(outcome.draftId)} />
+        {onPrepared ? <PrepareAgain draftId={outcome.draftId} onPrepared={onPrepared} /> : null}
       </Notice>
     )
   } else if (outcome?.kind === 'forbidden') {
@@ -229,8 +282,9 @@ export function PreviewCard({ preview, currentVersion, onShowCurrentVersion, onO
       <Notice
         tone="info"
         title="Публикация отменена"
-        description="Ничего не опубликовано. Чтобы опубликовать, подготовьте предпросмотр заново."
-      />
+        description="Ничего не опубликовано. Чтобы опубликовать, подготовьте предпросмотр заново.">
+        {onPrepared ? <PrepareAgain draftId={preview.draft_id} onPrepared={onPrepared} /> : null}
+      </Notice>
     )
   } else if (failure) {
     result = <Notice tone="error" title={failure.title} description={failure.description} />
@@ -268,7 +322,17 @@ export function PreviewCard({ preview, currentVersion, onShowCurrentVersion, onO
           {result}
         </View>
       ) : null}
-      {!outcome ? (
+      {!outcome && versionCheck.status === 'checking' ? (
+        <AppText variant="caption" tone="graphite" accessibilityLiveRegion="polite" testID="version-checking">
+          Проверяю версию…
+        </AppText>
+      ) : null}
+      {!outcome && versionCheck.status === 'failed' ? (
+        <Notice tone="error" title="Не удалось проверить версию черновика" description={versionCheck.message}>
+          <Button label="Повторить" variant="secondary" isLoading={versionCheck.isRetrying} onPress={versionCheck.onRetry} />
+        </Notice>
+      ) : null}
+      {!outcome && versionCheck.status === 'known' ? (
         <View style={{ gap: theme.space.sm }}>
           <Button
             label="Подтвердить публикацию"

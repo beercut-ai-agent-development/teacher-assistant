@@ -2,7 +2,6 @@
 // scrolls sideways inside its block; the screen never gets wider than the phone.
 import { useLocalSearchParams } from 'expo-router'
 import { ScrollView, StyleSheet, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useSubmission } from '@/api/queries'
 import { openChatWithWork } from '@/lib/attachedWork'
@@ -13,7 +12,6 @@ import { AppText, Button, ErrorView, LoadingView } from '@/ui'
 export default function SubmissionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
-  const insets = useSafeAreaInsets()
   const submission = useSubmission(id)
 
   if (submission.isPending) return <LoadingView label="Загружаю работу" />
@@ -29,7 +27,7 @@ export default function SubmissionScreen() {
   return (
     <ScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: insets.bottom + theme.space.xxl }}>
+      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl }}>
       <View style={{ gap: theme.space.xxs }}>
         <AppText variant="heading" accessibilityRole="header">
           {work.name}
@@ -44,17 +42,20 @@ export default function SubmissionScreen() {
         testID="submission-text"
         style={[styles.code, { backgroundColor: theme.colors.surface, borderColor: theme.colors.hairline }]}
         contentContainerStyle={{ padding: theme.space.md }}>
-        <View accessible accessibilityLabel={`Текст работы ${work.name}`}>
-          {lines.map((line, index) => (
-            <View key={index} style={styles.line}>
-              <AppText variant="mono" tone="graphite" style={{ width: digits * 9 + 12 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                {index + 1}
-              </AppText>
-              <AppText variant="mono" selectable>
-                {line || ' '}
-              </AppText>
-            </View>
-          ))}
+        {/* Two texts side by side, not a View per line: a 64 KiB work stays two text runs, and the
+            work's own text is one selection (the numbers are not copied with it). */}
+        <View style={styles.columns}>
+          <AppText
+            variant="mono"
+            tone="graphite"
+            style={{ width: digits * 9 + 12 }}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants">
+            {lines.map((_, index) => index + 1).join('\n')}
+          </AppText>
+          <AppText variant="mono" selectable testID="submission-code" accessibilityLabel={`Текст работы ${work.name}`}>
+            {lines.join('\n')}
+          </AppText>
         </View>
       </ScrollView>
     </ScrollView>
@@ -63,5 +64,5 @@ export default function SubmissionScreen() {
 
 const styles = StyleSheet.create({
   code: { borderWidth: 1 },
-  line: { flexDirection: 'row' },
+  columns: { flexDirection: 'row' },
 })

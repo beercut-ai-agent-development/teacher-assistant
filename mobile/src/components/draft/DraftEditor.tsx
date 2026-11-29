@@ -10,7 +10,7 @@ import type { Draft, DraftPatch } from '@/api/types'
 import { fromDeadlineField, toDeadlineField } from '@/lib/deadline'
 import { forgetEdit, recallEdit, rememberEdit } from '@/lib/unsavedEdits'
 import { useTheme } from '@/theme'
-import { AppText, Button, Chip, Notice, TextField } from '@/ui'
+import { AppText, Button, Chip, DiscardEditNotice, Notice, TextField, useHeaderAction } from '@/ui'
 
 const FIELDS = ['title', 'body', 'group_id', 'deadline'] as const
 type Field = (typeof FIELDS)[number]
@@ -24,6 +24,13 @@ interface Form {
 
 export const editKey = (draft: Draft) => `draft:${draft.id}:v${draft.current.version}`
 
+/** Two deadlines are the same when they name the same instant, however the string is written. */
+export function sameDeadline(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b
+  const [x, y] = [Date.parse(a), Date.parse(b)]
+  return Number.isNaN(x) || Number.isNaN(y) ? a === b : x === y
+}
+
 export interface DraftEditorProps {
   draft: Draft
   /** Groups of the draft's course, from `GET /api/me`. */
@@ -33,6 +40,9 @@ export interface DraftEditorProps {
   onSaved: (draft: Draft) => void
   onClose: () => void
 }
+
+// The version the editor opened is pinned: every change is measured against it, and when the
+// draft moves on elsewhere (the chat can change it) nothing is saved over the newer version.
 
 /** The field a server error names: `details.field`, or the first `details.fields[].loc`. */
 function fieldOf(error: unknown): Field | null {
@@ -52,8 +62,10 @@ function fieldOf(error: unknown): Field | null {
 
 export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEditorProps) {
   const theme = useTheme()
-  const current = draft.current
-  const key = editKey(draft)
+  const [opened] = useState(draft)
+  const current = opened.current
+  const key = editKey(opened)
+  const hasMoved = draft.current.version !== current.version
   const initial: Form = { title: current.title, body: current.body, group: current.group_id, deadline: toDeadlineField(current.deadline) }
   const restored = recallEdit<Form>(key)
   const [form, setForm] = useState<Form>(restored ?? initial)
@@ -68,7 +80,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   if (form.title !== current.title) changes.title = form.title
   if (form.body !== current.body) changes.body = form.body
   if (form.group !== current.group_id) changes.group_id = form.group
-  if (deadline.ok && deadline.iso !== current.deadline) changes.deadline = deadline.iso
+  if (deadline.ok && !sameDeadline(deadline.iso, current.deadline)) changes.deadline = deadline.iso
   const isDirty = Object.keys(changes).length > 0 || !deadline.ok
 
   useEffect(() => {
@@ -84,6 +96,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   const groupOptions = [...new Set([...groups, ...(current.group_id ? [current.group_id] : [])])]
 
   const save = () => {
+    if (hasMoved || patch.isPending) return
     if (!deadline.ok) {
       setFieldErrors({ deadline: deadline.message })
       return
@@ -121,8 +134,25 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
     onClose()
   }
 
+  useHeaderAction({ testID: 'header-save', label: 'Сохранить', onPress: save, isLoading: patch.isPending, disabled: hasMoved })
+
   return (
     <View style={{ gap: theme.space.lg }} testID="draft-editor">
+      {hasMoved ? (
+        <Notice
+          tone="error"
+          title="Черновик изменился, пока вы его правили"
+          description={`Сейчас версия ${draft.current.version}. Ваша правка не сохранена поверх неё: её текст остался в полях ниже, его можно скопировать.`}>
+          <Button
+            label="Открыть актуальную версию"
+            variant="secondary"
+            onPress={() => {
+              forgetEdit(key)
+              onClose()
+            }}
+          />
+        </Notice>
+      ) : null}
       {wasRestored ? (
         <Notice tone="info" title="Восстановлена несохранённая правка" description="Текст, который вы набирали, на месте. Сохраните его или отмените правку." />
       ) : null}
@@ -167,14 +197,9 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
         <Button label="Убрать срок" variant="ghost" disabled={!form.deadline} onPress={() => update({ deadline: '' })} />
       </View>
       {formError ? <Notice tone="error" title="Не сохранено" description={formError} /> : null}
-      {isConfirmingCancel ? (
-        <Notice tone="error" title="Отменить правку?" description="Изменения, которые вы не сохранили, пропадут.">
-          <Button label="Отменить правку" variant="danger" onPress={cancel} />
-          <Button label="Продолжить правку" variant="secondary" onPress={() => setIsConfirmingCancel(false)} />
-        </Notice>
-      ) : null}
+      {isConfirmingCancel ? <DiscardEditNotice onDiscard={cancel} onKeepEditing={() => setIsConfirmingCancel(false)} /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
-        <Button label="Сохранить" isLoading={patch.isPending} onPress={save} />
+        <Button label="Сохранить" isLoading={patch.isPending} disabled={hasMoved} onPress={save} />
         {!isConfirmingCancel ? <Button label="Отменить правку" variant="secondary" disabled={patch.isPending} onPress={cancel} /> : null}
       </View>
     </View>

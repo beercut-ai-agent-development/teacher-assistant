@@ -48,7 +48,7 @@ function DraftReading({ version }: { version: DraftVersion }) {
   return (
     <PaperSheet testID="draft-sheet">
       <View style={{ gap: theme.space.md }}>
-        <AppText variant="heading" accessibilityRole="header" style={{ fontSize: 21, lineHeight: 28 }}>
+        <AppText variant="heading" accessibilityRole="header">
           {version.title}
         </AppText>
         <AppText variant="caption" tone="graphite">

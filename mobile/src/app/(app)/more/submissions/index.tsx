@@ -1,31 +1,35 @@
 // «Работы»: the works the teacher uploaded. «Выбрать файл» (the document picker) or «Вставить
 // текст» uploads one; the server decides what it accepts and its sentence is shown as given.
 // «Проверить» opens the chat with the work attached.
-import * as DocumentPicker from 'expo-document-picker'
 import { router } from 'expo-router'
+import { useState } from 'react'
 import { FlatList, RefreshControl, View } from 'react-native'
 
 import { useSubmissions, useUploadSubmission } from '@/api/queries'
 import type { SubmissionInfo } from '@/api/types'
 import { openChatWithWork } from '@/lib/attachedWork'
 import { formatBytes, formatDayTime } from '@/lib/format'
+import { PICK_FAILED, PICK_FAILED_DESCRIPTION, pickWorkFile } from '@/lib/pickWork'
 import { useTheme } from '@/theme'
 import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row } from '@/ui'
-
-/** Types the picker offers: plain text and SQL; the server checks the content itself. */
-const PICK_TYPES = ['text/plain', 'application/sql', 'text/x-sql', 'public.plain-text', 'public.text']
 
 function UploadBlock() {
   const theme = useTheme()
   const upload = useUploadSubmission()
   const uploaded: SubmissionInfo | undefined = upload.data
+  const [pickFailed, setPickFailed] = useState(false)
 
   const pick = async () => {
     if (upload.isPending) return
-    const result = await DocumentPicker.getDocumentAsync({ type: PICK_TYPES, copyToCacheDirectory: true, multiple: false })
-    if (result.canceled || !result.assets?.length) return
-    const asset = result.assets[0]
-    upload.mutate({ file: { uri: asset.uri, name: asset.name, mimeType: asset.mimeType ?? null } })
+    setPickFailed(false)
+    let file
+    try {
+      file = await pickWorkFile()
+    } catch {
+      setPickFailed(true)
+      return
+    }
+    if (file) upload.mutate({ file })
   }
 
   return (
@@ -35,13 +39,14 @@ function UploadBlock() {
           Загрузить работу
         </AppText>
         <AppText variant="caption" tone="graphite">
-          Файл .sql или .txt до 64 КБ в кодировке UTF-8, или текст работы целиком.
+          Файл .sql или .txt до 64 КБ в кодировке UTF-8, или текст работы целиком. Другой файл сервер не примет.
         </AppText>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
         <Button label="Выбрать файл" icon="document-attach-outline" isLoading={upload.isPending} onPress={() => void pick()} />
         <Button label="Вставить текст" variant="secondary" icon="clipboard-outline" disabled={upload.isPending} onPress={() => router.push('/more/submissions/paste')} />
       </View>
+      {pickFailed ? <Notice tone="error" title={PICK_FAILED} description={PICK_FAILED_DESCRIPTION} /> : null}
       {upload.error ? <Notice tone="error" title="Работа не загружена" description={upload.error.message} testID="upload-error" /> : null}
       {uploaded ? (
         <Notice tone="success" title={`Загружено: ${uploaded.name}`} description={formatBytes(uploaded.size)}>
