@@ -42,7 +42,10 @@ _COLON_TIME = re.compile(r"(?<!\d)(?P<hour>\d{1,2}):(?P<minute>\d{2})(?!\d)")
 _DOT_TIME = r"(?P<hour>\d{1,2})\.(?P<minute>\d{2})(?!\d)(?!\.\d)"
 _DOT_TIME_AFTER_PREPOSITION = re.compile(rf"(?<!\w)[вк]\s+{_DOT_TIME}", re.IGNORECASE)
 _DOT_TIME_AFTER_DATE = re.compile(rf"(?:[\s,]+|[\s,]*(?<!\w)[вк]\s+)+{_DOT_TIME}", re.IGNORECASE)
-_HOUR = r"(?P<hour>\d{1,2})\s*(?:часов|часа|час|ч\.?)(?!\w)"
+_DOT_TIME_AFTER_DATE_VIA_PREPOSITION = re.compile(
+    rf"[\s,]*(?<!\w)[вк]\s+{_DOT_TIME}", re.IGNORECASE
+)
+_HOUR = r"(?P<hour>\d{1,2})\s*(?:часов|часам|часа|час|ч\.?)(?!\w)"
 # «N часов» is a time only after «в», «к», «до» or right after a date: «на 2 часа» is a span.
 _HOUR_TIME_AFTER_PREPOSITION = re.compile(rf"(?<!\w)(?:в|к|до)\s+{_HOUR}", re.IGNORECASE)
 _HOUR_TIME_AFTER_DATE = re.compile(rf"(?:[\s,]+|[\s,]*(?<!\w)(?:в|к|до)\s+)+{_HOUR}", re.IGNORECASE)
@@ -65,7 +68,24 @@ def _month(value: str) -> int:
 
 
 def _date_matches(text: str, today: date) -> list[tuple[date, int, int]]:
-    """Every stated date with the start and the end index of its expression."""
+    """Every stated date with the start and the end index of its expression.
+
+    A `D.M` that follows a date through «в» or «к» is the time of that date, not a second
+    date: «6 декабря в 9.05», «6.12 в 13.10». After a comma or a space it stays a date
+    («6.12, 7.12»), and so does a lone «в 10.12».
+    """
+    found = sorted(_all_date_matches(text, today), key=lambda found_date: found_date[1])
+    times_of_dates: set[int] = set()
+    for _, start, end in found:
+        if start in times_of_dates:
+            continue
+        match = _DOT_TIME_AFTER_DATE_VIA_PREPOSITION.match(text, end)
+        if match and _valid(int(match["hour"]), int(match["minute"])):
+            times_of_dates.add(match.start("hour"))
+    return [found_date for found_date in found if found_date[1] not in times_of_dates]
+
+
+def _all_date_matches(text: str, today: date) -> list[tuple[date, int, int]]:
     found: list[tuple[date, int, int]] = []
     for pattern in _DATE_PATTERNS:
         for match in pattern.finditer(text):
@@ -93,7 +113,7 @@ def _valid(hour: int, minute: int) -> bool:
 def stated_times(text: str, today: date) -> set[tuple[int, int]]:
     """Times the text states, as (hour, minute)."""
     dates = _date_matches(text, today)
-    # A `D.M` read as a date is not also a time: «к 10.12», «6.12, 7.12».
+    # A `D.M` read as a date is not also a time: «к 10.12», «6.12, 7.12» (see `_date_matches`).
     date_starts = {start for _, start, _ in dates}
     times: set[tuple[int, int]] = set()
     for match in _COLON_TIME.finditer(text):

@@ -63,6 +63,8 @@ from app.sources.schedule import SourceUnavailable
 PENDING_REVIEW_TRIES = 2
 # Sections of the server's own lookup for a conflicting submission format: every form of
 # «сдать» shares one stem, so sections about submission rank close and five were too few.
+# The ten best cover the demo courses (twenty sections); a much larger course may need a
+# narrower query.
 FORMAT_LOOKUP_LIMIT = 10
 # Tools that save or change a draft: the reply names each draft they leave.
 DRAFT_TOOLS = frozenset({"save_draft", "update_draft", "review_submission"})
