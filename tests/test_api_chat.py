@@ -49,6 +49,15 @@ def test_schedule_over_http(api):  # S1
     assert len(llm.calls) == 3
 
 
+def test_chat_response_schema_names_the_drafts_of_the_turn(api):
+    client, _ = api([])
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    drafts = schemas["AgentReply"]["properties"]["drafts"]
+    assert drafts["items"] == {"$ref": "#/components/schemas/ReplyDraft"}
+    assert drafts["default"] == []
+    assert set(schemas["ReplyDraft"]["required"]) == {"id", "kind", "title", "version"}
+
+
 def test_chat_rejects_foreign_or_unknown_conversation(api):
     client, llm = api([plan(), said("Привет.")])
     demo = login(client)
@@ -143,6 +152,12 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
         "save_draft",
     ]
 
+    listed = client.get("/api/drafts", headers=headers).json()["drafts"]
+    assert [(d["id"], d["kind"], d["version"]) for d in made["drafts"]] == [
+        (d["id"], d["kind"], 1) for d in sorted(listed, key=lambda d: d["kind"] != "lesson_plan")
+    ]
+    assert made["drafts"][1]["id"] == draft_id
+
     ready = chat(client, headers, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание", cid)
     assert [(s["tool"], s["status"]) for s in ready["trace"]] == [
         ("update_draft", "ok"),
@@ -151,6 +166,7 @@ def test_full_cycle_over_http(api):  # S3, S5, S6, S7
     assert ready["preview"]["status"] == "pending" and ready["preview"]["draft_id"] == draft_id
     assert ready["preview"]["deadline"] == "2026-12-06T18:00:00+09:00"
     assert ready["preview"]["version"] == 2 and total(client, headers) == 0
+    assert [(d["id"], d["version"]) for d in ready["drafts"]] == [(draft_id, 2)]
 
     assert "отменена" in chat(client, headers, "Отмена", cid)["text"]
     edited = chat(client, headers, "Добавь пояснение к каждому запросу", cid)

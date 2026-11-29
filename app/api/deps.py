@@ -4,6 +4,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -12,12 +13,15 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agent.deps import AgentDeps, build_deps
 from app.api.errors import ApiError, error_response
+from app.clock import real_now
 from app.db.connection import connect
 from app.ids import new_id
 
 REQUEST_ID_HEADER = "X-Request-ID"
 logger = logging.getLogger("app.api")
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+# Measured in real time: the stand's clock is fixed for the schedule, not for sessions.
+SESSION_MAX_AGE = timedelta(hours=12)
 
 
 class RequestIdMiddleware:
@@ -93,9 +97,9 @@ def get_teacher_id(
     if credentials is None:
         raise ApiError(401, "unauthorized")
     row = conn.execute(
-        "SELECT teacher_id FROM sessions WHERE token = ?", (credentials.credentials,)
+        "SELECT teacher_id, created_at FROM sessions WHERE token = ?", (credentials.credentials,)
     ).fetchone()
-    if row is None:
+    if row is None or real_now() - datetime.fromisoformat(row["created_at"]) > SESSION_MAX_AGE:
         raise ApiError(401, "unauthorized")
     return row["teacher_id"]
 

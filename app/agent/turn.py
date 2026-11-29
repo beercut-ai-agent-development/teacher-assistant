@@ -38,7 +38,9 @@ from app.agent.prompts import CurrentDraft
 from app.agent.reply import (
     TIME_LIMIT_TEXT,
     AgentReply,
+    ReplyDraft,
     TraceStep,
+    add_draft,
     append_step,
     llm_unavailable_text,
 )
@@ -59,6 +61,11 @@ from app.sources.schedule import SourceUnavailable
 
 # Continuations of a pending review that may keep the work waiting (an outage, a question).
 PENDING_REVIEW_TRIES = 2
+# Sections of the server's own lookup for a conflicting submission format: every form of
+# «сдать» shares one stem, so sections about submission rank close and five were too few.
+FORMAT_LOOKUP_LIMIT = 10
+# Tools that save or change a draft: the reply names each draft they leave.
+DRAFT_TOOLS = frozenset({"save_draft", "update_draft", "review_submission"})
 
 
 class _TimeLimit(Exception):
@@ -475,6 +482,17 @@ class Turn:
         )
         if result.draft_id is not None:
             self.reply.draft_id = result.draft_id
+            if name in DRAFT_TOOLS and result.status == "ok":
+                draft = self.deps.drafts.get(draft_id=result.draft_id, teacher_id=self.teacher_id)
+                add_draft(
+                    self.reply,
+                    ReplyDraft(
+                        id=draft.id,
+                        kind=draft.kind.value,
+                        title=draft.current.title,
+                        version=draft.current.version,
+                    ),
+                )
         return result
 
     def _course_id(self) -> str | None:
@@ -548,7 +566,7 @@ class Turn:
             settled, open_pair = formats.settle(
                 sections,
                 lambda course_id, query: self.deps.materials.search(
-                    course_ids=[course_id], query=query
+                    course_ids=[course_id], query=query, limit=FORMAT_LOOKUP_LIMIT
                 ),
                 formats.stored_choices(self.deps.conversations, self.cid),
                 self.deps.materials.get_section,

@@ -274,13 +274,21 @@ def test_builds_openai_client_from_settings(monkeypatch):
 
 
 def test_api_key_is_not_exposed_in_repr_or_error_text():
-    llm, _, _ = make_llm([status_error(openai.AuthenticationError, 401)])
+    # The gateway's error echoes the key in its message and body; none of it may surface.
+    request = httpx.Request("POST", URL, headers={"Authorization": f"Bearer {KEY}"})
+    response = httpx.Response(401, request=request)
+    leaky = openai.AuthenticationError(
+        f"invalid api key {KEY}", response=response, body={"error": f"bad key {KEY}"}
+    )
+    assert KEY in str(leaky)
+    llm, _, _ = make_llm([leaky])
 
     assert KEY not in repr(llm)
     with pytest.raises(LLMError) as info:
         llm.complete(USER)
     assert KEY not in str(info.value)
     assert KEY not in repr(info.value)
+    assert info.value.__cause__ is None and info.value.__suppress_context__
 
 
 def test_scripted_llm_replays_and_records_calls():

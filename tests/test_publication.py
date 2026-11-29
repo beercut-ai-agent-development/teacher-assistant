@@ -5,10 +5,10 @@ from datetime import datetime
 import pytest
 
 from app.access import AccessDenied, AccessService
-from app.clock import TZ
-from app.db.connection import connect, init_schema
+from app.clock import TZ, FixedClock
+from app.db.connection import TransactionAlreadyOpen, connect, init_schema
 from app.demo.seed import reset_demo
-from app.drafts import DraftKind, DraftService, TransactionAlreadyOpen
+from app.drafts import DraftKind, DraftService
 from app.publication import PublicationError, PublicationService
 
 DEADLINE = datetime(2026, 12, 6, 18, 0, tzinfo=TZ)
@@ -176,6 +176,19 @@ def test_group_and_past_deadline_are_rejected(svc, clock):
             draft_id=make_assignment(drafts, deadline=clock.now()).id, teacher_id="teacher-demo"
         )
     assert e2.value.code == "deadline_in_past"
+
+
+def test_confirm_after_the_deadline_passed_is_refused_and_keeps_the_preview(svc, conn):
+    drafts, pub = svc
+    p = pub.prepare(draft_id=make_assignment(drafts).id, teacher_id="teacher-demo")
+    later = FixedClock(DEADLINE)  # the deadline is no longer in the future
+    access = AccessService(conn)
+    late = PublicationService(conn, later, access, DraftService(conn, later, access))
+    with pytest.raises(PublicationError) as e:
+        late.confirm(preview_id=p.id, teacher_id="teacher-demo")
+    assert e.value.code == "deadline_in_past"
+    assert late.count_publications() == 0 and not conn.in_transaction
+    assert late.get_preview(preview_id=p.id, teacher_id="teacher-demo").status == "pending"
 
 
 def test_concurrent_confirms_create_one_record(tmp_path, clock):  # Review Focus 1

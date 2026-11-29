@@ -19,7 +19,7 @@ from app.agent.drafting import (
     slides_plan,
     stage_durations,
 )
-from app.agent.reply import ReplyFile
+from app.agent.reply import ReplyFile, TraceStep, append_step
 from app.agent.tools import ToolResult
 from app.drafts import DraftKind
 from app.llm.client import LLMError
@@ -230,6 +230,9 @@ def _announcement(turn: Turn, course: dict[str, str], lessons: list[dict[str, An
             return False
         # The offline stand-in has no text to announce: ask for it, the other kinds go on.
         turn.reply.status = "llm_unavailable"
+        append_step(
+            turn.reply, TraceStep(tool="save_draft", status="refused", detail_code=exc.code)
+        )
         turn.parts.append(render.ANNOUNCEMENT_NEEDS_TEXT)
         return True
     if not turn.date_guard(body, [], lessons):
