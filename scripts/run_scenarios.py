@@ -346,6 +346,8 @@ def check_s3(reply: dict[str, Any], drafts: list[dict[str, Any]]) -> list[Check]
     saved = [step for step in reply.get("trace", []) if step["tool"] == "save_draft"]
     plan = next((d["current"]["body"] for d in drafts if d["kind"] == "lesson_plan"), "")
     stages = [int(minutes) for minutes in STAGE_LINE.findall(plan)]
+    named = [(d.get("id"), d.get("kind")) for d in reply.get("drafts", [])]
+    listed = {(d["id"], d["kind"]) for d in drafts}
     return [
         has_text(reply, "Итого: 90 мин.", "план на 90 минут («Итого: 90 мин.»)"),
         Check(
@@ -374,6 +376,11 @@ def check_s3(reply: dict[str, Any], drafts: list[dict[str, Any]]) -> list[Check]
             ", ".join(sorted(kinds)),
         ),
         Check("в ответе есть draft_id", bool(reply.get("draft_id"))),
+        Check(
+            "в ответе названы оба черновика",
+            [kind for _, kind in named] == ["lesson_plan", "assignment"] and set(named) <= listed,
+            ", ".join(f"{kind} {draft_id}" for draft_id, kind in named) or "черновиков нет",
+        ),
     ]
 
 

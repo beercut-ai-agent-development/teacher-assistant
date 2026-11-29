@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from app.agent import compose, render
 from app.agent.drafting import insert_addition, numbered_lines, replace_line, replace_text
 from app.agent.plan import asks_to_add, replacement_request
+from app.agent.reply import TraceStep, append_step
 from app.llm.client import LLMError
 
 if TYPE_CHECKING:
@@ -71,8 +72,11 @@ def _edited(turn: Turn, current: str) -> str | None:
             written, body = edit.text, replace_line(current, edit.line, edit.text)
     except LLMError as exc:
         if exc.code == "needs_model":
-            # The offline stand-in does not guess an edit: nothing changes.
+            # The offline stand-in does not guess an edit: nothing changes, no tool runs.
             turn.reply.status = "llm_unavailable"
+            append_step(
+                turn.reply, TraceStep(tool="update_draft", status="refused", detail_code=exc.code)
+            )
             turn.parts.append(render.EDIT_NEEDS_MODEL)
         else:
             turn.unavailable(exc)

@@ -18,7 +18,7 @@ from app.agent.deps import build_deps
 from app.agent.drafting import NO_TASK, numbered_lines
 from app.agent.offline import REVIEW_COMMENT, OfflineLLM
 from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
-from app.agent.reply import TIME_LIMIT_TEXT
+from app.agent.reply import TIME_LIMIT_TEXT, AgentReply, ReplyDraft, add_draft
 from app.agent.tools import build_registry
 from app.clock import TZ, FixedClock
 from app.demo.flags import set_demo_flag
@@ -1261,7 +1261,7 @@ def test_an_offline_edit_it_cannot_apply_changes_nothing(deps):  # wave 6
     draft = current_draft(deps, cid)
     reply = ask(offline_agent(), deps, cid, "Убери вторую строку из задания")
     assert render.EDIT_NEEDS_MODEL in reply.text and reply.offline is True
-    assert "update_draft" not in [s.tool for s in reply.trace]
+    assert steps(reply) == [("update_draft", "refused")] and deps.audit.list() == []
     current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
     assert (current.version, current.body) == (1, "Два запроса")
 
@@ -1280,7 +1280,8 @@ def test_an_offline_announcement_without_a_colon_asks_what_to_announce(deps):  #
     reply = ask(offline_agent(), deps, cid, "Напиши объявление для ИС-21 о переносе занятия")
     assert render.ANNOUNCEMENT_NEEDS_TEXT in reply.text
     assert "о переносе занятия" not in reply.text.replace(render.ANNOUNCEMENT_NEEDS_TEXT, "")
-    assert drafts_of(deps) == [] and "save_draft" not in [s.tool for s in reply.trace]
+    assert drafts_of(deps) == [] and ("save_draft", "ok") not in steps(reply)
+    assert all(record.tool != "save_draft" for record in deps.audit.list())
 
 
 def test_schedule_turn_offline_has_the_note_too(deps):
@@ -1303,6 +1304,100 @@ def test_offline_note_comes_before_the_preview(deps):
     note = reply.text.index(render.OFFLINE_NOTE)
     assert note < reply.text.index("Предпросмотр публикации:")
     assert reply.text.endswith(CONFIRMATION_QUESTION)
+
+
+# --- the reply's drafts and refused steps -----------------------------------------------------
+
+
+def reply_drafts(reply):
+    return [(d.id, d.kind, d.title, d.version) for d in reply.drafts]
+
+
+def test_s3_reply_names_both_drafts_lesson_plan_first(deps):  # S3
+    agent, _ = make_agent(s3_script())
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S3_TEXT)
+    (lesson_id, _), (assignment_id, _) = drafts_of(deps)
+    assert reply_drafts(reply) == [
+        (lesson_id, "lesson_plan", "План занятия: SQL JOIN", 1),
+        (assignment_id, "assignment", "Практика 4. Соединения таблиц (JOIN)", 1),
+    ]
+    assert reply.draft_id == assignment_id
+
+
+def test_an_edit_names_the_edited_draft_at_its_new_version(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    reply = ask(offline_agent(), deps, cid, "Измени задание, добавь пункт про NULL")
+    assert reply_drafts(reply) == [(draft.id, "assignment", "Практика 4", 2)]
+
+
+def test_a_review_names_its_feedback_draft(deps):  # S10
+    reply, _, _ = review_turn(deps, [s10_plan(), said(COMMENT)])
+    ((draft_id, _),) = drafts_of(deps)
+    assert [(d.id, d.kind, d.version) for d in reply.drafts] == [(draft_id, "feedback", 1)]
+
+
+def test_an_announcement_names_itself(deps):  # E1
+    agent, _ = make_agent(
+        [
+            plan(make=["announcement"], group="ИС-21", search="практика"),
+            said("Уважаемые студенты! Практика 4 декабря пройдёт в аудитории А-101."),
+        ]
+    )
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), ANNOUNCEMENT_TEXT)
+    assert reply_drafts(reply) == [
+        (reply.draft_id, "announcement", "Объявление для группы ИС-21", 1)
+    ]
+
+
+def test_a_turn_that_saves_nothing_names_no_draft(deps):  # S1
+    agent, _ = make_agent([plan(schedule="today")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Что у меня сегодня?")
+    assert reply.drafts == []
+
+
+def test_a_preview_turn_names_only_the_draft_it_changed(deps):  # S5
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    dated = ask(offline_agent(), deps, cid, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание")
+    assert dated.preview is not None
+    assert reply_drafts(dated) == [(draft.id, "assignment", "Практика 4", 2)]
+    again = ask(offline_agent(), deps, cid, "Опубликуй задание")
+    assert again.preview is not None and again.drafts == []
+
+
+def test_a_draft_touched_twice_is_named_once_at_its_last_version():
+    reply = AgentReply(conversation_id="c", request_id="r", trace_id="t", text="")
+    add_draft(reply, ReplyDraft(id="d1", kind="lesson_plan", title="План", version=1))
+    add_draft(reply, ReplyDraft(id="d2", kind="assignment", title="Задание", version=1))
+    add_draft(reply, ReplyDraft(id="d1", kind="lesson_plan", title="План", version=2))
+    assert reply_drafts(reply) == [
+        ("d1", "lesson_plan", "План", 2),
+        ("d2", "assignment", "Задание", 1),
+    ]
+
+
+def test_an_offline_edit_it_cannot_understand_is_a_refused_step(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    # «Сделай …» alone has no edit cue for the offline planner: it reads as small talk.
+    reply = ask(offline_agent(), deps, cid, "Исправь текст, сделай его понятнее")
+    assert render.EDIT_NEEDS_MODEL in reply.text
+    assert [(s.tool, s.status, s.detail_code) for s in reply.trace] == [
+        ("update_draft", "refused", "needs_model")
+    ]
+    assert reply.drafts == [] and deps.audit.list() == []
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert (current.version, current.body) == (1, "Два запроса")
+
+
+def test_an_offline_announcement_it_cannot_write_is_a_refused_step(deps):
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(offline_agent(), deps, cid, "Напиши объявление для ИС-21 о переносе занятия")
+    refused = [s for s in reply.trace if s.status == "refused"]
+    assert [(s.tool, s.detail_code) for s in refused] == [("save_draft", "needs_model")]
+    assert all(record.tool != "save_draft" for record in deps.audit.list())
+    assert drafts_of(deps) == [] and reply.drafts == []
 
 
 # --- slides -----------------------------------------------------------------------------------

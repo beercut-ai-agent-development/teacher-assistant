@@ -24,6 +24,15 @@ class TraceStep(BaseModel):
     sources: list[SourceRef] = []
 
 
+class ReplyDraft(BaseModel):
+    """A draft the turn saved or changed, at the version the turn left it."""
+
+    id: str
+    kind: str
+    title: str
+    version: int
+
+
 class ReplyFile(BaseModel):
     """A file the turn generated; `url` downloads it."""
 
@@ -64,6 +73,7 @@ class AgentReply(BaseModel):
     trace: list[TraceStep] = []
     sources: list[SourceRef] = []  # set by the turn's branch, de-duplicated by anchor
     draft_id: str | None = None
+    drafts: list[ReplyDraft] = []  # every draft the turn saved or changed, in order
     preview: PublicationPreview | None = None
     publication: Publication | None = None
     offline: bool = False  # a model request of the turn was answered by the offline stand-in
@@ -90,3 +100,12 @@ def append_step(reply: AgentReply, step: TraceStep) -> None:
         step.status,
         step.detail_code,
     )
+
+
+def add_draft(reply: AgentReply, draft: ReplyDraft) -> None:
+    """Name a draft the turn saved or changed; one touched again keeps its place."""
+    for index, named in enumerate(reply.drafts):
+        if named.id == draft.id:
+            reply.drafts[index] = draft
+            return
+    reply.drafts.append(draft)

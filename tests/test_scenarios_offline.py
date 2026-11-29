@@ -77,6 +77,13 @@ def test_every_scenario_passes_offline(full_run):
     assert "Обращений к модели (без учёта повторов шлюза): 25." in protocol
 
 
+def test_s3_names_both_drafts_in_the_reply(full_run):
+    result, out = full_run
+    checks = {check.name: check for check in result.outcomes["S3"].checks}
+    assert checks["в ответе названы оба черновика"].ok
+    assert "в ответе названы оба черновика" in section(read_protocol(out), "S3")
+
+
 def test_the_full_offline_command_exits_with_zero(tmp_path):
     assert main(["--offline", "--out", str(tmp_path)]) == 0
 
