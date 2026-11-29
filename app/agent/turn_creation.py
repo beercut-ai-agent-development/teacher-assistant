@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 # The assignment is saved last and becomes current; slides are a file, not a draft.
 _CREATION_ORDER = ("lesson_plan", "slides", "announcement", "assignment")
+EXAMPLE_LOOKUP_LIMIT = 10  # the sections the slides' example lookup reads
 
 
 def create(turn: Turn) -> None:
@@ -179,6 +180,17 @@ def _slides(
     else:
         topic = base[0].document_title if base else query
     group = _draft_group(turn, course, lesson)
+
+    def lookup(words: str) -> list[SectionHit]:
+        # The server's own lookup of an example in the course: to the store, not through a
+        # tool, so the trace keeps its steps (like the format lookup).
+        try:
+            return turn.deps.materials.search(
+                course_ids=[course["id"]], query=words, limit=EXAMPLE_LOOKUP_LIMIT
+            )
+        except SourceUnavailable:
+            return []
+
     deck, quoted = slides_plan(
         topic=topic,
         course_title=course["title"],
@@ -187,6 +199,8 @@ def _slides(
         context=context,
         points=kept,
         format_override=format_override,
+        search=query,
+        lookup=lookup,
     )
     result = turn.tool(
         "export_presentation",

@@ -425,6 +425,75 @@ def test_slides_plan_returns_the_quoted_sections_in_order(deps):
     ]
 
 
+AGGREGATION = "db/metodichka#praktika-po-agregacii"
+LECTURE = "db/lekciya-4#inner-join"
+GOALS = "db/praktika-4#celi"
+
+
+def _topical_slides(deps, context, lookup=None):
+    return drafting.slides_plan(
+        topic="SQL JOIN",
+        search="практика 4 JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[deps.materials.get_section(GOALS)],
+        context=context,
+        points=POINTS,
+        lookup=lookup,
+    )
+
+
+def test_slides_plan_takes_the_example_about_the_topic(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    lecture = deps.materials.get_section(LECTURE)
+    asked = []
+    deck, used = _topical_slides(deps, [aggregation, lecture], lookup=asked.append)
+    assert deck.example == INNER_JOIN_EXAMPLE
+    assert [s.anchor for s in used] == [GOALS, LECTURE]
+    assert asked == []  # the context had the example: no lookup
+
+
+def test_slides_plan_looks_the_example_up_when_the_context_has_none(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    asked = []
+
+    def lookup(query):
+        asked.append(query)
+        return deps.materials.search(course_ids=["db"], query=query, limit=10)
+
+    deck, used = _topical_slides(deps, [aggregation], lookup=lookup)
+    assert "JOIN" in deck.example and "GROUP BY" not in deck.example
+    assert deck.example == INNER_JOIN_EXAMPLE
+    assert LECTURE in [s.anchor for s in used]
+    assert AGGREGATION not in [s.anchor for s in used]
+    assert len(asked) == 1 and "join" in asked[0].lower()
+
+
+def test_slides_plan_without_topical_code_in_the_course_takes_the_first_block(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    deck, used = _topical_slides(deps, [aggregation], lookup=lambda query: [aggregation])
+    assert deck.example.startswith("SELECT customer_id, COUNT(*)")
+    assert [s.anchor for s in used] == [GOALS, AGGREGATION]
+
+
+def test_slides_plan_compares_the_topic_with_the_code_only():
+    # «join» in the prose of the first section does not make its GROUP BY query the example.
+    prose = _slide_section("a", "А", "Про JOIN.\n```sql\nSELECT a FROM t GROUP BY a;\n```")
+    joined = "SELECT * FROM a left join b ON a.id = b.id;"
+    code = _slide_section("b", "Б", f"Текст.\n```sql\n{joined}\n```")
+    goals = _slide_section("x", "Цели", "Цель.")
+    deck, used = drafting.slides_plan(
+        topic="SQL JOIN",
+        course_title="Базы данных",
+        group=None,
+        base_sections=[goals],
+        context=[prose, code],
+        points=POINTS,
+    )
+    assert deck.example == joined
+    assert [s.anchor for s in used] == [goals.anchor, code.anchor]
+
+
 def test_slides_plan_never_makes_an_empty_slide():
     goals = _slide_section("x", "Цели", "  \n- \n")
     task = _slide_section("x", "Задание", "\n   \n")
