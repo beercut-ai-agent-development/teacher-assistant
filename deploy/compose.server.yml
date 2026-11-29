@@ -1,0 +1,29 @@
+# The stand. Run from the release directory (deploy/rollout.sh does):
+#   docker compose --project-directory /opt/teacher-assistant -f deploy/compose.server.yml up -d
+# No published ports: the server's reverse proxy reaches the app by its alias on PROXY_NETWORK.
+name: teacher-assistant
+
+services:
+  app:
+    image: teacher-assistant-app:latest
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.prebuilt
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    networks:
+      proxy:
+        aliases:
+          - teacher-assistant-app
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  proxy:
+    name: ${PROXY_NETWORK:-chinatradeco-site_default}
+    external: true
