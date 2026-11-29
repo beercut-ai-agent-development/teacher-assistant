@@ -19,7 +19,7 @@ from app.agent.drafting import (
     slides_plan,
     stage_durations,
 )
-from app.agent.reply import ReplyFile
+from app.agent.reply import ReplyFile, TraceStep, append_step
 from app.agent.tools import ToolResult
 from app.drafts import DraftKind
 from app.llm.client import LLMError
@@ -170,6 +170,10 @@ def _slides(
     lessons = [lesson] if lesson is not None else []
     if turn.date_guard("\n".join(points), [s.text for s in context], lessons):
         return True
+    # The model never states points: such a point is dropped, as a review comment is.
+    kept = [point for point in points if not compose.states_points(point)]
+    if len(kept) < len(points):
+        turn.parts.append(render.SLIDES_POINTS_REJECTED)
     if lesson is not None:
         topic = lesson["topic"]
     else:
@@ -181,7 +185,7 @@ def _slides(
         group=group,
         base_sections=base,
         context=context,
-        points=points,
+        points=kept,
         format_override=format_override,
     )
     result = turn.tool(
@@ -226,6 +230,9 @@ def _announcement(turn: Turn, course: dict[str, str], lessons: list[dict[str, An
             return False
         # The offline stand-in has no text to announce: ask for it, the other kinds go on.
         turn.reply.status = "llm_unavailable"
+        append_step(
+            turn.reply, TraceStep(tool="save_draft", status="refused", detail_code=exc.code)
+        )
         turn.parts.append(render.ANNOUNCEMENT_NEEDS_TEXT)
         return True
     if not turn.date_guard(body, [], lessons):
@@ -303,21 +310,8 @@ def _save(
     if result.status != "ok" or result.draft_id is None:
         turn.parts.append(render.tool_problem(result))
         return
-    # Read the draft back: the tool may have defaulted or ignored the deadline.
-    draft = turn.deps.drafts.get(draft_id=result.draft_id, teacher_id=turn.teacher_id)
-    current = draft.current
-    turn.parts.append(
-        render.draft_saved(
-            kind=draft.kind,
-            version=current.version,
-            course_title=course["title"],
-            group=current.group_id,
-            title=current.title,
-            body=current.body,
-            deadline=current.deadline,
-        )
-    )
-    if draft.kind == DraftKind.ASSIGNMENT and current.deadline is None:
+    draft = turn.show_saved(result.draft_id)
+    if draft.kind == DraftKind.ASSIGNMENT and draft.current.deadline is None:
         turn.parts.append(render.DEADLINE_MISSING)
     turn.saved_kinds.add(kind)
     _add_sources(turn, result.sources)

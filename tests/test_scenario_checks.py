@@ -1,5 +1,8 @@
 """Pure helpers of `scripts/run_scenarios.py`: pass conditions, usage lines, rendering, scrub."""
 
+import pytest
+
+from app.export.pptx import PresentationPlan, render_presentation
 from scripts import run_scenarios as rs
 from scripts.run_scenarios import Check, Outcome, Step
 
@@ -37,6 +40,38 @@ class Response:
         return self._body
 
 
+# --- S9 ---------------------------------------------------------------------------------
+
+ADDENDUM = "db/praktika-4-format-pdf#dopolnenie-k-praktike-4-format-sdachi"
+
+
+class Download:
+    status_code = 200
+    headers = {"content-type": rs.PPTX_TYPE}
+
+    def __init__(self, content):
+        self.content = content
+
+
+def test_s9_check_does_not_take_the_addendum_for_the_practice():  # final F4
+    deck = PresentationPlan(
+        title="JOIN",
+        subtitle="ИС-21",
+        goals=["Цель"],
+        explanation=["SELECT * FROM a INNER JOIN b ON a.id = b.a_id"],
+        practice=["Напишите два запроса"],
+    )
+    content = render_presentation(deck, [(ADDENDUM, "Дополнение")], "http://stand")
+    checks = rs.check_s9(
+        reply(sources=[{"anchor": ADDENDUM, "title": "Дополнение"}], files=[{"kind": "pptx"}]),
+        Download(content),
+    )
+    assert failed(checks) == [
+        "ссылка на «Практику 4» в ответе",
+        "на слайде «Источники» ссылка на «Практику 4»",
+    ]
+
+
 # --- S1 ---------------------------------------------------------------------------------
 
 TODAY = (
@@ -66,7 +101,11 @@ S3_TEXT = "Итого: 90 мин. Напишите два запроса practic
 def s3_reply():
     return reply(
         S3_TEXT,
-        draft_id="drf_1",
+        draft_id="drf_2",
+        drafts=[
+            {"id": "drf_1", "kind": "lesson_plan", "title": "План занятия: SQL JOIN", "version": 1},
+            {"id": "drf_2", "kind": "assignment", "title": "Практика 4", "version": 1},
+        ],
         sources=[{"anchor": "db/praktika-4#zadanie", "title": "Практика 4"}],
         trace=[
             {"tool": "get_schedule", "status": "ok", "detail_code": None},
@@ -79,8 +118,12 @@ def s3_reply():
 
 def s3_drafts(last):
     return [
-        {"kind": "lesson_plan", "current": {"group_id": "ИС-21", "body": STAGES.format(last=last)}},
-        {"kind": "assignment", "current": {"group_id": "ИС-21", "body": "Условие"}},
+        {
+            "id": "drf_1",
+            "kind": "lesson_plan",
+            "current": {"group_id": "ИС-21", "body": STAGES.format(last=last)},
+        },
+        {"id": "drf_2", "kind": "assignment", "current": {"group_id": "ИС-21", "body": "Условие"}},
     ]
 
 
@@ -89,6 +132,23 @@ def test_s3_check_sums_the_stage_durations_of_the_saved_plan():
     assert failed(rs.check_s3(s3_reply(), s3_drafts(10))) == [
         "длительности этапов плана в сумме 90 минут"
     ]
+
+
+S3_BOTH_NAMED = "в ответе названы оба черновика"
+
+
+@pytest.mark.parametrize(
+    "drafts",
+    [
+        [],
+        [{"id": "drf_2", "kind": "assignment"}],
+        [{"id": "drf_2", "kind": "assignment"}, {"id": "drf_1", "kind": "lesson_plan"}],
+        [{"id": "drf_9", "kind": "lesson_plan"}, {"id": "drf_2", "kind": "assignment"}],
+    ],
+)
+def test_s3_check_needs_both_drafts_named_in_the_reply(drafts):
+    checks = rs.check_s3({**s3_reply(), "drafts": drafts}, s3_drafts(5))
+    assert failed(checks) == [S3_BOTH_NAMED]
 
 
 # --- S4 ---------------------------------------------------------------------------------

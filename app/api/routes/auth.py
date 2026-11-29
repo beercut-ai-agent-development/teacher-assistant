@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from app.api.deps import Conn, Deps, TeacherId
 from app.api.errors import ApiError
 from app.api.schemas import CourseInfo, LoginRequest, LoginResponse, MeResponse, TeacherInfo
+from app.clock import real_now
 
 router = APIRouter()
 
@@ -52,7 +53,7 @@ def demo_login(body: LoginRequest, request: Request, deps: Deps) -> LoginRespons
     with deps.conn:
         deps.conn.execute(
             "INSERT INTO sessions (token, teacher_id, created_at) VALUES (?, ?, ?)",
-            (token, body.teacher_id, deps.clock.now().isoformat()),
+            (token, body.teacher_id, real_now().isoformat()),
         )
     return LoginResponse(token=token, teacher=profile.teacher, courses=profile.courses)
 
