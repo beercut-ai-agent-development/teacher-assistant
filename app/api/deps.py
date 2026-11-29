@@ -90,6 +90,14 @@ def get_deps(request: Request, conn: Conn) -> AgentDeps:
 _bearer = HTTPBearer(auto_error=False)
 
 
+def _expired(created_at: str) -> bool:
+    """Older than `SESSION_MAX_AGE`; a malformed or naive stamp counts as expired."""
+    try:
+        return real_now() - datetime.fromisoformat(created_at) > SESSION_MAX_AGE
+    except (TypeError, ValueError):
+        return True
+
+
 def get_teacher_id(
     conn: Conn,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -99,7 +107,7 @@ def get_teacher_id(
     row = conn.execute(
         "SELECT teacher_id, created_at FROM sessions WHERE token = ?", (credentials.credentials,)
     ).fetchone()
-    if row is None or real_now() - datetime.fromisoformat(row["created_at"]) > SESSION_MAX_AGE:
+    if row is None or _expired(row["created_at"]):
         raise ApiError(401, "unauthorized")
     return row["teacher_id"]
 

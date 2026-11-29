@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app.clock import Clock
 from app.demo.flags import get_demo_flag
 from app.sources.schedule import SourceUnavailable
-from app.sources.text import slugify, stem_tokens
+from app.sources.text import STEM_VERSION, slugify, stem_tokens
 
 _HEADING_RE = re.compile(r"^#{2,3}\s+(.*\S)\s*$")
 _TITLE_RE = re.compile(r"^#\s+")
@@ -179,6 +179,35 @@ class MaterialsStore:
             raise
         conn.execute("RELEASE upsert_document")
         return anchors
+
+    def rebuild_index_if_stale(self) -> bool:
+        """Rebuild the full-text rows when they were stemmed by another `STEM_VERSION`."""
+        row = self._conn.execute(
+            "SELECT value FROM search_index WHERE key = 'stem_version'"
+        ).fetchone()
+        if row is not None and row["value"] == STEM_VERSION:
+            return False
+        with self._conn:
+            self._conn.execute("DELETE FROM sections_fts")
+            for section in self._conn.execute(
+                "SELECT anchor, course_id, title, text FROM sections"
+            ):
+                self._conn.execute(
+                    "INSERT INTO sections_fts (anchor, course_id, title_stems, body_stems)"
+                    " VALUES (?, ?, ?, ?)",
+                    (
+                        section["anchor"],
+                        section["course_id"],
+                        " ".join(stem_tokens(section["title"])),
+                        " ".join(stem_tokens(section["text"])),
+                    ),
+                )
+            self._conn.execute(
+                "INSERT INTO search_index (key, value) VALUES ('stem_version', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (STEM_VERSION,),
+            )
+        return True
 
     def delete_document(self, *, course_id: str, slug: str) -> None:
         """Remove the document with its sections and their full-text rows; no-op if absent."""
