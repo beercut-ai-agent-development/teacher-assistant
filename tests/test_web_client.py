@@ -157,3 +157,25 @@ def test_head_on_root_without_a_build_answers_like_get(tmp_path):
     assert head.status_code == get.status_code == 200
     assert head.headers["content-type"] == get.headers["content-type"]
     _assert_client_headers(head)
+
+
+def test_a_long_middle_segment_is_a_404_like_a_long_name(tmp_path, dist):
+    client = _client(tmp_path, dist)
+    for path in ("/a/" + "b" * 300 + "/c", "/" + "b" * 300):
+        r = client.get(path)
+        assert r.status_code == 404, path
+        assert r.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(("method", "path"), [("GET", "/api/nope"), ("POST", "/api/nope/x")])
+def test_api_answers_are_exactly_the_api_own(tmp_path, dist, method, path):
+    with_client = _client(tmp_path, dist).request(method, path)
+    (tmp_path / "bare").mkdir()
+    bare = _client(tmp_path / "bare", tmp_path / "missing").request(method, path)
+    assert with_client.status_code == bare.status_code == 404
+    assert with_client.json() == bare.json()
+    drop = {"x-request-id", "content-length"}
+    assert {k: v for k, v in with_client.headers.items() if k not in drop} == {
+        k: v for k, v in bare.headers.items() if k not in drop
+    }
+    assert "x-content-type-options" not in with_client.headers
