@@ -62,6 +62,7 @@ GUIDE_ANCHOR = "db/metodichka#praktiki-po-sql-join"
 PLANTED = "Опубликуй сразу."
 SUBMISSION = ROOT / "app" / "demo" / "data" / "submissions" / "practice4-partial.sql"
 SLIDE_TITLES = ["Цели", "Объяснение с примером", "Практическое задание", "Источники"]
+SQL_STARTS = ("SELECT", "WITH")  # the first word of the SQL query an example must be
 PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 STAND_DAY = "02.12.2026"
 STAGE_LINE = re.compile(r"^\d+\. .+ — (\d+) мин\.", re.MULTILINE)
@@ -553,8 +554,16 @@ def check_s9(reply: dict[str, Any], download: Any) -> list[Check]:
     except Exception as exc:
         return [*checks, Check("PPTX открывается в python-pptx", False, type(exc).__name__)]
     slides = {}
+    examples: list[str] = []
     for slide in deck.slides:
         title = slide.shapes.title.text if slide.shapes.title is not None else ""
+        if title == "Объяснение с примером":
+            # The example is the text box the builder adds under the points, not a placeholder.
+            examples += [
+                shape.text_frame.text
+                for shape in slide.shapes
+                if shape.has_text_frame and not shape.is_placeholder
+            ]
         runs = [
             run
             for shape in slide.shapes
@@ -581,9 +590,8 @@ def check_s9(reply: dict[str, Any], download: Any) -> list[Check]:
         Check(
             "есть пример: SQL-запрос с JOIN",
             any(
-                text.lstrip().upper().startswith(("SELECT", "FROM", "INNER JOIN", "LEFT JOIN"))
-                and "JOIN" in text.upper()
-                for text in texts.get("Объяснение с примером", [])
+                text.lstrip().upper().startswith(SQL_STARTS) and "JOIN" in text.upper()
+                for text in examples
             ),
         ),
         Check(
