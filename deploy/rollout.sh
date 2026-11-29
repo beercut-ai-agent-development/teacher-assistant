@@ -13,6 +13,9 @@ DRY_RUN=0
 HOST=""
 LOCK_PID=""
 LOCK_TMP=""
+# The image's user (Dockerfile: uid and gid 10001), owner of ./data on the server.
+APP_UID=10001
+APP_GID=10001
 
 usage() {
     sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -45,23 +48,38 @@ ssh_to() {
 }
 
 # ---- Functions that run on the server (sent over ssh by `remote`) ----
+#
+# They run as root on a shared server, partly over ./data, which the app's container can
+# write: every path is quoted, built from DIR and fixed or validated names, and links planted
+# there are never followed.
 
-# The proxy network must exist; DIR must be ours (empty, absent or marked), so a wrong DIR
-# is never synced into with --delete; ./data must belong to the image's user (uid 10001).
+# The proxy network must exist; DIR must be ours (absent, empty or marked), so a wrong DIR
+# is never synced into with --delete; ./data must belong to the image's user.
 prepare_server() {
     local dir=$1 network=$2
     local marker="$dir/.teacher-assistant"
     run docker network inspect --format '{{.Name}}' "$network"
-    if [ -d "$dir" ] && [ ! -e "$marker" ] && [ -n "$(ls -A "$dir")" ]; then
-        printf 'refusing %s: not empty and without the marker %s; nothing was changed\n' \
-            "$dir" "$marker" >&2
+    if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
+        printf 'refusing %s: not a directory; nothing was changed\n' "$dir" >&2
         return 1
     fi
-    run mkdir -p "$dir/app" "$dir/web/dist" "$dir/deploy" "$dir/data"
     if [ ! -e "$marker" ]; then
-        run touch "$marker"
+        if [ -d "$dir" ] && [ -n "$(ls -A -- "$dir")" ]; then
+            printf 'refusing %s: not empty and without the marker %s; nothing was changed\n' \
+                "$dir" "$marker" >&2
+            return 1
+        fi
+        # The directory and its marker first, before anything else is made in it.
+        run mkdir -p -- "$dir"
+        run touch -- "$marker"
     fi
-    run chown -R 10001:10001 "$dir/data"
+    if [ -L "$dir/data" ]; then
+        printf 'refusing: %s is a symbolic link\n' "$dir/data" >&2
+        return 1
+    fi
+    run mkdir -p -- "$dir/app" "$dir/web/dist" "$dir/deploy" "$dir/data"
+    # -h: links inside ./data are changed themselves, never what they point to.
+    run chown -R -h -- "$APP_UID:$APP_GID" "$dir/data"
 }
 
 # Create DIR/.env from deploy/server.env.example once; an existing file is left as it is.
@@ -94,7 +112,7 @@ create_settings() {
             done <"$template" >"$tmp" &&
             mv "$tmp" "$env_file"
     }; then
-        rm -f "$tmp"
+        rm -f -- "$tmp"
         printf 'could not write %s; nothing was left behind\n' "$env_file" >&2
         return 1
     fi
@@ -102,48 +120,129 @@ create_settings() {
         "$env_file"
 }
 
-# Tag the running image :previous, build the new one, copy the database, start the new
+# Copy the database into data/backup/STAMP/app.db with SQLite's online backup, run in a
+# throw-away container of IMAGE (so the stand's own container may be stopped or restarting).
+# Without a database file there is nothing to copy.
+backup_database() {
+    local dir=$1 stamp=$2 image=$3
+    local db="$dir/data/app.db" backups="$dir/data/backup"
+    if [ ! -e "$db" ] && [ ! -L "$db" ]; then
+        printf 'no database file yet: nothing to copy\n'
+        return 0
+    fi
+    if [ -L "$db" ] || [ ! -f "$db" ]; then
+        printf 'refusing: %s is not a regular file; nothing was swapped\n' "$db" >&2
+        return 1
+    fi
+    if [ -L "$backups" ] || { [ -e "$backups" ] && [ ! -d "$backups" ]; }; then
+        printf 'refusing: %s is not a directory; nothing was swapped\n' "$backups" >&2
+        return 1
+    fi
+    run install -d -m 700 -o "$APP_UID" -g "$APP_GID" "$backups"
+    if ! run docker run --rm --network none --user "$APP_UID:$APP_GID" \
+        -v "$dir/data:/app/data" "$image" python -c 'import os, sqlite3, sys; src, out = sys.argv[1:3]; os.makedirs(out); copy = sqlite3.connect(os.path.join(out, "app.db")); sqlite3.connect(src).backup(copy); copy.close()' \
+        /app/data/app.db "/app/data/backup/$stamp"; then
+        printf 'database copy failed (Docker said why above): nothing was swapped\n' >&2
+        return 1
+    fi
+    if [ -L "$backups/$stamp" ] || [ -L "$backups/$stamp/app.db" ] ||
+        [ ! -f "$backups/$stamp/app.db" ]; then
+        printf 'database copy missing in %s: nothing was swapped\n' "$backups/$stamp" >&2
+        return 1
+    fi
+    printf 'database copied to %s\n' "$backups/$stamp/app.db"
+}
+
+# Keep the newest three copies. Only real directories whose name is exactly a stamp this
+# script writes are ever removed; anything else under data/backup is left alone.
+prune_backups() {
+    local backups="$1/data/backup" path name others=0 count=0 i=0
+    local stamps=()
+    for path in "$backups"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z; do
+        name=${path##*/}
+        case $name in
+            [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+            *) continue ;;
+        esac
+        if [ -d "$backups/$name" ] && [ ! -L "$backups/$name" ]; then
+            stamps[count]=$name
+            count=$((count + 1))
+        fi
+    done
+    for path in "$backups"/* "$backups"/.[!.]*; do
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            others=$((others + 1))
+        fi
+    done
+    others=$((others - count))
+    while [ $((count - i)) -gt 3 ]; do
+        run rm -rf -- "$backups/${stamps[i]}"
+        i=$((i + 1))
+    done
+    if [ "$others" -gt 0 ]; then
+        printf 'left alone in %s: %s entries that are not copies made by this script\n' \
+            "$backups" "$others"
+    fi
+}
+
+# Put data/backup/STAMP/app.db back as data/app.db (the app's container is stopped).
+# Links are refused, never written through.
+restore_database() {
+    local dir=$1 stamp=$2
+    local src="$dir/data/backup/$stamp/app.db" dst="$dir/data/app.db"
+    if [ -L "$dir/data/backup" ] || [ -L "$dir/data/backup/$stamp" ] || [ -L "$src" ] ||
+        [ ! -f "$src" ]; then
+        printf 'refusing to restore: %s is not a regular file\n' "$src" >&2
+        return 1
+    fi
+    if [ -L "$dst" ] || { [ -e "$dst" ] && [ ! -f "$dst" ]; }; then
+        printf 'refusing to restore: %s is not a regular file\n' "$dst" >&2
+        return 1
+    fi
+    run rm -f -- "$dst" "$dst-wal" "$dst-shm" &&
+        run install -m 644 -o "$APP_UID" -g "$APP_GID" "$src" "$dst"
+}
+
+# Tag the stand's image :previous, build the new one, copy the database, start the new
 # container and wait for its health check. If it does not become healthy: stop it, put the
 # database copy back, start :previous again and fail.
 release() {
     local dir=$1 network=$2
-    local image=teacher-assistant-app wait=120 running="" count superseded backup="" stamp old
+    local image=teacher-assistant-app wait=120 existing count superseded old_image="" new_image
+    local stamp copied="" ok=1 db_note
     local compose=(env "PROXY_NETWORK=$network" docker compose -p teacher-assistant
         --project-directory "$dir" -f "$dir/deploy/compose.server.yml")
-    running=$("${compose[@]}" ps -q app)
-    count=$(printf '%s' "$running" | grep -c . || true)
+    # Stopped and restarting containers count too: such a stand is not a first rollout.
+    existing=$("${compose[@]}" ps -a -q app)
+    count=$(printf '%s' "$existing" | grep -c . || true)
     if [ "$count" -gt 1 ]; then
         printf 'found %s app containers, expected at most one; nothing was changed\n' "$count" >&2
         return 1
     fi
     superseded=$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null || true)
-    if [ -n "$running" ]; then
-        run docker image tag "$(docker inspect --format '{{.Image}}' "$running")" "$image:previous"
+    if [ -n "$existing" ]; then
+        old_image=$(docker inspect --format '{{.Image}}' "$existing")
+        run docker image tag "$old_image" "$image:previous"
     fi
 
     if ! run nice -n 19 "${compose[@]}" build app; then
-        printf 'build failed: the running container is unchanged\n' >&2
+        printf 'build failed: the stand is unchanged\n' >&2
         return 1
     fi
+    new_image=$(docker image inspect --format '{{.Id}}' "$image:latest")
 
-    if [ -n "$running" ]; then
-        # An online SQLite backup taken by the running container (consistent with its WAL).
-        stamp=$(date -u +%Y%m%dT%H%M%SZ)
-        backup="$dir/data/backup/$stamp"
-        if ! run docker exec "$running" python -c 'import os, sqlite3, sys; src, out = sys.argv[1:3]; ok = os.path.exists(src); ok and os.makedirs(out, exist_ok=True); ok and sqlite3.connect(src).backup(sqlite3.connect(os.path.join(out, "app.db")))' /app/data/app.db "/app/data/backup/$stamp"; then
-            printf 'database copy failed: the running container is unchanged\n' >&2
-            return 1
-        fi
-        for old in $(ls -1d "$dir"/data/backup/*/ 2>/dev/null | sort -r | tail -n +4); do
-            run rm -rf "$old"
-        done
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    backup_database "$dir" "$stamp" "${old_image:-$new_image}" || return 1
+    if [ -f "$dir/data/backup/$stamp/app.db" ]; then
+        copied=$stamp
     fi
+    prune_backups "$dir"
 
     if run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app; then
         printf 'the new container is healthy\n'
         if [ -n "$superseded" ] &&
-            [ "$superseded" != "$(docker image inspect --format '{{.Id}}' "$image:previous")" ] &&
-            [ "$superseded" != "$(docker image inspect --format '{{.Id}}' "$image:latest")" ]; then
+            [ "$superseded" != "$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null)" ] &&
+            [ "$superseded" != "$new_image" ]; then
             run docker rmi "$superseded" || true
         fi
         return 0
@@ -151,22 +250,32 @@ release() {
 
     printf 'the new container did not become healthy within %s s\n' "$wait" >&2
     run "${compose[@]}" logs --no-color --tail 40 app >&2 || true
-    if [ -z "$running" ]; then
+    if [ -z "$existing" ]; then
         printf 'first rollout: there is no previous image to go back to\n' >&2
         return 1
     fi
-    run "${compose[@]}" stop app || true
-    if [ -f "$backup/app.db" ]; then
-        run rm -f "$dir/data/app.db-wal" "$dir/data/app.db-shm" || true
-        run cp "$backup/app.db" "$dir/data/app.db" || printf 'could not restore the database\n' >&2
-        run chown 10001:10001 "$dir/data/app.db" || true
-    fi
-    run docker image tag "$image:previous" "$image:latest" || true
-    if run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app; then
-        printf 'ROLLED BACK: the previous image is serving again (database from %s)\n' \
-            "${backup:-nowhere: there was none}" >&2
+    if ! run "${compose[@]}" stop app; then
+        ok=0
+        db_note="the database was not restored: the new container could not be stopped"
+    elif [ -z "$copied" ]; then
+        db_note="the database was not touched (there was no copy)"
+    elif restore_database "$dir" "$copied"; then
+        db_note="the database was restored from $dir/data/backup/$copied/app.db"
     else
-        printf 'ROLLBACK FAILED: the previous image is not healthy either\n' >&2
+        ok=0
+        db_note="the database could NOT be restored from $dir/data/backup/$copied/app.db"
+    fi
+    run docker image tag "$image:previous" "$image:latest" || ok=0
+    run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app || ok=0
+    # The failed new image, by its id: never a prune, never the image now serving.
+    if [ "$new_image" != "$old_image" ] &&
+        [ "$new_image" != "$(docker image inspect --format '{{.Id}}' "$image:latest" 2>/dev/null)" ]; then
+        run docker rmi "$new_image" || true
+    fi
+    if [ "$ok" = 1 ]; then
+        printf 'ROLLED BACK: the previous image is serving again; %s\n' "$db_note" >&2
+    else
+        printf 'ROLLBACK FAILED: check the stand by hand; %s\n' "$db_note" >&2
     fi
     return 1
 }
@@ -177,12 +286,16 @@ remote() {
     printf ' %q' "$@"
     printf '\n'
     if [ "$DRY_RUN" = 1 ]; then
-        declare -f "$1" | sed 's/^/    | /'
+        case $1 in
+            release) declare -f backup_database prune_backups restore_database release ;;
+            *) declare -f "$1" ;;
+        esac | sed 's/^/    | /'
         return 0
     fi
     {
-        printf 'set -euo pipefail\nDRY_RUN=0\n'
-        declare -f run prepare_server create_settings release
+        printf 'set -euo pipefail\nDRY_RUN=0\nAPP_UID=%s\nAPP_GID=%s\n' "$APP_UID" "$APP_GID"
+        declare -f run prepare_server create_settings backup_database prune_backups \
+            restore_database release
         printf '%q ' "$@"
         printf '\n'
     } | ssh_to "$HOST" bash -s
@@ -200,8 +313,13 @@ hold_lock() {
     LOCK_TMP=$(mktemp -d "${TMPDIR:-/tmp}/rollout.XXXXXX")
     mkfifo "$LOCK_TMP/in"
     trap release_lock EXIT
-    # The remote side keeps the lock until its stdin (this fifo) closes or the link drops.
-    ssh_to "$HOST" "exec 9>>$lock && flock -n 9 && echo locked && exec cat >/dev/null" \
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # The remote side keeps the lock until its stdin (this fifo) closes or the link drops;
+    # keep-alives notice a dead link within a minute.
+    ssh_to -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$HOST" \
+        "exec 9>>$lock && { flock -n 9 || { echo 'flock: $lock is held by another rollout' >&2; exit 1; }; } && echo locked && exec cat >/dev/null" \
         <"$LOCK_TMP/in" >"$LOCK_TMP/out" 2>&1 &
     LOCK_PID=$!
     exec 8>"$LOCK_TMP/in"
@@ -209,22 +327,27 @@ hold_lock() {
         if grep -qx locked "$LOCK_TMP/out"; then
             return 0
         fi
-        kill -0 "$LOCK_PID" 2>/dev/null ||
-            die "could not take $dir/.rollout.lock: another rollout is running, or ssh failed"
+        if ! kill -0 "$LOCK_PID" 2>/dev/null; then
+            sed 's/^/    /' "$LOCK_TMP/out" >&2
+            die "could not take $dir/.rollout.lock (the reason is above)"
+        fi
         sleep 0.2
         tries=$((tries + 1))
     done
+    sed 's/^/    /' "$LOCK_TMP/out" >&2
     die "timed out taking $dir/.rollout.lock"
 }
 
+# Close the lock session (the remote side frees the lock) and remove the local fifo.
 release_lock() {
     if [ -n "$LOCK_PID" ]; then
         exec 8>&-
+        kill "$LOCK_PID" 2>/dev/null || true
         wait "$LOCK_PID" 2>/dev/null || true
         LOCK_PID=""
     fi
     if [ -n "$LOCK_TMP" ]; then
-        rm -rf "$LOCK_TMP"
+        rm -rf -- "$LOCK_TMP"
         LOCK_TMP=""
     fi
 }
