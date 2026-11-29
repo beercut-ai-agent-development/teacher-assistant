@@ -25,6 +25,7 @@ from app.demo.flags import set_demo_flag
 from app.demo.seed import DATA_DIR, set_pdf_conflict
 from app.drafts import DraftKind
 from app.llm.client import LLMError, ScriptedLLM
+from app.sources.materials import MaterialsStore
 from app.sources.schedule import SourceUnavailable
 from app.submissions import SubmissionNotFound
 from tests.helpers import ask, lesson_fields, make_agent, plan, said
@@ -1626,7 +1627,7 @@ def replace_practice(deps, markdown):
         course_id="db",
         slug="praktika-4",
         title="Практика 4. Соединения таблиц (JOIN)",
-        kind="practice",
+        kind="практика",
         markdown=markdown,
     )
 
@@ -2175,6 +2176,41 @@ def test_slides_resumed_by_the_choice_quote_the_chosen_format(deps, pdf_conflict
     assert practice[-1] == "Сдайте практику 4 одним PDF-файлом practice4.pdf."
     assert not any("practice4.sql" in line for slide in deck.slides for line in slide_texts(slide))
     assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+
+
+PLANTED_JOIN = "-- SQL\nSELECT o.id FROM orders AS o JOIN customers AS c ON c.id = o.customer_id;"
+
+
+def test_the_example_lookup_never_brings_back_a_rejected_section(deps, pdf_conflict):  # T10 fix 1
+    # The rejected SQL format section holds a topical block; the context has no code at all.
+    markdown = (DATA_DIR / "courses/db/praktika-4.md").read_text(encoding="utf-8")
+    planted = markdown.replace(
+        "в конце того же файла.\n", f"в конце того же файла.\n\n```sql\n{PLANTED_JOIN}\n```\n"
+    )
+    assert planted != markdown
+    MaterialsStore(deps.conn, deps.clock).upsert_document(
+        course_id="db",
+        slug="praktika-4",
+        title="Практика 4. Соединения таблиц (JOIN)",
+        kind="практика",
+        markdown=planted,
+    )
+    agent, _ = make_agent(
+        [
+            plan(schedule="next", search="JOIN практика задание", group="ИС-21", make=["slides"]),
+            points_reply(),
+        ]
+    )
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, "Сделай слайды по JOIN для ИС-21")
+    reply = ask(agent, deps, cid, "второе")
+    _, deck = deck_of(deps, reply)
+    (example,) = [s for s in deck.slides[2].shapes if s.has_text_frame and not s.is_placeholder]
+    code = example.text_frame.text
+    assert "JOIN" in code and code != PLANTED_JOIN
+    assert code in deps.materials.get_section("db/lekciya-4#inner-join").text
+    assert SQL_FORMAT not in [s.anchor for s in reply.sources]
+    assert "db/lekciya-4#inner-join" in [s.anchor for s in reply.sources]
 
 
 def test_a_choice_holds_only_for_its_pair(deps, pdf_conflict):  # E3

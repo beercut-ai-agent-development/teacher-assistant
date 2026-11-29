@@ -107,6 +107,12 @@ def test_s9_check_reads_the_example_box():
     assert failed(_deck(example="-- JOIN\nSELECT 1;")) == [EXAMPLE_CHECK]
 
 
+def test_s9_check_skips_leading_sql_comments():
+    example = "-- Заказы с именем клиента\n  -- INNER JOIN\nSELECT *\nFROM a JOIN b ON a.id = b.id;"
+    assert failed(_deck(example=example)) == []
+    assert failed(_deck(example="-- SELECT\nGROUP BY JOIN")) == [EXAMPLE_CHECK]
+
+
 # --- S1 ---------------------------------------------------------------------------------
 
 TODAY = (

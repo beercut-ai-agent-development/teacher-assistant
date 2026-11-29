@@ -13,6 +13,7 @@ from pydantic import BaseModel, field_validator
 
 from app.export.pptx import BULLET_CHARS, PresentationPlan
 from app.sources.materials import Section, SectionHit
+from app.sources.text import stem_tokens
 
 STAGE_TITLES = (
     "Организационный момент и цели",
@@ -291,10 +292,24 @@ def topic_words(*texts: str) -> list[str]:
 
 
 def _topical_code(sections: Sequence[Section], words: Sequence[str]) -> tuple[Section, str] | None:
-    """The first section and code block, in order, whose code contains one of the words."""
+    """The code block, with its section, whose code holds the most distinct words as whole
+    words (case aside); a tie keeps the first in order; None when no block holds one."""
+    patterns = [re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.IGNORECASE) for word in words]
+    best: tuple[Section, str] | None = None
+    most = 0
     for section in sections:
         for block in _CODE_BLOCK.finditer(section.text):
-            if any(word in block[1].lower() for word in words):
+            count = sum(1 for pattern in patterns if pattern.search(block[1]))
+            if count > most:
+                best, most = (section, block[1]), count
+    return best
+
+
+def _titled_code(sections: Sequence[Section], stems: set[str]) -> tuple[Section, str] | None:
+    """The first code block of the first section whose title shares a stem with `stems`."""
+    for section in sections:
+        if stems & set(stem_tokens(section.section_title)):
+            if block := _CODE_BLOCK.search(section.text):
                 return section, block[1]
     return None
 
@@ -317,9 +332,11 @@ def slides_plan(
     point left, falls back to the next rule, so no slide is ever empty. `format_override` is the
     format section the teacher chose over the base one (D5).
 
-    The example is the first code block of the context whose code names a word of the topic or
-    of the plan's `search`; without one, the first such block among the sections `lookup` finds
-    for those words; without one, the first code block of the context; else none.
+    The example is the code block of the context whose code holds the most words of the topic
+    and of the plan's `search` as whole words (a tie: the first); without one, the same among
+    the sections `lookup` finds for those words (no words, no lookup); without one, the first
+    block of a section whose title shares a stem with those words, in the context, then among
+    the looked-up sections; without one, the first code block of the context; else none.
     """
     title = _bullet(topic) or DEFAULT_TOPIC
     quoted: list[Section] = []
@@ -334,9 +351,13 @@ def slides_plan(
     else:
         goals = [_bullet(f"Тема занятия: {title}")]
     words = topic_words(topic, search)
+    stems = set(stem_tokens(" ".join(words)))
     found = _topical_code(context, words)
-    if found is None and lookup is not None:
-        found = _topical_code([_as_section(s) for s in lookup(" ".join(words))], words)
+    looked_up: list[Section] = []
+    if found is None and lookup is not None and words:
+        looked_up = [_as_section(s) for s in lookup(" ".join(words))]
+        found = _topical_code(looked_up, words)
+    found = found or _titled_code(context, stems) or _titled_code(looked_up, stems)
     if found is None:
         found = next(
             ((s, m[1]) for s in context if (m := _CODE_BLOCK.search(s.text)) is not None), None
