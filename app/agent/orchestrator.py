@@ -10,9 +10,10 @@ from app.agent import render
 from app.agent.deps import AgentDeps
 from app.agent.intents import detect_confirmation, is_explicit_confirmation
 from app.agent.reply import AgentReply, TraceStep, append_step
-from app.agent.tools import AUDIT_STATUS, ToolRegistry
+from app.agent.tools import AUDIT_STATUS, ToolRegistry, ToolResult
 from app.agent.turn import TurnRunner
 from app.clock import TZ
+from app.export.pptx import TemplateName
 from app.ids import new_id
 from app.llm.client import LLMClient
 from app.publication import PreviewStatus, Publication, PublicationError, PublicationPreview
@@ -83,7 +84,16 @@ class Agent:
         conversation_id: str,
         text: str,
         request_id: str,
+        presentation_template: TemplateName = "sage",
+        submission_id: str | None = None,
     ) -> AgentReply:
+        """One turn; `submission_id` attaches a work to review.
+
+        Another teacher's work raises `SubmissionNotFound` before anything is stored, exactly
+        like a missing one.
+        """
+        if submission_id is not None:
+            deps.submissions.get(submission_id=submission_id, teacher_id=teacher_id)
         started = self._timer()
         trace_id = new_id("trc")
         deps.conversations.append(conversation_id, "user", text)
@@ -105,8 +115,14 @@ class Agent:
                 deps, teacher_id, reply, state.get("last_preview_id")
             )
         if answered_without_model:
-            # Like any new turn, this one withdraws a clarifying question that was pending.
-            deps.conversations.update_state(conversation_id, pending_plan=None)
+            # Like any new turn, this one withdraws a clarifying question that was pending. A
+            # pending review stays, and a work attached here waits for its review.
+            kept = (
+                {}
+                if submission_id is None
+                else {"pending_submission_id": submission_id, "pending_submission_tries": None}
+            )
+            deps.conversations.update_state(conversation_id, pending_plan=None, **kept)
         else:
             # A fresh runner per turn: it counts this turn's model requests.
             runner = TurnRunner(
@@ -117,7 +133,13 @@ class Agent:
                 timer=self._timer,
             )
             new_preview_id = runner.run(
-                deps=deps, teacher_id=teacher_id, reply=reply, text=text, started=started
+                deps=deps,
+                teacher_id=teacher_id,
+                reply=reply,
+                text=text,
+                started=started,
+                presentation_template=presentation_template,
+                submission_id=submission_id,
             )
             llm_calls = runner.llm_calls
             self._finish_turn(deps, teacher_id, reply, new_preview_id)
@@ -225,6 +247,9 @@ class Agent:
                     f"(версия {exc.details.get('current_version')}) и запросите публикацию "
                     "заново."
                 )
+            elif exc.code == "deadline_in_past":
+                problem = render.tool_problem(ToolResult(status="invalid", detail_code=exc.code))
+                reply.text = f"Ничего не опубликовано. {problem}"
             else:
                 reply.text = f"Ничего не опубликовано: публикация невозможна ({exc.code})."
             return "invalid", exc.code

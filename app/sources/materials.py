@@ -10,11 +10,13 @@ from pydantic import BaseModel
 from app.clock import Clock
 from app.demo.flags import get_demo_flag
 from app.sources.schedule import SourceUnavailable
-from app.sources.text import slugify, stem_tokens
+from app.sources.text import STEM_VERSION, slugify, stem_tokens
 
 _HEADING_RE = re.compile(r"^#{2,3}\s+(.*\S)\s*$")
 _TITLE_RE = re.compile(r"^#\s+")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+SEARCH_MAX_LIMIT = 50
+SEARCH_MAX_STEMS = 20
 _INTRO_SLUG = "intro"
 _SECTION_SLUG = "section"  # for a heading with no letters or digits
 
@@ -55,6 +57,14 @@ class SectionHit(BaseModel):
         return SourceRef(anchor=self.anchor, title=_source_title(self))
 
 
+class Document(BaseModel):
+    course_id: str
+    slug: str
+    title: str
+    kind: str
+    markdown: str
+
+
 class DocumentInfo(BaseModel):
     course_id: str
     slug: str
@@ -74,12 +84,16 @@ def _split_sections(markdown: str, document_title: str) -> list[_ParsedSection]:
     """Split Markdown into sections at `##`/`###` headings outside fenced code blocks."""
     intro: list[str] = []
     sections: list[tuple[str, list[str]]] = []
-    in_fence = False
+    # The open fence: only a fence of the same character, as long or longer, closes it.
+    fence: str | None = None
     seen_title = False
     for line in markdown.splitlines():
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
-        elif not in_fence:
+        marker = _FENCE_RE.match(line)
+        if marker and fence is None:
+            fence = marker.group(1)
+        elif marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence):
+            fence = None
+        elif fence is None:
             if not seen_title and _TITLE_RE.match(line):
                 seen_title = True
                 continue
@@ -166,6 +180,74 @@ class MaterialsStore:
         conn.execute("RELEASE upsert_document")
         return anchors
 
+    def rebuild_index_if_stale(self) -> bool:
+        """Rebuild the full-text rows when they were stemmed by another `STEM_VERSION`."""
+        row = self._conn.execute(
+            "SELECT value FROM search_index WHERE key = 'stem_version'"
+        ).fetchone()
+        if row is not None and row["value"] == STEM_VERSION:
+            return False
+        with self._conn:
+            self._conn.execute("DELETE FROM sections_fts")
+            for section in self._conn.execute(
+                "SELECT anchor, course_id, title, text FROM sections"
+            ):
+                self._conn.execute(
+                    "INSERT INTO sections_fts (anchor, course_id, title_stems, body_stems)"
+                    " VALUES (?, ?, ?, ?)",
+                    (
+                        section["anchor"],
+                        section["course_id"],
+                        " ".join(stem_tokens(section["title"])),
+                        " ".join(stem_tokens(section["text"])),
+                    ),
+                )
+            self._conn.execute(
+                "INSERT INTO search_index (key, value) VALUES ('stem_version', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (STEM_VERSION,),
+            )
+        return True
+
+    def delete_document(self, *, course_id: str, slug: str) -> None:
+        """Remove the document with its sections and their full-text rows; no-op if absent."""
+        conn = self._conn
+        conn.execute("SAVEPOINT delete_document")
+        try:
+            conn.execute(
+                "DELETE FROM sections_fts WHERE anchor IN"
+                " (SELECT anchor FROM sections WHERE course_id = ? AND document_slug = ?)",
+                (course_id, slug),
+            )
+            conn.execute(
+                "DELETE FROM sections WHERE course_id = ? AND document_slug = ?", (course_id, slug)
+            )
+            conn.execute(
+                "DELETE FROM documents WHERE course_id = ? AND slug = ?", (course_id, slug)
+            )
+        except BaseException:
+            conn.execute("ROLLBACK TO delete_document")
+            conn.execute("RELEASE delete_document")
+            raise
+        conn.execute("RELEASE delete_document")
+
+    def put_document(
+        self, *, course_id: str, slug: str, title: str, kind: str, markdown: str
+    ) -> list[str]:
+        """Create or replace the document in its own committed transaction."""
+        with self._conn:
+            return self.upsert_document(
+                course_id=course_id, slug=slug, title=title, kind=kind, markdown=markdown
+            )
+
+    def get_document(self, course_id: str, slug: str) -> Document | None:
+        row = self._conn.execute(
+            "SELECT course_id, slug, title, kind, markdown FROM documents"
+            " WHERE course_id = ? AND slug = ?",
+            (course_id, slug),
+        ).fetchone()
+        return Document(**dict(row)) if row else None
+
     def get_markdown(self, course_id: str, slug: str) -> str | None:
         row = self._conn.execute(
             "SELECT markdown FROM documents WHERE course_id = ? AND slug = ?", (course_id, slug)
@@ -183,8 +265,9 @@ class MaterialsStore:
         return [DocumentInfo(**dict(row)) for row in rows]
 
     def search(self, *, course_ids: list[str], query: str, limit: int = 5) -> list[SectionHit]:
-        self._require_available()
-        stems = list(dict.fromkeys(stem_tokens(query)))
+        self.require_available()
+        stems = list(dict.fromkeys(stem_tokens(query)))[:SEARCH_MAX_STEMS]
+        limit = min(max(limit, 1), SEARCH_MAX_LIMIT)
         if not stems or not course_ids:
             return []
         # Stems contain only [0-9a-zа-я], and each is quoted, so no FTS syntax can leak in.
@@ -203,7 +286,7 @@ class MaterialsStore:
         return [SectionHit(**dict(row)) for row in rows]
 
     def get_section(self, anchor: str) -> Section | None:
-        self._require_available()
+        self.require_available()
         row = self._conn.execute(
             "SELECT s.anchor, s.course_id, s.document_slug, d.title AS document_title,"
             " s.title AS section_title, s.text FROM sections AS s"
@@ -215,7 +298,7 @@ class MaterialsStore:
 
     def document_sections(self, course_id: str, slug: str) -> list[Section]:
         """Sections of one document in document order; `[]` for an unknown document."""
-        self._require_available()
+        self.require_available()
         rows = self._conn.execute(
             "SELECT s.anchor, s.course_id, s.document_slug, d.title AS document_title,"
             " s.title AS section_title, s.text FROM sections AS s"
@@ -225,6 +308,7 @@ class MaterialsStore:
         ).fetchall()
         return [Section(**dict(row)) for row in rows]
 
-    def _require_available(self) -> None:
+    def require_available(self) -> None:
+        """Raise `SourceUnavailable` while the demo outage switch of the materials is on."""
         if get_demo_flag(self._conn, "materials_down"):
             raise SourceUnavailable("materials")

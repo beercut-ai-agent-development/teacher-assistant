@@ -11,7 +11,9 @@ from typing import Any
 
 from pydantic import BaseModel, field_validator
 
+from app.export.pptx import BULLET_CHARS, PresentationPlan
 from app.sources.materials import Section, SectionHit
+from app.sources.text import stem_tokens
 
 STAGE_TITLES = (
     "Организационный момент и цели",
@@ -146,19 +148,29 @@ def base_document(
     return []
 
 
-def find_requirements(
-    hits: Sequence[SectionHit | Section], base_sections: Sequence[Section]
-) -> Requirements:
+def _by_role(sections: Sequence[Section]) -> dict[str, Section]:
+    """The first section of each role, in document order."""
     by_role: dict[str, Section] = {}
-    for section in base_sections:
+    for section in sections:
         role = _role(section.section_title)
         if role is not None:
             by_role.setdefault(role, section)
+    return by_role
+
+
+def find_requirements(
+    hits: Sequence[SectionHit | Section],
+    base_sections: Sequence[Section],
+    *,
+    format_override: Section | None = None,
+) -> Requirements:
+    """`format_override` is the format section the teacher chose over the base one (D5)."""
+    by_role = _by_role(base_sections)
     if "task" in by_role:
         return Requirements(
             document_title=base_sections[0].document_title,
             task=by_role["task"],
-            format=by_role.get("format"),
+            format=format_override or by_role.get("format"),
             criteria=by_role.get("criteria"),
             fallback=None,
         )
@@ -219,6 +231,245 @@ def context_sections(
         context.append(section)
         total += len(section.text)
     return context
+
+
+_LIST_MARKER = re.compile(r"^(?:[-*•]|\d+[.)])(?:\s+|$)")
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_FIRST_SENTENCE = re.compile(r"^.+?[.!?…](?=\s|$)", re.DOTALL)
+_CODE_BLOCK = re.compile(r"^```[^\n]*\n(.*?)\n```", re.MULTILINE | re.DOTALL)
+NO_TASK = "В материалах курса не найдено практическое задание. Добавьте его вручную."
+DEFAULT_TOPIC = "Презентация"
+
+
+def shorten(text: str, limit: int = BULLET_CHARS) -> str:
+    """`text` cut at the last word boundary within `limit` characters with «…» added; a text
+    without a space there is cut hard. The result is at most `limit` characters."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if " " in cut:
+        cut = cut[: cut.rfind(" ")].rstrip()
+    return f"{cut}…"
+
+
+def _bullet(text: str) -> str:
+    """One slide line: list marker and inline code marks removed, cut if too long; may be ""."""
+    return shorten(_INLINE_CODE.sub(r"\1", _LIST_MARKER.sub("", text.strip())).strip())
+
+
+def _lines(text: str) -> list[str]:
+    """The non-blank slide lines of a section text."""
+    return [line for line in map(_bullet, text.splitlines()) if line]
+
+
+def _items(text: str) -> list[str]:
+    """The slide lines of a section text; a list item keeps the mark «- », so the deck can show
+    the items under a line ending with «:» as second-level bullets."""
+    lines = []
+    for raw in text.splitlines():
+        if not _LIST_MARKER.match(raw.strip()):
+            line = _bullet(raw)
+        elif line := shorten(_bullet(raw), BULLET_CHARS - 2):
+            line = f"- {line}"
+        if line:
+            lines.append(line)
+    return lines
+
+
+def first_sentence(text: str) -> str:
+    """The first sentence as one line, list marker and inline code marks removed."""
+    text = " ".join(text.split())
+    found = _FIRST_SENTENCE.match(text)
+    return _bullet(found[0] if found else text)
+
+
+_WORD = re.compile(r"\w{3,}")
+
+
+def topic_words(*texts: str) -> list[str]:
+    """The words of three letters or more of the texts, lower-cased, each once, in order."""
+    return list(dict.fromkeys(w.lower() for text in texts for w in _WORD.findall(text)))
+
+
+def _topical_code(sections: Sequence[Section], words: Sequence[str]) -> tuple[Section, str] | None:
+    """The code block, with its section, whose code holds the most distinct words as whole
+    words (case aside); a tie keeps the first in order; None when no block holds one."""
+    patterns = [re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.IGNORECASE) for word in words]
+    best: tuple[Section, str] | None = None
+    most = 0
+    for section in sections:
+        for block in _CODE_BLOCK.finditer(section.text):
+            count = sum(1 for pattern in patterns if pattern.search(block[1]))
+            if count > most:
+                best, most = (section, block[1]), count
+    return best
+
+
+def _titled_code(sections: Sequence[Section], stems: set[str]) -> tuple[Section, str] | None:
+    """The first code block of the first section whose title shares a stem with `stems`."""
+    for section in sections:
+        if stems & set(stem_tokens(section.section_title)):
+            if block := _CODE_BLOCK.search(section.text):
+                return section, block[1]
+    return None
+
+
+def slides_plan(
+    *,
+    topic: str,
+    course_title: str,
+    group: str | None,
+    base_sections: Sequence[Section],
+    context: Sequence[Section],
+    points: Sequence[str],
+    format_override: Section | None = None,
+    search: str = "",
+    lookup: Callable[[str], Sequence[Section | SectionHit]] | None = None,
+) -> tuple[PresentationPlan, list[Section]]:
+    """The deck and the sections quoted on it, in slide order and each once.
+
+    Everything is quoted from the materials except the model's points; an empty section, or no
+    point left, falls back to the next rule, so no slide is ever empty. `format_override` is the
+    format section the teacher chose over the base one (D5).
+
+    The example is the code block of the context whose code holds the most words of the topic
+    and of the plan's `search` as whole words (a tie: the first); without one, the same among
+    the sections `lookup` finds for those words (no words, no lookup); without one, the first
+    block of a section whose title shares a stem with those words, in the context, then among
+    the looked-up sections; without one, the first code block of the context; else none.
+    """
+    title = _bullet(topic) or DEFAULT_TOPIC
+    quoted: list[Section] = []
+    goals_section = next((s for s in base_sections if "цел" in s.section_title.lower()), None)
+    intro = base_sections[0] if base_sections else (context[0] if context else None)
+    goals = _lines(goals_section.text) if goals_section is not None else []
+    if goals:
+        quoted.append(goals_section)
+    elif intro is not None and (first := first_sentence(intro.text)):
+        goals = [first]
+        quoted.append(intro)
+    else:
+        goals = [_bullet(f"Тема занятия: {title}")]
+    words = topic_words(topic, search)
+    stems = set(stem_tokens(" ".join(words)))
+    found = _topical_code(context, words)
+    looked_up: list[Section] = []
+    if found is None and lookup is not None and words:
+        looked_up = [_as_section(s) for s in lookup(" ".join(words))]
+        found = _topical_code(looked_up, words)
+    found = found or _titled_code(context, stems) or _titled_code(looked_up, stems)
+    if found is None:
+        found = next(
+            ((s, m[1]) for s in context if (m := _CODE_BLOCK.search(s.text)) is not None), None
+        )
+    example: str | None = None
+    if found is not None:
+        section, example = found
+        quoted.append(section)
+    by_role = _by_role(base_sections)
+    if format_override is not None:
+        by_role["format"] = format_override
+    practice = _items(by_role["task"].text) if "task" in by_role else []
+    if practice:
+        quoted.append(by_role["task"])
+    else:
+        practice = [NO_TASK]
+    if "format" in by_role and (first := first_sentence(by_role["format"].text)):
+        practice.append(first)
+        quoted.append(by_role["format"])
+    deck = PresentationPlan(
+        title=title,
+        subtitle=_bullet(", ".join(filter(None, [course_title, group and f"группа {group}"])))
+        or title,
+        goals=goals,
+        explanation=list(points) or [_bullet(f"Тема занятия: {title}")],
+        example=example,
+        practice=practice,
+    )
+    unique = list({section.anchor: section for section in quoted}.values())
+    return deck, unique
+
+
+# Submission file formats named in a section (D5); a bare «SQL» is the course's subject, not a
+# file, so SQL counts only as «SQL-файл» or «.sql».
+_FORMAT_MARKERS = (
+    ("sql", re.compile(r"(?<!\w)sql-файл|\.sql(?!\w)", re.IGNORECASE)),
+    ("pdf", re.compile(r"(?<!\w)pdf(?!\w)", re.IGNORECASE)),
+    ("csv", re.compile(r"(?<!\w)csv(?!\w)", re.IGNORECASE)),
+    ("docx", re.compile(r"(?<!\w)docx(?!\w)", re.IGNORECASE)),
+    ("zip", re.compile(r"(?<!\w)zip(?!\w)", re.IGNORECASE)),
+)
+FORMAT_NAMES = frozenset(name for name, _ in _FORMAT_MARKERS)
+
+
+def submission_formats(text: str) -> set[str]:
+    """The file formats `text` names: sql, pdf, csv, docx, zip."""
+    return {name for name, marker in _FORMAT_MARKERS if marker.search(text)}
+
+
+# A word about handing a work in, at the start of a word: «сдача», «присылайте», «загрузите»,
+# «отправьте», «принимаются», «оформляется». «Формат» alone is not one: a lecture's slides «в
+# формате PDF» are no submission. The limit: «Файл должен быть в формате PDF» is not seen either.
+_SUBMISSION_CUE = re.compile(
+    r"(?<!\w)(?:сда|присла|присыла|загруз|загруж|отправ|принима|оформл)", re.IGNORECASE
+)
+# Sentences end with «.», «!», «?» or «…» before a space, or at a line break; «practice4.sql»
+# stays whole.
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?…])\s+|\n+")
+# A numbered work: «практика 4», «практике 4», «тема 3», «лабораторная 2», «задание 1».
+_WORK_REFERENCE = re.compile(
+    r"(?<!\w)(практик|тем|лабораторн|задани)\w*\s+(\d+)(?!\d)", re.IGNORECASE
+)
+
+
+def names_submission_format(section: Section | SectionHit) -> bool:
+    """Whether the section names a file format and speaks about submission: its title has a
+    submission word («Формат сдачи»), or so does a sentence that names the format."""
+    if not submission_formats(section.text):
+        return False
+    if _SUBMISSION_CUE.search(section.section_title):
+        return True
+    return any(
+        _SUBMISSION_CUE.search(sentence) and submission_formats(sentence)
+        for sentence in _SENTENCE_BREAK.split(section.text)
+    )
+
+
+def _works(section: Section | SectionHit) -> set[tuple[str, str]]:
+    """The numbered works the document title, the section title and its first sentence name."""
+    parts = (section.document_title, section.section_title, first_sentence(section.text))
+    return {
+        (noun.lower(), number) for part in parts for noun, number in _WORK_REFERENCE.findall(part)
+    }
+
+
+def _same_work(first: Section | SectionHit, second: Section | SectionHit) -> bool:
+    """False only when both sections name numbered works and share none."""
+    first_works, second_works = _works(first), _works(second)
+    return not (first_works and second_works) or bool(first_works & second_works)
+
+
+def format_conflict(
+    sections: Sequence[Section | SectionHit],
+) -> tuple[Section | SectionHit, Section | SectionHit] | None:
+    """The first pair, in the given order, of sections of one course that speak about
+    submission, name different file formats and can be about the same work; None when the
+    materials agree."""
+    named = [
+        (section, submission_formats(section.text))
+        for section in sections
+        if names_submission_format(section)
+    ]
+    for index, (first, first_formats) in enumerate(named):
+        for second, second_formats in named[index + 1 :]:
+            if (
+                first.anchor != second.anchor
+                and first.course_id == second.course_id
+                and first_formats != second_formats
+                and _same_work(first, second)
+            ):
+                return first, second
+    return None
 
 
 class LineEdit(BaseModel):

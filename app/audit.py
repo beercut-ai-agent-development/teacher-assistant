@@ -3,13 +3,14 @@
 import re
 import sqlite3
 from datetime import datetime
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel
 
 from app.clock import Clock
 
 AuditStatus = Literal["ok", "error", "denied", "rejected", "unavailable"]
+_STATUSES = frozenset(get_args(AuditStatus))
 
 _DETAIL_CODE_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 _IDENT_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
@@ -49,6 +50,10 @@ class AuditLog:
         _check("request_id", request_id, _IDENT_RE)
         _check("trace_id", trace_id, _IDENT_RE)
         _check("tool", tool, _IDENT_RE)
+        if teacher_id is not None:
+            _check("teacher_id", teacher_id, _IDENT_RE)
+        if status not in _STATUSES:
+            raise ValueError("invalid audit status")
         if detail_code is not None:
             _check("detail_code", detail_code, _DETAIL_CODE_RE)
         # `with conn` commits on success and rolls back on failure: no transaction is left open.
@@ -70,6 +75,6 @@ class AuditLog:
 
     def list(self, limit: int = 100) -> list[AuditRecord]:
         rows = self._conn.execute(
-            "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (max(limit, 1),)
         ).fetchall()
         return [AuditRecord(**dict(row)) for row in rows]

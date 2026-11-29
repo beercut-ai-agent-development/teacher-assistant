@@ -151,7 +151,41 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail_code TEXT
 );
 
+-- Version of the stemming the full-text index was built with (`stem_version`).
+CREATE TABLE IF NOT EXISTS search_index (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS demo_flags (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Student works uploaded by a teacher. Kept as text; never sent to the model outside `<data>`.
+CREATE TABLE IF NOT EXISTS submissions (
+    id         TEXT PRIMARY KEY,
+    teacher_id TEXT NOT NULL REFERENCES teachers(id),
+    name       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- Files generated for a teacher (slides), downloaded through `GET /api/files/{id}`.
+CREATE TABLE IF NOT EXISTS files (
+    id         TEXT PRIMARY KEY,
+    teacher_id TEXT NOT NULL REFERENCES teachers(id),
+    course_id  TEXT NOT NULL REFERENCES courses(id),
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    content    BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- A feedback draft never reaches the publication journal, whatever code path tries.
+CREATE TRIGGER IF NOT EXISTS feedback_cannot_be_published
+BEFORE INSERT ON publications
+WHEN EXISTS (SELECT 1 FROM drafts WHERE id = NEW.draft_id AND kind = 'feedback')
+BEGIN
+    SELECT RAISE(ABORT, 'feedback is not publishable');
+END;

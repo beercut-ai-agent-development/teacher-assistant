@@ -6,7 +6,7 @@ from fastapi import APIRouter
 
 from app.api.deps import Deps, TeacherId
 from app.api.errors import ApiError
-from app.api.schemas import DraftPatch, DraftsResponse
+from app.api.schemas import DraftPatch, DraftsResponse, DraftVersionsResponse
 from app.drafts import Draft, DraftKind, UnknownGroup
 
 router = APIRouter()
@@ -20,6 +20,13 @@ def list_drafts(deps: Deps, teacher_id: TeacherId, kind: DraftKind | None = None
 @router.get("/drafts/{draft_id}")
 def get_draft(draft_id: str, deps: Deps, teacher_id: TeacherId) -> Draft:
     return deps.drafts.get(draft_id=draft_id, teacher_id=teacher_id)
+
+
+@router.get("/drafts/{draft_id}/versions")
+def list_draft_versions(draft_id: str, deps: Deps, teacher_id: TeacherId) -> DraftVersionsResponse:
+    return DraftVersionsResponse(
+        versions=deps.drafts.versions(draft_id=draft_id, teacher_id=teacher_id)
+    )
 
 
 @router.patch("/drafts/{draft_id}")

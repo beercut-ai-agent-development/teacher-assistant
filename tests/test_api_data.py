@@ -1,3 +1,5 @@
+import pytest
+
 from tests.helpers import create_draft, login
 
 KRITERII = "db/praktika-4#kriterii-i-shkala"
@@ -26,7 +28,9 @@ def test_schedule_unavailable_is_503_then_recovers(api):
     client, _ = api()
     headers = login(client)
     r = client.post("/api/demo/flags", json={"schedule_down": True}, headers=headers)
-    assert r.json() == {"flags": {"schedule_down": True, "materials_down": False}}
+    assert r.json() == {
+        "flags": {"schedule_down": True, "materials_down": False, "pdf_conflict": False}
+    }
     r = client.get("/api/schedule", headers=headers)
     assert r.status_code == 503
     error = r.json()["error"]
@@ -111,6 +115,23 @@ def test_new_document_requires_title(api):
     assert (doc["title"], doc["kind"]) == ("Заметка", "note")
 
 
+@pytest.mark.parametrize("slug", ["a%23b", "a%20b", "a%D0%B1", "a%3Fb", "a" * 300, "-a"])
+def test_malformed_document_address_is_422(api, slug):
+    client, _ = api()
+    headers = login(client)
+    put = {"markdown": "## Раздел\n\nТекст.", "title": "Заметка"}
+    before = client.get("/api/materials", headers=headers).json()["documents"]
+    for r in (
+        client.get(f"/api/materials/db/{slug}", headers=headers),
+        client.put(f"/api/materials/db/{slug}", json=put, headers=headers),
+    ):
+        assert r.status_code == 422, r.text
+        error = r.json()["error"]
+        assert (error["code"], error["details"]) == ("validation_error", {"field": "slug"})
+        assert error["message"].startswith("Адрес документа")
+    assert client.get("/api/materials", headers=headers).json()["documents"] == before
+
+
 def test_guest_cannot_read_or_edit_other_course(api):
     client, _ = api()
     headers = login(client, "teacher-guest")
@@ -191,3 +212,31 @@ def test_document_with_intro_and_intro_heading_gets_unique_anchors(api):  # I6
         "db/pamyatka#a-2",
         "db/pamyatka#a-2-2",
     ]
+
+
+def test_materials_routes_honour_the_outage_switch(api):  # wave 1
+    client, _ = api()
+    headers = login(client)
+    doc = client.get("/api/materials/db/metodichka", headers=headers).json()
+    client.post("/api/demo/flags", json={"materials_down": True}, headers=headers)
+    for r in (
+        client.get("/api/materials", headers=headers),
+        client.get("/api/materials/db/metodichka", headers=headers),
+        client.put(
+            "/api/materials/db/metodichka", json={"markdown": doc["markdown"]}, headers=headers
+        ),
+        client.get("/api/sources", params={"anchor": KRITERII}, headers=headers),
+    ):
+        assert r.status_code == 503, r.text
+        assert r.json()["error"] == {
+            "code": "source_unavailable",
+            "message": "Материалы курсов сейчас недоступны. Повторите запрос позже.",
+            "details": {"source": "materials"},
+        }
+    # The stand's own routes are not materials: they keep working during the outage.
+    r = client.post("/api/demo/flags", json={"pdf_conflict": True}, headers=headers)
+    assert r.status_code == 200 and r.json()["flags"]["pdf_conflict"] is True
+    assert client.get("/api/demo/flags", headers=headers).status_code == 200
+    client.post("/api/demo/flags", json={"materials_down": False}, headers=headers)
+    assert client.get("/api/materials", headers=headers).status_code == 200
+    assert client.get("/api/materials/db/metodichka", headers=headers).json() == doc

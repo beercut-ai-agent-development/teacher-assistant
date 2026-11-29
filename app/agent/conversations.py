@@ -1,14 +1,46 @@
 """Conversation history and per-conversation state."""
 
+from __future__ import annotations
+
 import json
 import sqlite3
+from datetime import datetime
 from typing import Any, Literal
+
+from pydantic import BaseModel
 
 from app.clock import Clock
 from app.ids import new_id
 from app.llm.client import ChatMessage
 
-STATE_KEYS = frozenset({"last_draft_id", "last_preview_id", "awaiting_preview_id", "pending_plan"})
+STATE_KEYS = frozenset(
+    {
+        "last_draft_id",
+        "last_preview_id",
+        "awaiting_preview_id",
+        "pending_plan",
+        "pending_submission_id",
+        # How many continuations kept that work waiting; the second one releases it.
+        "pending_submission_tries",
+        # The teacher's choices between conflicting submission formats (D5), for the whole
+        # conversation: {"<anchor>|<anchor>" (the pair sorted): <chosen anchor>}.
+        "format_choices",
+    }
+)
+TITLE_LENGTH = 80
+
+
+class ConversationInfo(BaseModel):
+    id: str
+    created_at: datetime
+    title: str
+    messages: int
+
+
+class StoredMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    created_at: datetime
 
 
 class ConversationStore:
@@ -44,6 +76,34 @@ class ConversationStore:
                 " VALUES (?, ?, ?, ?)",
                 (conversation_id, role, content, self._clock.now().isoformat()),
             )
+
+    def list(self, teacher_id: str) -> list[ConversationInfo]:
+        """The teacher's conversations, newest first, titled by their first teacher message."""
+        rows = self._conn.execute(
+            "SELECT c.id, c.created_at,"
+            " (SELECT COUNT(*) FROM messages AS m WHERE m.conversation_id = c.id) AS messages,"
+            " (SELECT m.content FROM messages AS m WHERE m.conversation_id = c.id"
+            "  AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_text"
+            " FROM conversations AS c WHERE c.teacher_id = ?"
+            " ORDER BY c.created_at DESC, c.rowid DESC",
+            (teacher_id,),
+        ).fetchall()
+        return [
+            ConversationInfo(
+                id=row["id"],
+                created_at=row["created_at"],
+                title=(row["first_text"] or "")[:TITLE_LENGTH],
+                messages=row["messages"],
+            )
+            for row in rows
+        ]
+
+    def messages(self, conversation_id: str) -> list[StoredMessage]:
+        rows = self._conn.execute(
+            "SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY id",
+            (conversation_id,),
+        ).fetchall()
+        return [StoredMessage(**dict(row)) for row in rows]
 
     def history(self, conversation_id: str, limit: int = 12) -> list[ChatMessage]:
         rows = self._conn.execute(
