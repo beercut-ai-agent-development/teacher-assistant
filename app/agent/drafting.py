@@ -282,6 +282,23 @@ def first_sentence(text: str) -> str:
     return _bullet(found[0] if found else text)
 
 
+_WORD = re.compile(r"\w{3,}")
+
+
+def topic_words(*texts: str) -> list[str]:
+    """The words of three letters or more of the texts, lower-cased, each once, in order."""
+    return list(dict.fromkeys(w.lower() for text in texts for w in _WORD.findall(text)))
+
+
+def _topical_code(sections: Sequence[Section], words: Sequence[str]) -> tuple[Section, str] | None:
+    """The first section and code block, in order, whose code contains one of the words."""
+    for section in sections:
+        for block in _CODE_BLOCK.finditer(section.text):
+            if any(word in block[1].lower() for word in words):
+                return section, block[1]
+    return None
+
+
 def slides_plan(
     *,
     topic: str,
@@ -291,12 +308,18 @@ def slides_plan(
     context: Sequence[Section],
     points: Sequence[str],
     format_override: Section | None = None,
+    search: str = "",
+    lookup: Callable[[str], Sequence[Section | SectionHit]] | None = None,
 ) -> tuple[PresentationPlan, list[Section]]:
     """The deck and the sections quoted on it, in slide order and each once.
 
     Everything is quoted from the materials except the model's points; an empty section, or no
     point left, falls back to the next rule, so no slide is ever empty. `format_override` is the
     format section the teacher chose over the base one (D5).
+
+    The example is the first code block of the context whose code names a word of the topic or
+    of the plan's `search`; without one, the first such block among the sections `lookup` finds
+    for those words; without one, the first code block of the context; else none.
     """
     title = _bullet(topic) or DEFAULT_TOPIC
     quoted: list[Section] = []
@@ -310,12 +333,18 @@ def slides_plan(
         quoted.append(intro)
     else:
         goals = [_bullet(f"Тема занятия: {title}")]
+    words = topic_words(topic, search)
+    found = _topical_code(context, words)
+    if found is None and lookup is not None:
+        found = _topical_code([_as_section(s) for s in lookup(" ".join(words))], words)
+    if found is None:
+        found = next(
+            ((s, m[1]) for s in context if (m := _CODE_BLOCK.search(s.text)) is not None), None
+        )
     example: str | None = None
-    for section in context:
-        if found := _CODE_BLOCK.search(section.text):
-            example = found[1]
-            quoted.append(section)
-            break
+    if found is not None:
+        section, example = found
+        quoted.append(section)
     by_role = _by_role(base_sections)
     if format_override is not None:
         by_role["format"] = format_override

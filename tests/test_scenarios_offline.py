@@ -93,6 +93,9 @@ def test_artifacts_are_written(full_run):
     deck = Presentation(io.BytesIO((out / "s9-slides.pptx").read_bytes()))
     titles = [slide.shapes.title.text for slide in deck.slides if slide.shapes.title]
     assert {"Цели", "Объяснение с примером", "Практическое задание", "Источники"} <= set(titles)
+    (slide,) = [s for s in deck.slides if s.shapes.title.text == "Объяснение с примером"]
+    (example,) = [s for s in slide.shapes if s.has_text_frame and not s.is_placeholder]
+    assert example.text_frame.text.startswith("SELECT") and "JOIN" in example.text_frame.text
     review = (out / "s10-review.md").read_text(encoding="utf-8")
     assert "INNER JOIN — 3 из 3" in review
     assert "Предложенные баллы: 3 из 10." in review
