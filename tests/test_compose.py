@@ -442,6 +442,15 @@ def test_slides_points_are_stripped():
     assert slides_points(llm, sections=[SECTION])[0] == "Один."
 
 
+def test_list_marks_the_model_wrote_are_stripped_from_slides_points():  # final minor 5
+    points = ["- Один.", "1. Два.", "• 2) Три."]
+    llm = scripted(json.dumps({"points": points}, ensure_ascii=False))
+    assert slides_points(llm, sections=[SECTION]) == ["Один.", "Два.", "2) Три."]
+    bare = scripted(json.dumps({"points": ["Один.", "Два.", "- "]}, ensure_ascii=False))
+    with pytest.raises(LLMError):
+        slides_points(bare, sections=[SECTION])
+
+
 @pytest.mark.parametrize(
     ("text", "scored"),
     [

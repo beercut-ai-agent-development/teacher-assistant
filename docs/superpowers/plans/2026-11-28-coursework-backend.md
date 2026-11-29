@@ -165,7 +165,7 @@ A stored choice suppresses the question for that pair in later turns of the conv
 
 **Interfaces:**
 - Consumes: `plan.PLAN_RULES`, `plan.TurnPlan`, the `compose.*_SYSTEM` constants, `intents.has_publish_intent`, `grounding.stated_dates`, `grounding.stated_times`, `plan.asks_to_create`.
-- Produces: `offline.OfflineLLM`, `offline.FallbackLLM(primary, secondary)`, `offline.offline_plan(text: str, context: str) -> TurnPlan`; settings `llm_offline`, `llm_fallback_offline`; `LLMResponse.offline`; `AgentReply.offline`; `render.OFFLINE_NOTE`.
+- Produces: `offline.OfflineLLM`, `fallback.FallbackLLM(primary, secondary)` (`app/agent/fallback.py`), `offline.offline_plan(text: str, context: str) -> TurnPlan`; settings `llm_offline`, `llm_fallback_offline`; `LLMResponse.offline`; `AgentReply.offline`; `render.OFFLINE_NOTE`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -374,3 +374,65 @@ it so that each branch can be read alone:
 
 Finish: after each commit — the full suite once, both ruff commands, the offline scenario run (13 of 13;
 never without `--offline`). Build one deck per template into a temp directory and say where.
+
+---
+
+### Task 8: The open findings of issue #14
+
+Issue #14 collected findings deferred from the early reviews. A triage against the code (commit 6df9cdf)
+found eleven of its twenty-six items obsolete or fixed; this task fixes the ones that are still true and
+worth fixing, each with a test first. One `fix:` commit (a second `refactor:`/`test:` commit for item 8 if
+that reads better).
+
+**Files:**
+- Modify: `app/publication.py`, `app/agent/grounding.py`, `app/sources/text.py`, `app/sources/materials.py`,
+  `app/api/routes/materials.py`, `app/audit.py`, `app/drafts.py`, `app/db/connection.py`, `app/api/deps.py`,
+  `README.md`, `docs/ARCHITECTURE.md` where they describe the changed behaviour
+- Test: `tests/test_publication.py`, `tests/test_grounding.py`, `tests/test_materials.py`,
+  `tests/test_api_data.py`, `tests/test_audit.py`, `tests/test_llm_client.py`, `tests/test_clock.py`,
+  `tests/test_api_auth.py` (or the files where these areas are tested today)
+
+1. **Confirmation re-checks the deadline** (`PublicationService.confirm`). A pending preview of the current
+   version whose deadline is no longer in the future is refused with the same code and Russian sentence that
+   `prepare` uses for a past deadline; nothing is published and the preview stays pending (the teacher changes
+   the deadline, which makes it stale in the usual way). Test: prepare at T, move the clock past the
+   deadline, confirm → the error, no record in the journal. The chat's confirmation path («Подтверждаю»)
+   shows the same sentence.
+2. **Dates and times stated by the teacher** (`app/agent/grounding.py`). Today: «к 10.12» also yields the
+   time 10:12; «6.12, 7.12» yields the time 07:12; «на 2 часа» yields 02:00; «6 маяков» yields 6 May.
+   After: a `D.M` that is read as a date is not also read as a time unless it follows «в» (as in «в 10.12»
+   it stays a time only when it cannot be a date of the conversation's year — keep the existing rule for
+   «в 18.00»); a month name ends at a word boundary; «N часов/часа» is a time only after «в», «к» or «до».
+   Tests with exactly those four phrases, and the phrases the scenarios use («Срок сдачи 06.12.2026 в 18:00»,
+   «до 6 декабря 18:00», «в пятницу в 18:00») unchanged.
+3. **«Сдавать» and «сдачи» meet in the search** (`app/sources/text.py`). Word forms of «сдать/сдавать/сдача»
+   map to one stem at index and query time (stems beginning with `сда` followed by a letter of that family;
+   do not catch unrelated words such as «сдвиг»). Test on the seeded demo set: «Что сдавать по JOIN?» in the
+   course `db` ranks `db/praktika-4#format-sdachi` in the top three; the S2 path («Что сдавать по JOIN?» in
+   `da`) still has «Тема 4» as its top hit. The offline scenario run stays 13 of 13.
+4. **A document's address is checked** (`app/api/routes/materials.py`). `slug` matches
+   `^[a-z0-9][a-z0-9-]{0,63}$` on the read and write routes; anything else is `422` with a Russian sentence.
+   Test with `a#b`, a space, a Cyrillic letter and a 300-character slug.
+5. **Materials store** (`app/sources/materials.py`). Fenced code: a block closes only on the same fence
+   character with at least the opening length (``` inside ~~~ and the reverse do not close it); test that a
+   heading inside such a block is not a section. `search(limit)` is clamped to 1..50 and a query to its first
+   20 stems. The read and write routes go through the store (`get_document`/`put_document`), not raw SQL.
+6. **Audit journal** (`app/audit.py`). `record` rejects an unknown `status` and a malformed `teacher_id` at
+   run time like it already rejects the other identifiers; `list` clamps `limit` to at least 1. Tests for
+   `request_id`, `trace_id`, `tool`, `status`, `teacher_id`.
+7. **Sessions end.** A session older than 12 hours is refused with the usual `401` (`get_teacher_id`, by
+   `created_at` and the application clock's real time, not the stand's fixed time). Test with a session row
+   aged 13 hours. README names the limit.
+8. **Clean-up.** `immediate_transaction` moves to `app/db/connection.py` (imports follow). The key-leak test
+   in `tests/test_llm_client.py` uses an error whose text carries the key and asserts it is not in the raised
+   error or its repr. Tests for `SystemClock`, `make_clock` and a naive `STAND_NOW` in settings.
+9. **README**: the turn's time budget is «checked before each model request» (a request already started may
+   run past it during a gateway outage).
+
+**Not in this task** (recorded on the issue with the reason): the two-word negation window (fails safe);
+the audit journal visible to every signed-in role (the stand's screen for the jury, documented); the stand's
+switches and reset open to every signed-in role (documented, guarded by `DEMO_ACCESS_CODE`); no rate limit on
+sign-in; container and CI hygiene (the delivery task rewrites the Dockerfile).
+
+Finish: the full suite once, both ruff commands, the offline scenario run 13 of 13 (never without
+`--offline`).

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from pptx import Presentation
@@ -530,7 +531,7 @@ def check_s9(reply: dict[str, Any], download: Any) -> list[Check]:
     files = reply.get("files", [])
     checks = [
         Check("в ответе один файл PPTX", len(files) == 1 and files[0]["kind"] == "pptx"),
-        has_source(reply, "db/praktika-4", "ссылка на «Практику 4» в ответе"),
+        has_source(reply, "db/praktika-4#", "ссылка на «Практику 4» в ответе"),
     ]
     if download is None:
         return [*checks, Check("PPTX скачивается", False)]
@@ -584,7 +585,10 @@ def check_s9(reply: dict[str, Any], download: Any) -> list[Check]:
         ),
         Check(
             "на слайде «Источники» ссылка на «Практику 4»",
-            any("praktika-4" in link for link in links),
+            any(
+                parse_qs(urlsplit(link).query).get("anchor", [""])[0].startswith("db/praktika-4#")
+                for link in links
+            ),
         ),
     ]
 
@@ -1101,9 +1105,11 @@ def run(
             result.usage_after = read_usage(runner)
             result.usage_after_read = True
     result.finished = True
+    complete = result.stopped is None and not any(o.skipped for o in result.outcomes.values())
     for name, key_name in ARTIFACTS.items():
-        # A finished run leaves no artifact from an earlier run to pass for its own.
-        if key_name not in result.state:
+        # A complete run leaves no artifact from an earlier run to pass for its own; a stopped
+        # run or one with a skipped scenario keeps them.
+        if complete and key_name not in result.state:
             (out / name).unlink(missing_ok=True)
     report(out, result)
     return result
@@ -1343,9 +1349,15 @@ def scrub(text: str, secrets: list[str]) -> str:
 
 
 def atomic_write(path: Path, data: bytes) -> None:
-    """Write next to `path` and move into place: an interrupted write keeps the old file."""
+    """Write next to `path` and move into place: an interrupted write keeps the old file.
+
+    The file gets the usual mode (`0o666` less the umask), not the temp file's 0600.
+    """
+    umask = os.umask(0)
+    os.umask(umask)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
+        os.fchmod(fd, 0o666 & ~umask)
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         os.replace(temp, path)
