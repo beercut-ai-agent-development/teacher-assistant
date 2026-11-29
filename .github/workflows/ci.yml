@@ -36,6 +36,9 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx astryx doctor --built dist
+      # The stand's image, from the web/dist just built (deploy/rollout.sh does the same).
+      - run: docker build -f deploy/Dockerfile.prebuilt .
+        working-directory: .
 
   image:
     runs-on: ubuntu-latest

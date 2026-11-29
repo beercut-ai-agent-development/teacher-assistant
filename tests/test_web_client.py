@@ -126,3 +126,34 @@ def test_without_a_build_root_says_so_and_api_works(tmp_path):
     _assert_client_headers(r)
     assert client.get("/api/health").json()["status"] == "ok"
     assert client.get("/drafts/abc").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/" + "a" * 300, "/" + "/".join(["a"] * 3000), "/assets/" + "b" * 300],
+)
+def test_overlong_paths_are_a_404_not_a_500(tmp_path, dist, path):
+    r = _client(tmp_path, dist).get(path)
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+    _assert_client_headers(r)
+
+
+@pytest.mark.parametrize(
+    "request_args",
+    [("GET", "/assets/gone.123.js"), ("GET", "/..%2fsecret.txt"), ("POST", "/drafts/abc")],
+)
+def test_the_module_404s_carry_the_security_headers(tmp_path, dist, request_args):
+    method, path = request_args
+    r = _client(tmp_path, dist).request(method, path)
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+    _assert_client_headers(r)
+
+
+def test_head_on_root_without_a_build_answers_like_get(tmp_path):
+    client = _client(tmp_path, tmp_path / "missing")
+    get, head = client.get("/"), client.head("/")
+    assert head.status_code == get.status_code == 200
+    assert head.headers["content-type"] == get.headers["content-type"]
+    _assert_client_headers(head)
