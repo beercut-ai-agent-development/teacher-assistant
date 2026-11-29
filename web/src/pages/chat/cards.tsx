@@ -20,6 +20,7 @@ import { formatBytes, formatDayTime } from '../../app/format'
 import { DRAFT_KIND_LABELS } from '../../app/labels'
 import { saveBlob } from '../../app/saveFile'
 import { PHONE_QUERY, useMediaPreference, usePrefersReducedMotion } from '../../motion/useMediaPreference'
+import type { ReplyDraft } from './replyParts'
 import { criterionPoints } from './review'
 
 /** A card's row: what it is beside its action; on a phone the action goes under it at full size. */
@@ -41,39 +42,48 @@ function CardRow({ icon, children, action }: { icon: ReactNode; children: ReactN
   )
 }
 
-export function DraftCard({ draftId, onOpen }: { draftId: string; onOpen: () => void }) {
-  const draft = useDraft(draftId)
-  let body
-  if (draft.isPending) body = <Skeleton height={40} />
-  else if (draft.error)
-    body = (
-      <VStack gap={0.5}>
-        <Text weight="medium">Черновик {draftId}</Text>
-        <Text type="supporting" color="secondary">
-          Не загрузился: {draft.error.message}
-        </Text>
-      </VStack>
-    )
-  else
-    body = (
-      <VStack gap={0.5}>
-        <Text type="supporting" color="secondary">
-          {DRAFT_KIND_LABELS[draft.data.kind]}, текущая версия {draft.data.current.version}
-        </Text>
-        <Text weight="medium" wordBreak="break-word">
-          {draft.data.current.title}
-        </Text>
-      </VStack>
-    )
+function DraftCardFrame({ title, kindLine, onOpen }: { title: ReactNode; kindLine: ReactNode; onOpen: () => void }) {
   return (
     <Card padding={3} width="100%" role="group" aria-label="Черновик">
       <CardRow
         icon={<Icon icon={DocumentTextIcon} color="secondary" aria-hidden="true" />}
         action={<Button label="Открыть" size="sm" onClick={onOpen} />}>
-        {body}
+        <VStack gap={0.5}>
+          <Text type="supporting" color="secondary">
+            {kindLine}
+          </Text>
+          <Text weight="medium" wordBreak="break-word">
+            {title}
+          </Text>
+        </VStack>
       </CardRow>
     </Card>
   )
+}
+
+/** A draft of the turn as the reply lists it: kind, title and the version the turn left. */
+function ListedDraftCard({ draft, onOpen }: { draft: ReplyDraft; onOpen: () => void }) {
+  return <DraftCardFrame title={draft.title} kindLine={`${DRAFT_KIND_LABELS[draft.kind]}, версия ${draft.version}`} onOpen={onOpen} />
+}
+
+/** A draft named only by `draft_id`: the card reads it and shows its current version. */
+function ReadDraftCard({ draftId, onOpen }: { draftId: string; onOpen: () => void }) {
+  const draft = useDraft(draftId)
+  // One frame in every state, so the card is the same element before and after the read.
+  if (draft.isPending) return <DraftCardFrame title={<Skeleton height={20} />} kindLine="Черновик" onOpen={onOpen} />
+  if (draft.error)
+    return <DraftCardFrame title={`Черновик ${draftId}`} kindLine={`Не загрузился: ${draft.error.message}`} onOpen={onOpen} />
+  return (
+    <DraftCardFrame
+      title={draft.data.current.title}
+      kindLine={`${DRAFT_KIND_LABELS[draft.data.kind]}, текущая версия ${draft.data.current.version}`}
+      onOpen={onOpen}
+    />
+  )
+}
+
+export function DraftCard(props: { draft: ReplyDraft; onOpen: () => void } | { draftId: string; onOpen: () => void }) {
+  return 'draft' in props ? <ListedDraftCard {...props} /> : <ReadDraftCard {...props} />
 }
 
 function FileRow({ file }: { file: ReplyFile }) {

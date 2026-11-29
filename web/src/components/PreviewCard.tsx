@@ -55,6 +55,13 @@ export interface PreviewCardProps {
   isCompact?: boolean
   /** Level of the title heading in the document outline. */
   headingLevel?: 2 | 3 | 4 | 5
+  /**
+   * What the server says of the preview now, read by the caller (`GET /api/previews/{id}`):
+   * shown without buttons. An outcome of the teacher's own action on this card comes first.
+   */
+  settled?: PreviewOutcome | null
+  /** False while the caller is still reading the preview's state: no buttons are offered yet. */
+  isActionable?: boolean
 }
 
 /** What a screen reader hears when the server settled the preview. */
@@ -150,6 +157,8 @@ export function PreviewCard({
   hasStepper = true,
   isCompact = false,
   headingLevel = 3,
+  settled = null,
+  isActionable = true,
 }: PreviewCardProps) {
   const navigate = useNavigate()
   const { appearance } = useThemeMode()
@@ -206,7 +215,7 @@ export function PreviewCard({
   }
 
   const run = (action: 'confirm' | 'cancel') => {
-    if (inFlight.current || outcome) return
+    if (inFlight.current || outcome || settled || !isActionable) return
     inFlight.current = true
     setFailure(null)
     const done = () => {
@@ -231,6 +240,9 @@ export function PreviewCard({
     }
   }
 
+  // The teacher's own action on this card first, then what the server says of the preview now.
+  const shown = outcome ?? settled
+
   const showCurrent = (draftId: string) => {
     if (onShowCurrentVersion) onShowCurrentVersion(draftId)
     else void navigate(draftHref(draftId))
@@ -240,28 +252,28 @@ export function PreviewCard({
   const colors = palette[appearance]
 
   let result = null
-  if (outcome?.kind === 'published' || outcome?.kind === 'confirmed-earlier') {
-    result = <PublishedResult outcome={outcome} />
-  } else if (outcome?.kind === 'stale') {
+  if (shown?.kind === 'published' || shown?.kind === 'confirmed-earlier') {
+    result = <PublishedResult outcome={shown} />
+  } else if (shown?.kind === 'stale') {
     result = (
       <Banner
         status="error"
         title="Версия устарела: текст меняли или публикацию отменили"
         description={
-          outcome.currentVersion !== null
-            ? `Актуальная версия — ${outcome.currentVersion}. Ничего не опубликовано.`
+          shown.currentVersion !== null
+            ? `Актуальная версия — ${shown.currentVersion}. Ничего не опубликовано.`
             : 'Ничего не опубликовано.'
         }
         endContent={
-          <Button label="Показать актуальную версию" size="sm" onClick={() => showCurrent(outcome.draftId)} />
+          <Button label="Показать актуальную версию" size="sm" onClick={() => showCurrent(shown.draftId)} />
         }
       />
     )
-  } else if (outcome?.kind === 'forbidden') {
+  } else if (shown?.kind === 'forbidden') {
     result = (
-      <Banner status="error" title="Нет права публиковать" description={`${outcome.message} Ничего не опубликовано.`} />
+      <Banner status="error" title="Нет права публиковать" description={`${shown.message} Ничего не опубликовано.`} />
     )
-  } else if (outcome?.kind === 'cancelled') {
+  } else if (shown?.kind === 'cancelled') {
     result = (
       <Banner
         status="warning"
@@ -276,7 +288,7 @@ export function PreviewCard({
   return (
     <Card padding={isTight ? 3 : 4} width="100%">
       <VStack role="region" aria-label="Предпросмотр публикации" gap={4}>
-        {hasStepper && <PublicationStepper stage={stageOf(outcome, Boolean(failure))} isCompact={isCompact} />}
+        {hasStepper && <PublicationStepper stage={stageOf(shown, Boolean(failure))} isCompact={isCompact} />}
         <MetadataList columns={isTight ? 'single' : 'multi'}>
           <MetadataListItem label="Курс">{preview.course_title}</MetadataListItem>
           <MetadataListItem label="Группа">{preview.group_id}</MetadataListItem>
@@ -300,7 +312,12 @@ export function PreviewCard({
             {result}
           </VStack>
         )}
-        {!outcome && (
+        {!shown && !isActionable && (
+          <Text type="supporting" color="secondary" role="status">
+            Проверяю, можно ли ещё опубликовать этот предпросмотр…
+          </Text>
+        )}
+        {!shown && isActionable && (
           <VStack gap={2}>
             <HStack gap={2} wrap="wrap" vAlign="center">
               <ClickSpark

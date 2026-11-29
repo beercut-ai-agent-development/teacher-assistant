@@ -2,19 +2,16 @@
 // server answered without the model, a banner when the turn was cut short, the line of the turn,
 // the cards (draft, files, review, preview, publication), and quick replies for a question the
 // server asked. A stored reply has its text only, and only that is shown.
-import { useQueryClient } from '@tanstack/react-query'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { Icon } from '@astryxdesign/core/Icon'
-import { HStack, VStack } from '@astryxdesign/core/Stack'
-import { Text } from '@astryxdesign/core/Text'
-import { CloudIcon } from '@heroicons/react/24/outline'
-import { auditKeys, sessionKeys } from '../../api/queries'
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
+import { Token } from '@astryxdesign/core/Token'
 import type { AgentReply, CourseInfo } from '../../api/types'
-import { PreviewCard } from '../../components/PreviewCard'
+import { ChatPreviewCard } from './ChatPreviewCard'
 import { DraftCard, FilesCard, PublicationCard, ReviewCard } from './cards'
 import type { DeskItem } from './deskItem'
 import { quickReplies, type ReplyForQuickReplies } from './quickReplies'
+import { replyDrafts, withoutPreviewBody } from './replyParts'
 import { ReplyText } from './ReplyText'
 import { TurnLine } from './TurnLine'
 
@@ -62,53 +59,51 @@ export interface ReplyProps {
 }
 
 export function Reply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onOpen, onSend }: ReplyProps) {
-  const queryClient = useQueryClient()
   const banner = STATUS_BANNERS[reply.status]
   const review = reply.review ?? null
   // The review's draft has its own card: the review opens it with the criteria.
-  const draftId = reply.draft_id && reply.draft_id !== review?.draft_id ? reply.draft_id : null
+  const drafts = replyDrafts(reply).filter(entry => entry.id !== review?.draft_id)
+  const fallbackDraftId = !drafts.length && reply.draft_id && reply.draft_id !== review?.draft_id ? reply.draft_id : null
+  // The preview card shows the text to be published; the reply does not repeat it above.
+  const text = reply.preview ? withoutPreviewBody(reply.text, reply.preview.body) : reply.text
 
   return (
     <VStack gap={4}>
       <ReplyText
-        text={reply.text}
+        text={text}
         sources={reply.sources}
         onOpenSource={index =>
           onOpen({ kind: 'sources', title: 'Источники ответа', sources: reply.sources, selected: reply.sources[index].anchor })
         }
       />
-      {reply.offline && (
-        <HStack gap={1.5} vAlign="center">
-          <Icon icon={CloudIcon} size="sm" color="secondary" aria-hidden="true" />
-          <Text type="supporting" color="secondary">
-            Офлайн-режим: ответ собран без языковой модели.
-          </Text>
-        </HStack>
-      )}
       {banner && <Banner status="warning" title={banner.title} description={banner.description} />}
-      <TurnLine
-        trace={reply.trace}
-        replyKey={replyKey}
-        isFresh={isFresh}
-        onOpenSources={(step, label) => {
-          if (step.sources.length)
-            onOpen({ kind: 'sources', title: `${label}: источники шага`, sources: step.sources, selected: step.sources[0].anchor })
-        }}
-      />
-      {draftId && <DraftCard draftId={draftId} onOpen={() => onOpen({ kind: 'draft', draftId })} />}
+      <HStack gap={3} vAlign="start">
+        {reply.offline && (
+          // The server's text already says it in a sentence; the chip marks the turn.
+          <Token label="Без модели" size="sm" description="Ответ собран без языковой модели" data-offline="" />
+        )}
+        <StackItem size="fill">
+          <TurnLine
+            trace={reply.trace}
+            replyKey={replyKey}
+            isFresh={isFresh}
+            onOpenSources={(step, label) => {
+              if (step.sources.length)
+                onOpen({ kind: 'sources', title: `${label}: источники шага`, sources: step.sources, selected: step.sources[0].anchor })
+            }}
+          />
+        </StackItem>
+      </HStack>
+      {drafts.map(entry => (
+        <DraftCard key={entry.id} draft={entry} onOpen={() => onOpen({ kind: 'draft', draftId: entry.id })} />
+      ))}
+      {fallbackDraftId && (
+        <DraftCard draftId={fallbackDraftId} onOpen={() => onOpen({ kind: 'draft', draftId: fallbackDraftId })} />
+      )}
       {reply.files.length > 0 && <FilesCard files={reply.files} />}
       {review && <ReviewCard review={review} onOpen={() => onOpen({ kind: 'review', review })} />}
       {reply.preview && (
-        <PreviewCard
-          preview={reply.preview}
-          isCompact
-          headingLevel={4}
-          onShowCurrentVersion={id => onOpen({ kind: 'draft', draftId: id })}
-          onOutcome={() => {
-            void queryClient.invalidateQueries({ queryKey: auditKeys.all })
-            void queryClient.invalidateQueries({ queryKey: sessionKeys.modelUsage })
-          }}
-        />
+        <ChatPreviewCard preview={reply.preview} onShowCurrentVersion={id => onOpen({ kind: 'draft', draftId: id })} />
       )}
       {reply.publication && <PublicationCard publication={reply.publication} />}
       {isLatest && <QuickReplies reply={reply} courses={courses} isBusy={isBusy} onSend={onSend} />}

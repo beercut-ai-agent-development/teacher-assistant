@@ -6,7 +6,6 @@ import { useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import {
   ChatComposer,
-  ChatComposerDrawer,
   ChatComposerInput,
   type ChatComposerInputHandle,
 } from '@astryxdesign/core/Chat'
@@ -37,7 +36,7 @@ export interface ComposerProps {
   error?: string | null
   placeholder?: string
   inputRef?: Ref<ChatComposerInputHandle>
-  /** Taller input for the empty conversation. */
+  /** Roomier composer for the empty conversation. */
   isLanding?: boolean
 }
 
@@ -106,6 +105,7 @@ export function Composer({
           onSend(text, readDraft(teacherId).attachment)
         }}
         isDisabled={isDisabled}
+        density={isLanding ? 'spacious' : 'balanced'}
         placeholder={placeholder}
         status={error ? { type: 'error', message: error } : undefined}
         input={
@@ -114,19 +114,17 @@ export function Composer({
             label="Сообщение помощнику"
             onKeyDown={onKeyDown}
             hasHistory={false}
-            style={isLanding ? { minHeight: 84 } : undefined}
           />
         }
-        drawer={
+        headerContext={
           attachment ? (
-            <ChatComposerDrawer count={1} label="Прикреплено">
-              <Token
-                label={attachment.name}
-                icon={<Icon icon={PaperClipIcon} size="sm" />}
-                description={`Работа, ${formatBytes(attachment.size)}: уйдёт с этим сообщением`}
-                onRemove={() => setAttachment(null)}
-              />
-            </ChatComposerDrawer>
+            // Beside «Прикрепить работу»: the one work that goes with the next message.
+            <Token
+              label={attachment.name}
+              icon={<Icon icon={PaperClipIcon} size="sm" />}
+              description={`Работа, ${formatBytes(attachment.size)}: уйдёт с этим сообщением`}
+              onRemove={() => setAttachment(null)}
+            />
           ) : undefined
         }
         headerActions={
