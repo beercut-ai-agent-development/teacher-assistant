@@ -2,7 +2,8 @@
 
 The components in this folder are vendored as source from React Bits,
 https://github.com/DavidHDev/react-bits, through its public registry
-(`https://reactbits.dev/r/<Name>-TS-CSS.json`). Local changes are marked in the code with
+(`https://reactbits.dev/r/<Name>-TS-CSS.json`); `ShinyText` was written out by hand after the
+published component. Local changes are marked in the code with
 "Added for this project". They are used only as part of this application.
 
 The licence of React Bits, copied from the repository:

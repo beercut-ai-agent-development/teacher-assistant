@@ -17,7 +17,7 @@ import { useAnnounce } from '@astryxdesign/core/hooks'
 import { DocumentMagnifyingGlassIcon } from '@heroicons/react/24/outline'
 import { ApiError } from '../api/client'
 import { useDraft, useDraftVersions, useHealth, useMe } from '../api/queries'
-import type { DraftVersion } from '../api/types'
+import type { DraftVersion, SourceRef } from '../api/types'
 import { courseTitle } from '../app/courses'
 import { formatDayTime, isoOffset } from '../app/format'
 import { DRAFT_KIND_LABELS } from '../app/labels'
@@ -41,13 +41,29 @@ export interface DraftSheetProps {
   layout?: 'page' | 'panel'
   /** Level of the draft title in the document outline; its sections are one level below. */
   headingLevel?: 2 | 3
+  /** Visual size of the draft title, as a heading level; a narrow panel takes 3. */
+  titleSize?: 2 | 3
+  /** Opens a source of the draft in place (the conversation's desk panel); without it a source links to its material. */
+  onOpenSource?: (source: SourceRef) => void
+  /** Told whether the editor holds unsaved changes, so a panel around the sheet can ask before closing. */
+  onDirtyChange?: (isDirty: boolean) => void
 }
 
-function DraftReading({ version, headingLevel, isTight }: { version: DraftVersion; headingLevel: 2 | 3; isTight: boolean }) {
+function DraftReading({
+  version,
+  headingLevel,
+  titleSize,
+  isTight,
+}: {
+  version: DraftVersion
+  headingLevel: 2 | 3
+  titleSize: 2 | 3
+  isTight: boolean
+}) {
   return (
     <Sheet padding={isTight ? 4 : 6}>
       <VStack gap={3}>
-        <Heading level={2} accessibilityLevel={headingLevel}>
+        <Heading level={titleSize} accessibilityLevel={headingLevel}>
           {version.title}
         </Heading>
         <Text color="secondary">
@@ -61,21 +77,32 @@ function DraftReading({ version, headingLevel, isTight }: { version: DraftVersio
   )
 }
 
-function Sources({ version }: { version: DraftVersion }) {
+function Sources({ version, onOpen }: { version: DraftVersion; onOpen?: (source: SourceRef) => void }) {
   if (!version.sources.length) return null
   return (
     <VStack gap={1}>
       <Text weight="medium">Источники</Text>
       {version.sources.map(source => (
         <Text key={source.anchor} type="supporting">
-          <Link href={sourceHref(source.anchor)}>{source.title}</Link>
+          {onOpen ? (
+            <Link onClick={() => onOpen(source)}>{source.title}</Link>
+          ) : (
+            <Link href={sourceHref(source.anchor)}>{source.title}</Link>
+          )}
         </Text>
       ))}
     </VStack>
   )
 }
 
-export function DraftSheet({ draftId, layout = 'page', headingLevel = 2 }: DraftSheetProps) {
+export function DraftSheet({
+  draftId,
+  layout = 'page',
+  headingLevel = 2,
+  titleSize = 2,
+  onOpenSource,
+  onDirtyChange,
+}: DraftSheetProps) {
   const draftQuery = useDraft(draftId)
   const versionsQuery = useDraftVersions(draftId)
   const me = useMe()
@@ -167,11 +194,12 @@ export function DraftSheet({ draftId, layout = 'page', headingLevel = 2 }: Draft
             )
           }}
           onClose={() => setMode('read')}
+          onDirtyChange={onDirtyChange}
         />
       ) : (
-        <DraftReading version={older ?? current} headingLevel={headingLevel} isTight={isPanel || isPhone} />
+        <DraftReading version={older ?? current} headingLevel={headingLevel} titleSize={titleSize} isTight={isPanel || isPhone} />
       )}
-      {mode === 'read' && <Sources version={older ?? current} />}
+      {mode === 'read' && <Sources version={older ?? current} onOpen={onOpenSource} />}
       {mode === 'read' && !older && (
         // Not keyed by version: after a refusal the draft reloads with a newer version, and the
         // refusal must stay on screen until the teacher asks for the current version. An edit
