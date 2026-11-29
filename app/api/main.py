@@ -16,6 +16,7 @@ from app.config import Settings, get_settings
 from app.db.connection import connect, init_schema
 from app.demo.seed import reset_demo
 from app.llm.client import GatewayLLM, LLMClient
+from app.sources.materials import MaterialsStore
 
 
 def _prepare_database(settings: Settings, app: FastAPI) -> None:
@@ -24,6 +25,8 @@ def _prepare_database(settings: Settings, app: FastAPI) -> None:
         init_schema(conn)
         if conn.execute("SELECT COUNT(*) FROM teachers").fetchone()[0] == 0:
             reset_demo(conn, app.state.clock)
+        # An index stemmed by an older version would miss words the new stems join.
+        MaterialsStore(conn, app.state.clock).rebuild_index_if_stale()
     finally:
         conn.close()
 

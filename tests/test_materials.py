@@ -1,6 +1,11 @@
 import pytest
+from fastapi.testclient import TestClient
 
+from app.api.main import create_app
+from app.config import Settings
+from app.db.connection import connect
 from app.demo.flags import set_demo_flag
+from app.llm.client import ScriptedLLM
 from app.sources.materials import MaterialsStore
 from app.sources.schedule import SourceUnavailable
 
@@ -151,3 +156,25 @@ def test_intro_section_is_titled_as_the_document(conn, clock):
     assert hit.ref().title == "Практика 4. Соединения таблиц (JOIN)"
     task = store.get_section("db/praktika-4#zadanie")
     assert task.ref().title == "Практика 4. Соединения таблиц (JOIN) — Задание"
+
+
+def test_an_index_of_another_stemming_version_is_rebuilt_at_start(tmp_path, clock):
+    def start():
+        settings = Settings(
+            _env_file=None, db_path=tmp_path / "old.db", stand_now="2026-12-02T08:00:00+09:00"
+        )
+        TestClient(create_app(settings, llm=ScriptedLLM([])))
+
+    start()
+    conn = connect(tmp_path / "old.db")
+    with conn:  # an index written by an older stemmer: «сдачи» kept as «сдач»
+        conn.execute("UPDATE sections_fts SET body_stems = replace(body_stems, 'сда', 'сдач')")
+        conn.execute("UPDATE sections_fts SET title_stems = replace(title_stems, 'сда', 'сдач')")
+        conn.execute("UPDATE search_index SET value = 'old' WHERE key = 'stem_version'")
+    store = MaterialsStore(conn, clock)
+    hits = store.search(course_ids=["db"], query="Что сдавать по JOIN?")
+    assert "db/praktika-4#format-sdachi" not in [h.anchor for h in hits[:3]]
+    start()
+    hits = store.search(course_ids=["db"], query="Что сдавать по JOIN?")
+    assert "db/praktika-4#format-sdachi" in [h.anchor for h in hits[:3]]
+    conn.close()
