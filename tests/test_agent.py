@@ -19,7 +19,7 @@ from app.agent.drafting import NO_TASK, numbered_lines
 from app.agent.offline import REVIEW_COMMENT, OfflineLLM
 from app.agent.orchestrator import CONFIRMATION_QUESTION, Agent
 from app.agent.reply import TIME_LIMIT_TEXT, AgentReply, ReplyDraft, add_draft
-from app.agent.tools import build_registry
+from app.agent.tools import SEARCH_LIMIT, build_registry
 from app.clock import TZ, FixedClock
 from app.demo.flags import set_demo_flag
 from app.demo.seed import DATA_DIR, set_pdf_conflict
@@ -1502,6 +1502,32 @@ def test_slides_from_course_materials(deps):  # S9
         "SELECT COUNT(*) FROM audit_log WHERE tool = 'export_presentation'"
     ).fetchone()[0]
     assert audit == 1
+
+
+def test_slides_look_up_a_topical_example_outside_the_context(deps):  # real run 1, S9
+    # The real run's search found the aggregation section and not the lecture's JOIN query.
+    search = "практика 4 JOIN"
+    hits = deps.materials.search(course_ids=["db"], query=search, limit=SEARCH_LIMIT)
+    anchors = [hit.anchor for hit in hits]
+    assert "db/metodichka#praktika-po-agregacii" in anchors
+    assert not any(anchor.startswith("db/lekciya-4#") for anchor in anchors)
+    agent, _ = make_agent([s9_plan(search=search), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    # The lookup goes to the store: the trace keeps its three steps.
+    assert steps(reply) == [
+        ("get_schedule", "ok"),
+        ("search_course", "ok"),
+        ("export_presentation", "ok"),
+    ]
+    _, deck = deck_of(deps, reply)
+    (example,) = [s for s in deck.slides[2].shapes if s.has_text_frame and not s.is_placeholder]
+    code = example.text_frame.text
+    assert code.startswith("SELECT") and "JOIN" in code and "GROUP BY" not in code
+    lecture = deps.materials.get_section("db/lekciya-4#inner-join").text
+    assert code in lecture
+    sources = [s.anchor for s in reply.sources]
+    assert "db/lekciya-4#inner-join" in sources
+    assert "db/metodichka#praktika-po-agregacii" not in sources
 
 
 def test_slides_with_an_invented_date_are_not_built(deps):  # Review Focus 3

@@ -1,10 +1,14 @@
 """Pure helpers of `scripts/run_scenarios.py`: pass conditions, usage lines, rendering, scrub."""
 
+from pathlib import Path
+
 import pytest
 
 from app.export.pptx import PresentationPlan, render_presentation
 from scripts import run_scenarios as rs
 from scripts.run_scenarios import Check, Outcome, Step
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 GUIDE = (
     "# Методические указания\n\n## Практики по SQL JOIN\n\nТекст.\n\n{planted}## Сроки\n\nСроки.\n"
@@ -58,7 +62,8 @@ def test_s9_check_does_not_take_the_addendum_for_the_practice():  # final F4
         title="JOIN",
         subtitle="ИС-21",
         goals=["Цель"],
-        explanation=["SELECT * FROM a INNER JOIN b ON a.id = b.a_id"],
+        explanation=["Пункт"],
+        example="SELECT * FROM a INNER JOIN b ON a.id = b.a_id;",
         practice=["Напишите два запроса"],
     )
     content = render_presentation(deck, [(ADDENDUM, "Дополнение")], "http://stand")
@@ -70,6 +75,36 @@ def test_s9_check_does_not_take_the_addendum_for_the_practice():  # final F4
         "ссылка на «Практику 4» в ответе",
         "на слайде «Источники» ссылка на «Практику 4»",
     ]
+
+
+PRACTICE = [{"anchor": "db/praktika-4#celi", "title": "Практика 4 — Цели"}]
+EXAMPLE_CHECK = "есть пример: SQL-запрос с JOIN"
+
+
+def test_s9_check_fails_the_real_deck_with_the_aggregation_example():  # real run 1
+    # The points of that deck name INNER JOIN; its example is a GROUP BY query.
+    content = (FIXTURES / "s9-real-run-aggregation-example.pptx").read_bytes()
+    checks = rs.check_s9(reply(sources=PRACTICE, files=[{"kind": "pptx"}]), Download(content))
+    assert failed(checks) == [EXAMPLE_CHECK]
+
+
+def _deck(**over):
+    fields = {
+        "title": "JOIN",
+        "subtitle": "ИС-21",
+        "goals": ["Цель"],
+        "explanation": ["INNER JOIN оставляет пары."],
+        "practice": ["Напишите два запроса"],
+        **over,
+    }
+    content = render_presentation(PresentationPlan(**fields), [(PRACTICE[0]["anchor"], "П")], "")
+    return rs.check_s9(reply(sources=PRACTICE, files=[{"kind": "pptx"}]), Download(content))
+
+
+def test_s9_check_reads_the_example_box():
+    assert failed(_deck(example="SELECT *\nFROM a\nLEFT JOIN b ON a.id = b.a_id;")) == []
+    assert failed(_deck(example=None)) == [EXAMPLE_CHECK]
+    assert failed(_deck(example="-- JOIN\nSELECT 1;")) == [EXAMPLE_CHECK]
 
 
 # --- S1 ---------------------------------------------------------------------------------
