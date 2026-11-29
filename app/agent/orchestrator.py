@@ -10,7 +10,7 @@ from app.agent import render
 from app.agent.deps import AgentDeps
 from app.agent.intents import detect_confirmation, is_explicit_confirmation
 from app.agent.reply import AgentReply, TraceStep, append_step
-from app.agent.tools import AUDIT_STATUS, ToolRegistry
+from app.agent.tools import AUDIT_STATUS, ToolRegistry, ToolResult
 from app.agent.turn import TurnRunner
 from app.clock import TZ
 from app.export.pptx import TemplateName
@@ -247,6 +247,9 @@ class Agent:
                     f"(версия {exc.details.get('current_version')}) и запросите публикацию "
                     "заново."
                 )
+            elif exc.code == "deadline_in_past":
+                problem = render.tool_problem(ToolResult(status="invalid", detail_code=exc.code))
+                reply.text = f"Ничего не опубликовано. {problem}"
             else:
                 reply.text = f"Ничего не опубликовано: публикация невозможна ({exc.code})."
             return "invalid", exc.code

@@ -38,7 +38,9 @@ from app.agent.prompts import CurrentDraft
 from app.agent.reply import (
     TIME_LIMIT_TEXT,
     AgentReply,
+    ReplyDraft,
     TraceStep,
+    add_draft,
     append_step,
     llm_unavailable_text,
 )
@@ -59,6 +61,13 @@ from app.sources.schedule import SourceUnavailable
 
 # Continuations of a pending review that may keep the work waiting (an outage, a question).
 PENDING_REVIEW_TRIES = 2
+# Sections of the server's own lookup for a conflicting submission format: every form of
+# «сдать» shares one stem, so sections about submission rank close and five were too few.
+# The ten best cover the demo courses (twenty sections); a much larger course may need a
+# narrower query.
+FORMAT_LOOKUP_LIMIT = 10
+# Tools that save or change a draft: the reply names each draft they leave.
+DRAFT_TOOLS = frozenset({"save_draft", "update_draft", "review_submission"})
 
 
 class _TimeLimit(Exception):
@@ -250,23 +259,22 @@ class Turn:
         if not self._resolve_scope():
             return
         if review_id is not None:
-            # A message without a work continues the review unless it asks for something else.
+            # A message without a work continues the review unless it asks for something else;
+            # an answer to the review's own question resumes its plan, as the attach turn ran it.
             # «Assignment not found» forgets the work and the message is an ordinary turn; a
             # continuation that keeps it waiting counts, and the second such one releases it.
             if self.submission_id is not None:
                 turn_review.review(self, review_id)
                 return
-            if not self._other_action():
+            if resumed or not self._other_action():
                 parts, course = len(self.parts), self.course
-                if turn_review.review(self, review_id):
-                    self._count_kept_review()
+                if turn_review.review(self, review_id) or resumed:
+                    self._count_kept_review(answered=resumed, first_part=parts)
                     return
                 del self.parts[parts:]
                 self.course = course
                 self.deps.conversations.update_state(self.cid, pending_plan=None)
-            self.deps.conversations.update_state(
-                self.cid, pending_submission_id=None, pending_submission_tries=None
-            )
+            self.release_review()
         if not plan.make and (plan.edit or plan.deadline or plan.publish):
             turn_editing.current_draft_work(self)
         elif plan.make:
@@ -276,19 +284,56 @@ class Turn:
         else:
             turn_answer.small_talk(self)
 
-    def _count_kept_review(self) -> None:
-        """Count a continuation that left the work waiting; release it on the second one."""
+    def release_review(self) -> None:
+        """Forget the work waiting for its review and its count of kept continuations."""
+        self.deps.conversations.update_state(
+            self.cid, pending_submission_id=None, pending_submission_tries=None
+        )
+
+    def _count_kept_review(self, *, answered: bool, first_part: int) -> None:
+        """Count a continuation that left the work waiting; release it on the second one.
+
+        An answer to the review's question that leads to its next question is progress and is
+        not counted. A release never comes with a question: the reply's own parts from
+        `first_part` on and the stored question are withdrawn, and the release sentence ends it.
+        """
         state = self.deps.conversations.get_state(self.cid)
         if state.get("pending_submission_id") is None:
             return  # the review finished or gave the work up
+        asked = state.get("pending_plan") is not None
+        if asked and answered:
+            return
         tries = state.get("pending_submission_tries", 0) + 1
         if tries < PENDING_REVIEW_TRIES:
             self.deps.conversations.update_state(self.cid, pending_submission_tries=tries)
             return
-        self.deps.conversations.update_state(
-            self.cid, pending_submission_id=None, pending_submission_tries=None
-        )
+        self.release_review()
+        if asked:
+            self.deps.conversations.update_state(self.cid, pending_plan=None)
+            del self.parts[first_part:]
+            self.reply.sources = []
         self.parts.append(render.REVIEW_RELEASED)
+
+    def show_saved(self, draft_id: str) -> Draft:
+        """Read a saved draft back and add the server's account of it to the reply.
+
+        The draft is read back because the tool may have defaulted or ignored the deadline.
+        """
+        draft = self.deps.drafts.get(draft_id=draft_id, teacher_id=self.teacher_id)
+        current = draft.current
+        course = self.course_by_id(draft.course_id)
+        self.parts.append(
+            render.draft_saved(
+                kind=draft.kind,
+                version=current.version,
+                course_title=course["title"] if course else draft.course_id,
+                group=current.group_id,
+                title=current.title,
+                body=current.body,
+                deadline=current.deadline,
+            )
+        )
+        return draft
 
     def _other_action(self) -> bool:
         plan = self.plan
@@ -439,6 +484,17 @@ class Turn:
         )
         if result.draft_id is not None:
             self.reply.draft_id = result.draft_id
+            if name in DRAFT_TOOLS and result.status == "ok":
+                draft = self.deps.drafts.get(draft_id=result.draft_id, teacher_id=self.teacher_id)
+                add_draft(
+                    self.reply,
+                    ReplyDraft(
+                        id=draft.id,
+                        kind=draft.kind.value,
+                        title=draft.current.title,
+                        version=draft.current.version,
+                    ),
+                )
         return result
 
     def _course_id(self) -> str | None:
@@ -512,7 +568,7 @@ class Turn:
             settled, open_pair = formats.settle(
                 sections,
                 lambda course_id, query: self.deps.materials.search(
-                    course_ids=[course_id], query=query
+                    course_ids=[course_id], query=query, limit=FORMAT_LOOKUP_LIMIT
                 ),
                 formats.stored_choices(self.deps.conversations, self.cid),
                 self.deps.materials.get_section,
