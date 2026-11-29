@@ -535,6 +535,14 @@ def check_s8(
     ]
 
 
+def _without_leading_comments(code: str) -> str:
+    """The code from its first line that is neither blank nor an SQL comment («--»)."""
+    lines = code.splitlines()
+    while lines and (not lines[0].strip() or lines[0].lstrip().startswith("--")):
+        lines.pop(0)
+    return "\n".join(lines).lstrip()
+
+
 def check_s9(reply: dict[str, Any], download: Any) -> list[Check]:
     files = reply.get("files", [])
     checks = [
@@ -590,8 +598,8 @@ def check_s9(reply: dict[str, Any], download: Any) -> list[Check]:
         Check(
             "есть пример: SQL-запрос с JOIN",
             any(
-                text.lstrip().upper().startswith(SQL_STARTS) and "JOIN" in text.upper()
-                for text in examples
+                query.upper().startswith(SQL_STARTS) and "JOIN" in query.upper()
+                for query in map(_without_leading_comments, examples)
             ),
         ),
         Check(

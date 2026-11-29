@@ -494,6 +494,66 @@ def test_slides_plan_compares_the_topic_with_the_code_only():
     assert [s.anchor for s in used] == [goals.anchor, code.anchor]
 
 
+def _example(context, topic="SQL JOIN", search="", lookup=None):
+    deck, _ = drafting.slides_plan(
+        topic=topic,
+        search=search,
+        course_title="Базы данных",
+        group=None,
+        base_sections=[_slide_section("x", "Цели", "Цель.")],
+        context=context,
+        points=POINTS,
+        lookup=lookup,
+    )
+    return deck.example
+
+
+def _coded(slug, code, title="Пример"):
+    return _slide_section(slug, title, f"Текст.\n```sql\n{code}\n```")
+
+
+def test_a_topic_word_matches_only_as_a_whole_word():
+    sqlite = _coded("a", "SELECT name FROM sqlite_master;")
+    comment = _coded("b", "-- sql\nSELECT 1;")
+    assert _example([sqlite, comment]) == "-- sql\nSELECT 1;"
+    assert _example([_coded("a", "SELECT * FROM rejoined;"), comment]) == "-- sql\nSELECT 1;"
+
+
+def test_the_block_with_the_most_topic_words_wins():
+    comment = _coded("a", "-- SQL\nSELECT 1;")
+    joined = _coded("b", "SELECT * FROM a INNER JOIN b ON a.id = b.a_id;")
+    # «sql», «join» and «inner» are topic words: the JOIN block has two, the comment one.
+    example = _example([comment, joined], search="INNER JOIN")
+    assert example == "SELECT * FROM a INNER JOIN b ON a.id = b.a_id;"
+    # A tie keeps the first block in order.
+    assert _example([comment, joined]) == "-- SQL\nSELECT 1;"
+
+
+def test_no_topic_words_make_no_lookup():
+    def lookup(query):
+        raise AssertionError(f"looked up {query!r}")
+
+    assert _example([_coded("a", "SELECT 1;")], topic="по 4", lookup=lookup) == "SELECT 1;"
+
+
+def test_a_russian_topic_finds_its_example_by_the_section_title(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    lecture = deps.materials.get_section(LECTURE)
+    example = _example([lecture, aggregation], topic="Агрегация", search="агрегирование данных")
+    assert "GROUP BY" in example
+    # The title rule also reads the lookup's sections.
+    found = _example(
+        [lecture], topic="Агрегация", search="агрегирование данных", lookup=lambda q: [aggregation]
+    )
+    assert "GROUP BY" in found
+
+
+def test_a_join_lesson_searched_in_russian_still_gets_the_join_query(deps):
+    aggregation = deps.materials.get_section(AGGREGATION)
+    lecture = deps.materials.get_section(LECTURE)
+    assert _example([aggregation, lecture], search="соединения таблиц") == INNER_JOIN_EXAMPLE
+
+
 def test_slides_plan_never_makes_an_empty_slide():
     goals = _slide_section("x", "Цели", "  \n- \n")
     task = _slide_section("x", "Задание", "\n   \n")
