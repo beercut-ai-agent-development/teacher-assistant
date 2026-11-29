@@ -1,21 +1,21 @@
 // Leaving an editor with unsaved changes asks first: a route change (router blocker), the editor's
-// own «Отменить правку» (`guard`), and closing the tab (`beforeunload`).
+// own «Отменить правку» (`guard`), and closing the tab (`beforeunload`). `useDiscardGuard` is the
+// question alone, for a change of state around an editor (the conversation's desk panel closing
+// or showing something else); a router has one blocker, which the editor itself holds.
 import { useEffect, useState } from 'react'
 import { useBlocker } from 'react-router'
 import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 
-export function useUnsavedChanges(isDirty: boolean) {
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => isDirty && currentLocation.pathname !== nextLocation.pathname)
-  const [pending, setPending] = useState<(() => void) | null>(null)
+interface Blocked {
+  isBlocked: boolean
+  reset: () => void
+  proceed: () => void
+}
 
-  useEffect(() => {
-    if (!isDirty) return
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [isDirty])
+const NOT_BLOCKED: Blocked = { isBlocked: false, reset: () => {}, proceed: () => {} }
+
+function useAskBeforeDiscard(isDirty: boolean, blocked: Blocked) {
+  const [pending, setPending] = useState<(() => void) | null>(null)
 
   /** Runs `action` at once, or after the teacher agrees to drop the changes. */
   const guard = (action: () => void) => {
@@ -23,13 +23,13 @@ export function useUnsavedChanges(isDirty: boolean) {
     else action()
   }
 
-  const isOpen = blocker.state === 'blocked' || pending !== null
+  const isOpen = blocked.isBlocked || pending !== null
   const stay = () => {
-    if (blocker.state === 'blocked') blocker.reset()
+    if (blocked.isBlocked) blocked.reset()
     setPending(null)
   }
   const leave = () => {
-    if (blocker.state === 'blocked') blocker.proceed()
+    if (blocked.isBlocked) blocked.proceed()
     pending?.()
     setPending(null)
   }
@@ -47,4 +47,28 @@ export function useUnsavedChanges(isDirty: boolean) {
     />
   )
   return { guard, dialog }
+}
+
+/** The question before dropping unsaved changes, for changes of state only (no router blocker). */
+export function useDiscardGuard(isDirty: boolean) {
+  return useAskBeforeDiscard(isDirty, NOT_BLOCKED)
+}
+
+export function useUnsavedChanges(isDirty: boolean) {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => isDirty && currentLocation.pathname !== nextLocation.pathname)
+
+  useEffect(() => {
+    if (!isDirty) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [isDirty])
+
+  return useAskBeforeDiscard(isDirty, {
+    isBlocked: blocker.state === 'blocked',
+    reset: () => blocker.reset?.(),
+    proceed: () => blocker.proceed?.(),
+  })
 }
