@@ -244,6 +244,11 @@ SMALL_TALK_MESSAGES = [
 ]
 
 
+def test_small_talk_names_the_slides_and_the_review():  # final minor 6
+    for text in (compose.SMALL_TALK_SYSTEM, OfflineLLM().complete(SMALL_TALK_MESSAGES).content):
+        assert "слайды" in text and "проверить присланную работу студента" in text
+
+
 class Timer:
     def __init__(self):
         self.now = 1000.0

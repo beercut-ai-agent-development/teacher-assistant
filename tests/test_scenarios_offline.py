@@ -2,6 +2,9 @@
 
 import io
 import json
+import os
+import shutil
+import stat
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -223,9 +226,43 @@ def test_without_out_an_offline_run_writes_into_a_new_temp_directory(capsys):
     assert main(["--offline", "--only", "S1"]) == 0
     printed = capsys.readouterr().out
     path = Path(printed.split("Протокол: ")[1].strip())
-    assert path.is_file()
-    assert path.parent.parent == Path(tempfile.gettempdir())
-    assert not path.is_relative_to(run_scenarios.DEFAULT_OUT)
+    try:
+        assert path.is_file()
+        assert path.parent.parent == Path(tempfile.gettempdir())
+        assert path.parent.name.startswith("scenarios-")
+        assert not path.is_relative_to(run_scenarios.DEFAULT_OUT)
+    finally:
+        shutil.rmtree(path.parent, ignore_errors=True)
+
+
+EARLIER = {"s9-slides.pptx": b"earlier deck", "s10-review.md": b"earlier review"}
+
+
+def test_a_run_stopped_by_the_cap_keeps_earlier_artifacts(tmp_path):  # final F4
+    for name, data in EARLIER.items():
+        (tmp_path / name).write_bytes(data)
+    result = offline_run(tmp_path, ["S1", "S3"], max_requests=1)
+    assert result.stopped and result.finished
+    for name, data in EARLIER.items():
+        assert (tmp_path / name).read_bytes() == data
+
+
+def test_a_run_with_a_skipped_scenario_keeps_earlier_artifacts(tmp_path, monkeypatch):  # F4
+    for name, data in EARLIER.items():
+        (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(SCENARIOS["S3"], "run", lambda runner: [Check("нарочно", False)])
+    result = offline_run(tmp_path, ["S5"])
+    assert result.stopped is None and result.outcomes["S5"].skipped
+    for name, data in EARLIER.items():
+        assert (tmp_path / name).read_bytes() == data
+
+
+def test_a_written_file_has_the_usual_mode(tmp_path):  # final F4
+    umask = os.umask(0)
+    os.umask(umask)
+    target = tmp_path / "protocol.md"
+    run_scenarios.atomic_write(target, b"text")
+    assert stat.S_IMODE(target.stat().st_mode) == 0o666 & ~umask
 
 
 def test_a_non_json_error_of_the_chat_is_a_recorded_failed_step():
@@ -341,8 +378,12 @@ def test_only_a_full_real_run_writes_into_the_default_directory(tmp_path, monkey
     assert seen["out"] == tmp_path / "protocol"
     for argv in (["--only", "S1"], ["--offline"]):
         assert main(argv) == 0
-        assert seen["out"] != tmp_path / "protocol"
-        assert seen["out"].parent == Path(tempfile.gettempdir())
+        try:
+            assert seen["out"] != tmp_path / "protocol"
+            assert seen["out"].parent == Path(tempfile.gettempdir())
+        finally:
+            if seen["out"].name.startswith("scenarios-"):
+                shutil.rmtree(seen["out"], ignore_errors=True)
 
 
 def test_a_refused_run_creates_no_output_directory(monkeypatch):

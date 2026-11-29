@@ -1322,6 +1322,23 @@ def files_of(deps):
     return deps.files.list(teacher_id=TEACHER)
 
 
+def test_a_slide_point_that_states_a_score_is_dropped(deps):  # final minor 5
+    scored = "За два запроса — 6 баллов."
+    agent, _ = make_agent([s9_plan(), points_reply([POINTS[0], scored, POINTS[2]])])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert reply.status == "ok" and len(reply.files) == 1
+    assert deck_texts(deps, reply)[1] == [POINTS[0], POINTS[2]]
+    assert render.SLIDES_POINTS_REJECTED in reply.text
+
+
+def test_slides_without_any_usable_point_name_the_topic(deps):  # final minor 5
+    agent, _ = make_agent([s9_plan(), points_reply(["3 из 10.", "6 баллов.", "10/10."])])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    assert len(reply.files) == 1
+    assert deck_texts(deps, reply)[1] == ["Тема занятия: SQL JOIN"]
+    assert render.SLIDES_POINTS_REJECTED in reply.text
+
+
 def test_slides_from_course_materials(deps):  # S9
     agent, llm = make_agent([s9_plan(), points_reply()])
     cid = deps.conversations.create(TEACHER)
@@ -1697,8 +1714,11 @@ def test_a_pending_review_is_released_after_two_kept_continuations(deps):  # fix
     agent, _ = make_agent([plan(search="SQL JOIN")])
     second = ask(agent, deps, cid, "Что такое LEFT JOIN?")
     assert second.text.endswith(render.REVIEW_RELEASED) and second.review is None
+    # The release never comes with a question: the course question is withdrawn with it.
+    assert second.text == render.REVIEW_RELEASED
     state = deps.conversations.get_state(cid)
     assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+    assert "pending_plan" not in state
     agent, _ = make_agent([plan(), said("Пожалуйста!")])
     third = ask(agent, deps, cid, "спасибо")
     assert third.text == "Пожалуйста!" and third.review is None
@@ -2045,6 +2065,42 @@ def test_a_choice_holds_only_for_its_pair(deps, pdf_conflict):  # E3
     assert SQL_FORMAT not in [s.anchor for s in reply.sources]
 
 
+def add_zip_requirement(deps):
+    deps.materials.upsert_document(
+        course_id="db",
+        slug="praktika-4-zip",
+        title="Ещё одно дополнение к практике 4",
+        kind="note",
+        markdown="## Сдача архивом\n\nСдайте практику 4 одним ZIP-архивом.",
+    )
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [("первое", "первое"), ("первое", "второе"), ("второе", "первое"), ("второе", "второе")],
+)
+def test_three_conflicting_formats_never_ask_the_same_pair_twice(deps, pdf_conflict, answers):
+    # final item 11: SQL, PDF and ZIP in one course, chosen one after another.
+    add_zip_requirement(deps)
+    agent, _ = make_agent([assignment_plan(), said(SUGGESTION)])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, E3_ASSIGNMENT)
+    asked = []
+    for answer in [*answers, "первое"]:
+        pending = deps.conversations.get_state(cid).get("pending_plan")
+        if pending is None:
+            break
+        asked.append(frozenset(pending["conflict"]))
+        reply = ask(agent, deps, cid, answer)
+    assert len(asked) == len(set(asked)) == 2
+    assert "pending_plan" not in deps.conversations.get_state(cid)
+    ((draft_id, kind),) = drafts_of(deps)
+    assert kind == "assignment" and reply.draft_id == draft_id
+    body = deps.drafts.get(draft_id=draft_id, teacher_id=TEACHER).current.body
+    shown = [fmt for fmt in ("practice4.sql", "PDF-файлом", "ZIP-архивом") if fmt in body]
+    assert len(shown) == 1
+
+
 ADDENDUM_QUERY = "дополнение"
 
 
@@ -2112,6 +2168,58 @@ def test_a_review_asks_about_conflicting_formats_once(deps, pdf_conflict):  # E3
     assert finished.review is not None and finished.review.points == 3
     assert [s.tool for s in finished.trace] == ["search_course", "review_submission"]
     assert "pending_submission_id" not in deps.conversations.get_state(cid)
+
+
+def assert_review_saved_unpublished(deps, cid, reply):
+    assert [s.tool for s in reply.trace] == ["search_course", "review_submission"]
+    assert reply.review is not None and reply.review.points == 3
+    assert [kind for _, kind in drafts_of(deps)] == ["feedback"]
+    assert reply.text.endswith(render.NOT_PUBLISHABLE) and reply.preview is None
+    assert previews(deps) == 0 and deps.publication.count_publications() == 0
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
+
+
+def test_a_format_choice_finishes_a_review_asked_to_be_published(deps, pdf_conflict):  # final F1
+    reply, llm, cid = review_turn(
+        deps, [s10_plan(publish=True), said(COMMENT)], text=f"{S10_TEXT} и опубликуй"
+    )
+    assert reply.text == CONFLICT_TEXT and reply.review is None
+    finished = ask(Agent(llm=llm, registry=build_registry()), deps, cid, "второе")
+    assert_review_saved_unpublished(deps, cid, finished)
+
+
+def test_a_course_answer_finishes_a_review_asked_to_be_published(deps):  # final F1
+    reply, llm, cid = review_turn(
+        deps,
+        [plan(search="SQL JOIN", publish=True), said(COMMENT)],
+        text="Проверь работу по JOIN и опубликуй",
+    )
+    assert reply.text == render.clarify_course(COURSES)
+    finished = ask(Agent(llm=llm, registry=build_registry()), deps, cid, "Базы данных")
+    assert_review_saved_unpublished(deps, cid, finished)
+
+
+def test_answers_that_lead_to_the_next_question_keep_the_review(deps, pdf_conflict):  # final F2
+    _, _, cid = review_turn(deps, [plan()], text="Проверь работу")
+    agent, _ = make_agent([plan(search="SQL JOIN")])
+    asked = ask(agent, deps, cid, "Это работа по JOIN")
+    assert asked.text == render.clarify_course(COURSES)
+    assert deps.conversations.get_state(cid)["pending_submission_tries"] == 1
+    agent, _ = make_agent([])
+    formats_asked = ask(agent, deps, cid, "Базы данных")
+    assert formats_asked.text.startswith("В материалах курса два разных требования")
+    assert formats_asked.text.endswith("Ответьте «первое» или «второе», и я продолжу.")
+    assert render.REVIEW_RELEASED not in formats_asked.text
+    state = deps.conversations.get_state(cid)
+    assert state["pending_submission_tries"] == 1 and "conflict" in state["pending_plan"]
+    agent, _ = make_agent([said(COMMENT)])
+    finished = ask(agent, deps, cid, "второе")
+    assert [s.tool for s in finished.trace] == ["search_course", "review_submission"]
+    assert finished.review is not None and finished.review.points == 3
+    assert [kind for _, kind in drafts_of(deps)] == ["feedback"]
+    state = deps.conversations.get_state(cid)
+    assert "pending_submission_id" not in state and "pending_submission_tries" not in state
 
 
 def test_without_the_addendum_the_format_question_is_answered(deps):  # E3 off, S2-S4 as before

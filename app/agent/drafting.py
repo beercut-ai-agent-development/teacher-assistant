@@ -294,9 +294,9 @@ def slides_plan(
 ) -> tuple[PresentationPlan, list[Section]]:
     """The deck and the sections quoted on it, in slide order and each once.
 
-    Everything is quoted from the materials except the model's three points; an empty section
-    falls back to the next rule, so no slide is ever empty. `format_override` is the format
-    section the teacher chose over the base one (D5).
+    Everything is quoted from the materials except the model's points; an empty section, or no
+    point left, falls back to the next rule, so no slide is ever empty. `format_override` is the
+    format section the teacher chose over the base one (D5).
     """
     title = _bullet(topic) or DEFAULT_TOPIC
     quoted: list[Section] = []
@@ -332,7 +332,7 @@ def slides_plan(
         subtitle=_bullet(", ".join(filter(None, [course_title, group and f"группа {group}"])))
         or title,
         goals=goals,
-        explanation=list(points),
+        explanation=list(points) or [_bullet(f"Тема занятия: {title}")],
         example=example,
         practice=practice,
     )

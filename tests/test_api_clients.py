@@ -325,7 +325,8 @@ def test_malformed_submission_requests(api):
 
 
 @pytest.mark.parametrize(
-    "declared", ["²".encode("latin-1"), "１２".encode(), b"12abc", b"-5", b" "]
+    "declared",
+    ["²".encode("latin-1"), "１２".encode(), b"12abc", b"-5", b" ", b"1" * 13, b"9" * 5000],
 )
 def test_a_content_length_that_is_not_an_integer_is_refused(api, declared):  # wave 5
     client, _ = api()
@@ -637,6 +638,9 @@ def test_one_name_rule_for_both_paths(api):
     assert json_name() == json_name(name="") == json_name(name="   ") == "submission.sql"
     assert file_name() == file_name("") == file_name("  ") == "upload.sql"
     assert json_name(name=long_name) == file_name(long_name) == long_name[:200]
+    # The name is shown in the title «Отзыв: {name}»: one line, no control characters.
+    hostile = "  Иванов\n\tПётр\x07\x1b.sql\r\n"
+    assert json_name(name=hostile) == file_name(hostile) == "Иванов Пётр.sql"
 
 
 def test_pdf_conflict_toggle_restores_the_baseline_and_is_idempotent(api):
