@@ -1,7 +1,13 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
 import { sessionValue } from '../api/storage'
+
+// Every render is under React.StrictMode, as the app is (main.tsx): renders and effects run
+// twice, so a component that only works with a single render fails here as in the browser.
+// The screens are lazy chunks: under a full parallel run the first import of a heavy screen
+// (the chat) can take longer than the default second, so `findBy…` waits up to five.
+configure({ reactStrictMode: true, asyncUtilTimeout: 5000 })
 
 // jsdom lacks these browser APIs that Astryx and the motion code read.
 if (!window.matchMedia) {
@@ -42,6 +48,7 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
 
 // jsdom does not scroll; screens call this when a link points to a section.
 Element.prototype.scrollIntoView ??= function scrollIntoView() {}
+Element.prototype.scrollTo ??= function scrollTo() {}
 
 // jsdom has no object URLs; tests spy on these (restored after each test).
 URL.createObjectURL ??= () => 'blob:test'

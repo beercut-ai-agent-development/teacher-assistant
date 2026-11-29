@@ -1,5 +1,6 @@
 // Response bodies in the shapes the backend returns (taken from the offline stand), for tests.
 import type {
+  AgentReply,
   AuditRecord,
   DocumentContent,
   DocumentInfo,
@@ -7,6 +8,8 @@ import type {
   DraftVersion,
   Preview,
   Publication,
+  ReviewReply,
+  Section,
   StoredFile,
   SubmissionInfo,
 } from '../api/types'
@@ -140,4 +143,65 @@ export const auditRecords: AuditRecord[] = [
 
 export function apiError(code: string, message: string, details: Record<string, unknown> = {}) {
   return { error: { code, message, details } }
+}
+
+export const offlineNote =
+  'Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания и материалов, связный текст — заготовка.'
+
+/** A reply of `POST /api/chat` as the offline stand returns it (S2 after the course is named). */
+export function agentReply(overrides: Partial<AgentReply> = {}): AgentReply {
+  return {
+    conversation_id: 'cnv_1',
+    request_id: 'req_1',
+    trace_id: 'trc_1',
+    status: 'ok',
+    text: `Практическое занятие по теме «SQL JOIN» курса «Базы данных». Рассчитано на одну пару. [1]\n\nИсточники:\n[1] Практика 4. Соединения таблиц (JOIN)\n\n${offlineNote}`,
+    trace: [
+      {
+        tool: 'search_course',
+        status: 'ok',
+        detail_code: null,
+        sources: [
+          { anchor: 'db/praktika-4#intro', title: 'Практика 4. Соединения таблиц (JOIN)' },
+          { anchor: 'db/praktika-4#celi', title: 'Практика 4. Соединения таблиц (JOIN) — Цели' },
+        ],
+      },
+    ],
+    sources: [{ anchor: 'db/praktika-4#intro', title: 'Практика 4. Соединения таблиц (JOIN)' }],
+    draft_id: null,
+    preview: null,
+    publication: null,
+    offline: true,
+    files: [],
+    review: null,
+    ...overrides,
+  }
+}
+
+export function section(overrides: Partial<Section> = {}): Section {
+  return {
+    anchor: 'db/praktika-4#intro',
+    course_id: 'db',
+    document_slug: 'praktika-4',
+    document_title: 'Практика 4. Соединения таблиц (JOIN)',
+    section_title: 'Практика 4. Соединения таблиц (JOIN)',
+    text: 'Практическое занятие по теме «SQL JOIN». Рассчитано на одну пару.',
+    ...overrides,
+  }
+}
+
+/** The review of practice4-partial.sql (S10), with one criterion left to the teacher. */
+export function review(overrides: Partial<ReviewReply> = {}): ReviewReply {
+  return {
+    draft_id: 'drf_review',
+    submission_id: 'sub_90db46913103',
+    points: 3,
+    maximum: 10,
+    criteria: [
+      { criterion: 'INNER JOIN', points: 3, maximum: 3, found: true, fragment: 'INNER JOIN customers AS c ON c.id = o.customer_id', advice: null },
+      { criterion: 'LEFT JOIN', points: 0, maximum: 3, found: false, fragment: null, advice: 'Начните запрос с customers и присоедините orders через LEFT JOIN.' },
+      { criterion: 'Сравнение результатов', points: null, maximum: 4, found: null, fragment: null, advice: null },
+    ],
+    ...overrides,
+  }
 }
