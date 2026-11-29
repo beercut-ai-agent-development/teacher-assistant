@@ -3,3 +3,5 @@
 .env.*
 data
 **/__pycache__
+.git
+web/node_modules

@@ -73,22 +73,43 @@ def test_two_first_rollouts_generate_different_codes(tmp_path):
     assert len(codes) == 2
 
 
-def _stub_path(tmp_path: Path, up_results: list[int], build_result: int = 0) -> dict[str, str]:
+SSH_STUB = 'while [ "$1" = -o ]; do shift 2; done\nshift\nexec bash -c "$*"\n'
+OK = "exit 0\n"
+
+
+def _stub_path(
+    tmp_path: Path,
+    srv: Path,
+    up_results: list[int],
+    *,
+    build_result: int = 0,
+    ps: str = "cid-old",
+    has_previous: bool = True,
+) -> dict[str, str]:
     """A PATH whose ssh runs the payload locally and whose docker only records its calls."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    log = tmp_path / "docker.log"
-    ups = tmp_path / "ups"
+    log, ups, tagged = tmp_path / "docker.log", tmp_path / "ups", tmp_path / "tagged"
     ups.write_text(" ".join(str(code) for code in up_results))
-    _tool(bin_dir, "ssh", 'shift; exec "$@"\n')
+    (tmp_path / "ps").write_text(ps)
+    _tool(bin_dir, "ssh", SSH_STUB)
+    _tool(bin_dir, "chown", f'echo "chown $*" >> "{log}"\n')
+    previous = "echo sha256:older" if has_previous else "exit 1"
     _tool(
         bin_dir,
         "docker",
         f"""echo "$*" >> "{log}"
 case "$*" in
-  *" ps -q app") echo cid-old ;;
+  *" ps -q app") cat "{tmp_path / "ps"}" ;;
   "inspect --format {{{{.Image}}}} cid-old") echo sha256:old ;;
+  "image inspect --format {{{{.Id}}}} teacher-assistant-app:previous")
+    if [ -e "{tagged}" ]; then echo sha256:old; else {previous}; fi ;;
+  "image inspect --format {{{{.Id}}}} teacher-assistant-app:latest") echo sha256:new ;;
+  "image tag "*" teacher-assistant-app:previous") touch "{tagged}" ;;
   *" build app") exit {build_result} ;;
+  "exec cid-old python "*)
+    for out; do :; done
+    out="{srv}/data${{out#/app/data}}"; mkdir -p "$out"; echo backup > "$out/app.db" ;;
   *" up "*)
     read -r first rest < "{ups}"; echo "$rest" > "{ups}"; exit "$first" ;;
 esac
@@ -101,9 +122,23 @@ def _docker_calls(tmp_path: Path) -> list[str]:
     return (tmp_path / "docker.log").read_text().splitlines()
 
 
-def test_unhealthy_release_restores_the_previous_image(tmp_path):
-    env = _stub_path(tmp_path, up_results=[1, 0])
-    r = _bash("HOST=stand; remote release /opt/ta proxy-net", env=env)
+def _release(tmp_path: Path, srv: Path, **stub):
+    env = _stub_path(tmp_path, srv, **stub)
+    return _bash('HOST=stand; remote release "$1" proxy-net', str(srv), env=env)
+
+
+@pytest.fixture
+def live(tmp_path):
+    """A release directory whose database the running container has been writing."""
+    root = tmp_path / "srv"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "app.db").write_text("migrated by the new image")
+    (root / "data" / "app.db-wal").write_text("wal")
+    return root
+
+
+def test_unhealthy_release_restores_the_previous_image_and_database(tmp_path, live):
+    r = _release(tmp_path, live, up_results=[1, 0])
     assert r.returncode == 1
     assert "ROLLED BACK" in r.stderr
     calls = _docker_calls(tmp_path)
@@ -114,24 +149,129 @@ def test_unhealthy_release_restores_the_previous_image(tmp_path):
     ]
     ups = [c for c in calls if " up " in c]
     assert len(ups) == 2
-    assert all("--wait" in c and "--no-build" in c for c in ups)
-    # The previous image is tagged before the new one is built.
-    assert calls.index(tags[0]) < next(i for i, c in enumerate(calls) if c.endswith(" build app"))
+    assert all("--wait" in c and "--no-build" in c and "-p teacher-assistant" in c for c in ups)
+    order = [
+        next(i for i, c in enumerate(calls) if key(c))
+        for key in (
+            lambda c: c == tags[0],
+            lambda c: c.endswith(" build app"),
+            lambda c: c.startswith("exec cid-old python"),
+            lambda c: " up " in c,
+            lambda c: c.endswith(" stop app"),
+            lambda c: c == tags[1],
+        )
+    ]
+    assert order == sorted(order)
+    assert (live / "data" / "app.db").read_text() == "backup\n"
+    assert not (live / "data" / "app.db-wal").exists()
+    assert "chown 10001:10001 " + str(live / "data" / "app.db") in calls
+    assert not [c for c in calls if c.startswith("rmi")]
 
 
-def test_failed_build_leaves_the_running_container_alone(tmp_path):
-    env = _stub_path(tmp_path, up_results=[0], build_result=1)
-    r = _bash("HOST=stand; remote release /opt/ta proxy-net", env=env)
+def test_failed_build_leaves_the_running_container_alone(tmp_path, live):
+    r = _release(tmp_path, live, up_results=[0], build_result=1)
     assert r.returncode == 1
     assert "running container is unchanged" in r.stderr
-    assert not [c for c in _docker_calls(tmp_path) if " up " in c]
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if " up " in c or c.startswith(("exec", "rmi"))]
 
 
-def test_healthy_release_succeeds_without_rollback(tmp_path):
-    env = _stub_path(tmp_path, up_results=[0])
-    r = _bash("HOST=stand; remote release /opt/ta proxy-net", env=env)
+def test_healthy_release_keeps_three_copies_and_removes_the_superseded_image(tmp_path, live):
+    for stamp in ("20261101T000000Z", "20261102T000000Z", "20261103T000000Z"):
+        (live / "data" / "backup" / stamp).mkdir(parents=True)
+    r = _release(tmp_path, live, up_results=[0])
     assert r.returncode == 0, r.stderr
-    assert "previous teacher-assistant-app:latest" not in "\n".join(_docker_calls(tmp_path))
+    calls = _docker_calls(tmp_path)
+    assert "image tag teacher-assistant-app:previous teacher-assistant-app:latest" not in calls
+    copies = sorted(p.name for p in (live / "data" / "backup").iterdir())
+    assert len(copies) == 3 and "20261101T000000Z" not in copies
+    assert (live / "data" / "backup" / copies[-1] / "app.db").exists()
+    assert [c for c in calls if c.startswith("rmi")] == ["rmi sha256:older"]
+    assert any(
+        c.startswith("compose -p teacher-assistant") and c.endswith(" build app") for c in calls
+    )
+
+
+def test_first_rollout_that_fails_its_health_check_has_nothing_to_restore(tmp_path, live):
+    r = _release(tmp_path, live, up_results=[1], ps="", has_previous=False)
+    assert r.returncode == 1
+    assert "first rollout" in r.stderr
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if c.startswith(("image tag", "exec", "rmi")) or "stop" in c]
+    assert len([c for c in calls if " up " in c]) == 1
+
+
+def test_two_running_containers_stop_the_rollout_before_anything_is_tagged(tmp_path, live):
+    r = _release(tmp_path, live, up_results=[0], ps="cid-a\ncid-b\n")
+    assert r.returncode == 1
+    assert "found 2 app containers" in r.stderr
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if c.startswith("image tag") or " build " in c or " up " in c]
+
+
+def test_a_failed_rollback_says_so(tmp_path, live):
+    r = _release(tmp_path, live, up_results=[1, 1])
+    assert r.returncode == 1
+    assert "ROLLBACK FAILED" in r.stderr
+    assert "ROLLED BACK" not in r.stderr
+
+
+def _prepare(tmp_path: Path, srv: Path):
+    env = _stub_path(tmp_path, srv, up_results=[0])
+    return _bash('HOST=stand; remote prepare_server "$1" proxy-net', str(srv), env=env)
+
+
+def test_a_foreign_non_empty_directory_is_refused(tmp_path):
+    srv = tmp_path / "srv"
+    srv.mkdir()
+    (srv / "index.php").write_text("someone else's site")
+    r = _prepare(tmp_path, srv)
+    assert r.returncode == 1
+    assert "refusing" in r.stderr
+    assert sorted(p.name for p in srv.iterdir()) == ["index.php"]
+
+
+def test_a_new_directory_gets_the_marker_and_a_marked_one_is_accepted(tmp_path):
+    srv = tmp_path / "srv"
+    r = _prepare(tmp_path, srv)
+    assert r.returncode == 0, r.stderr
+    assert (srv / ".teacher-assistant").exists() and (srv / "data").is_dir()
+    assert "chown -R 10001:10001 " + str(srv / "data") in _docker_calls(tmp_path)
+    (srv / "app" / "main.py").write_text("")
+    assert (
+        _bash(
+            'HOST=stand; remote prepare_server "$1" proxy-net',
+            str(srv),
+            env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
+        ).returncode
+        == 0
+    )
+
+
+def test_a_failed_settings_write_leaves_no_temporary_file(tmp_path, server):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _tool(bin_dir, "mv", "exit 1\n")
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    r = _bash('create_settings "$1" ""', str(server), env=env)
+    assert r.returncode == 1
+    assert not (server / ".env").exists()
+    assert not list(server.glob(".env*"))
+
+
+@pytest.mark.parametrize(("flock", "taken"), [(OK, True), ("exit 1\n", False)])
+def test_the_rollout_lock(tmp_path, flock, taken):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _tool(bin_dir, "ssh", SSH_STUB)
+    _tool(bin_dir, "flock", flock)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": str(tmp_path)}
+    r = _bash('HOST=stand; hold_lock "$1" && echo HELD', str(tmp_path), env=env)
+    assert (r.returncode == 0 and "HELD" in r.stdout) is taken
+    if not taken:
+        assert "another rollout is running" in r.stderr
+    assert (tmp_path / ".rollout.lock").exists()
+    assert not list(tmp_path.glob("rollout.*")), "the fifo directory is removed on exit"
 
 
 def test_dry_run_touches_nothing(tmp_path):
@@ -151,8 +291,10 @@ def test_dry_run_touches_nothing(tmp_path):
     assert r.returncode == 0, r.stderr
     assert not marker.exists()
     assert "rsync" in r.stdout and "release /opt/teacher-assistant" in r.stdout
+    assert "flock -n /opt/teacher-assistant/.rollout.lock" in r.stdout
     copied = [line for line in r.stdout.splitlines() if line.startswith("+ rsync")]
     assert copied and all(".env\\*" in line for line in copied)
+    assert all("--no-owner --no-group" in line and "BatchMode=yes" in line for line in copied)
     for line in copied:
         assert not any(part in line for part in (".git", "tests", "node_modules", "data"))
 
@@ -166,6 +308,7 @@ def test_dry_run_touches_nothing(tmp_path):
         ["root@h", "relative"],
         ["--public-url", "https://x$(id)", "root@h"],
         ["--public-url", "ftp://x", "root@h"],
+        ["--public-url", "http://x", "root@h"],
     ],
 )
 def test_unsafe_arguments_are_refused(args):

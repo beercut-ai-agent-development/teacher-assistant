@@ -1,5 +1,6 @@
 # The stand. Run from the release directory (deploy/rollout.sh does):
-#   docker compose --project-directory /opt/teacher-assistant -f deploy/compose.server.yml up -d
+#   docker compose -p teacher-assistant --project-directory /opt/teacher-assistant \
+#     -f deploy/compose.server.yml up -d
 # No published ports: the server's reverse proxy reaches the app by its alias on PROXY_NETWORK.
 name: teacher-assistant
 
@@ -13,6 +14,8 @@ services:
     volumes:
       - ./data:/app/data
     restart: unless-stopped
+    # It uses about 80 MB; the limit keeps the shared server's other sites safe.
+    mem_limit: 512m
     networks:
       proxy:
         aliases:
