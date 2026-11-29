@@ -1,0 +1,243 @@
+// The screens of «Ещё» and the drafts list: their rows, empty and error states, the upload of a
+// work, the stand's switches, the reset, a download handed to the share sheet and «Проверить».
+import { userEvent } from '@testing-library/react-native'
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import * as DocumentPicker from 'expo-document-picker'
+import * as Sharing from 'expo-sharing'
+
+import { TOKEN_KEY } from '@/session'
+import {
+  AUDIT,
+  DRAFT_ASSIGNMENT,
+  FILES,
+  FLAGS,
+  FLAGS_MATERIALS_DOWN,
+  MATERIAL,
+  MATERIALS,
+  MATERIALS_DOWN,
+  PUBLICATIONS,
+  SUBMISSION,
+  SUBMISSION_TOO_LARGE,
+  SUBMISSIONS,
+} from '../fixtures'
+import { fileSystemMock } from '../file-system'
+import { secureStoreMock } from '../secure-store'
+import { apiError, SIGNED_IN_ROUTES, stubServer } from '../server'
+
+const SERVER_DOWN = apiError(500, 'internal_error', 'Внутренняя ошибка сервера.')
+
+beforeEach(() => {
+  secureStoreMock.__seed(TOKEN_KEY, 'token-demo-1')
+})
+
+async function open(url: string, text: string) {
+  await renderRouter('./src/app', { initialUrl: url })
+  await screen.findByText(text)
+  return userEvent.setup()
+}
+
+describe('every list has its rows, its empty state and its error state', () => {
+  const LISTS = [
+    { url: '/drafts', route: 'GET /api/drafts', full: { drafts: [DRAFT_ASSIGNMENT] }, empty: { drafts: [] }, row: DRAFT_ASSIGNMENT.current.title, emptyText: 'Черновиков пока нет', errorText: 'Не удалось загрузить черновики' },
+    { url: '/more/publications', route: 'GET /api/publications', full: PUBLICATIONS, empty: { publications: [], total: 0 }, row: PUBLICATIONS.publications[0].title, emptyText: 'Публикаций пока нет', errorText: 'Не удалось загрузить журнал публикаций' },
+    { url: '/more/submissions', route: 'GET /api/submissions', full: SUBMISSIONS, empty: { submissions: [] }, row: SUBMISSIONS.submissions[0].name, emptyText: 'Работ пока нет', errorText: 'Не удалось загрузить работы' },
+    { url: '/more/files', route: 'GET /api/files', full: FILES, empty: { files: [] }, row: FILES.files[0].name, emptyText: 'Файлов пока нет', errorText: 'Не удалось загрузить файлы' },
+    { url: '/more/materials', route: 'GET /api/materials', full: MATERIALS, empty: { documents: [] }, row: MATERIALS.documents[0].title, emptyText: 'Документов пока нет', errorText: 'Не удалось загрузить материалы' },
+    { url: '/more/audit', route: 'GET /api/audit', full: AUDIT, empty: { records: [] }, row: 'Публикация', emptyText: 'Журнал действий пуст', errorText: 'Не удалось загрузить журнал действий' },
+  ]
+
+  for (const list of LISTS) {
+    it(`${list.url}: rows`, async () => {
+      stubServer({ ...SIGNED_IN_ROUTES, [list.route]: { body: list.full } })
+      await renderRouter('./src/app', { initialUrl: list.url })
+      expect((await screen.findAllByText(list.row)).length).toBeGreaterThan(0)
+    })
+    it(`${list.url}: empty`, async () => {
+      stubServer({ ...SIGNED_IN_ROUTES, [list.route]: { body: list.empty } })
+      await renderRouter('./src/app', { initialUrl: list.url })
+      expect(await screen.findByText(list.emptyText)).toBeOnTheScreen()
+    })
+    it(`${list.url}: error with the server sentence and «Повторить»`, async () => {
+      stubServer({ ...SIGNED_IN_ROUTES, [list.route]: SERVER_DOWN })
+      await renderRouter('./src/app', { initialUrl: list.url })
+      expect(await screen.findByText(list.errorText)).toBeOnTheScreen()
+      expect(screen.getByText('Внутренняя ошибка сервера.')).toBeOnTheScreen()
+      expect(screen.getByRole('button', { name: 'Повторить' })).toBeOnTheScreen()
+    })
+  }
+
+  it('materials say they are unavailable with the server sentence while the stand switch is on', async () => {
+    stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/materials': { status: 503, body: MATERIALS_DOWN } })
+    await renderRouter('./src/app', { initialUrl: '/more/materials' })
+    expect(await screen.findByText('Материалы сейчас недоступны')).toBeOnTheScreen()
+    expect(screen.getByText(/Материалы курсов сейчас недоступны\. Повторите запрос позже\./)).toBeOnTheScreen()
+  })
+
+  it('the publications journal counts its records', async () => {
+    stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/publications': { body: PUBLICATIONS } })
+    await renderRouter('./src/app', { initialUrl: '/more/publications' })
+    expect(await screen.findByLabelText('Записей в журнале: 1')).toBeOnTheScreen()
+  })
+})
+
+describe('works', () => {
+  it('an upload over 64 KiB shows the server sentence', async () => {
+    jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/big.sql', name: 'big.sql', size: 70_000, mimeType: 'application/sql', lastModified: 0 }],
+    } as DocumentPicker.DocumentPickerResult)
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/submissions': { body: SUBMISSIONS },
+      'POST /api/submissions': { status: 413, body: SUBMISSION_TOO_LARGE },
+    })
+    const user = await open('/more/submissions', 'Загрузить работу')
+    await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
+    expect(await screen.findByText('Работа не загружена')).toBeOnTheScreen()
+    expect(screen.getByText('Работа больше 64 КБ.')).toBeOnTheScreen()
+    // The file went as a multipart part in React Native's {uri, name, type} form.
+    const upload = requests.find(r => r.method === 'POST')
+    expect(upload?.body).toBeInstanceOf(FormData)
+    expect(upload?.headers['Content-Type']).toBeUndefined()
+  })
+
+  it('pasted text goes as JSON with its name', async () => {
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/submissions': { body: SUBMISSIONS },
+      'POST /api/submissions': { status: 201, body: { id: 'sub_new', name: 'ivanov.sql', size: 9, created_at: '2026-12-02T08:00:00+09:00' } },
+    })
+    const user = await open('/more/submissions/paste', 'Текст работы')
+    await user.type(screen.getByLabelText('Текст работы'), 'SELECT 1;')
+    await user.type(screen.getByLabelText('Имя работы, необязательно'), 'ivanov.sql')
+    await user.press(screen.getByRole('button', { name: 'Загрузить' }))
+    expect(await screen.findByText('Загружено: ivanov.sql')).toBeOnTheScreen()
+    expect(requests.find(r => r.method === 'POST')?.body).toEqual({ text: 'SELECT 1;', name: 'ivanov.sql' })
+  })
+
+  it('«Проверить» opens the chat with the work attached as submissionId', async () => {
+    stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/submissions': { body: SUBMISSIONS },
+      [`GET /api/submissions/${SUBMISSION.id}`]: { body: SUBMISSION },
+    })
+    const user = await open('/more/submissions', SUBMISSION.name)
+    await user.press(screen.getByRole('button', { name: 'Проверить' }))
+    expect(await screen.findByText(new RegExp(`Прикреплена работа «${SUBMISSION.name}»`))).toBeOnTheScreen()
+    expect(screen).toHavePathname('/')
+    expect(screen).toHaveSearchParams({ submissionId: SUBMISSION.id })
+  })
+
+  it('shows the text of a work with line numbers', async () => {
+    stubServer({ ...SIGNED_IN_ROUTES, [`GET /api/submissions/${SUBMISSION.id}`]: { body: SUBMISSION } })
+    await open(`/more/submissions/${SUBMISSION.id}`, SUBMISSION.name)
+    expect(screen.getByText(SUBMISSION.text.split('\n')[0])).toBeOnTheScreen()
+    expect(screen.getByRole('button', { name: 'Проверить в чате' })).toBeOnTheScreen()
+  })
+})
+
+describe('files', () => {
+  it('downloads with the bearer header into the downloads folder and opens the share sheet', async () => {
+    const file = FILES.files[0]
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/files': { body: FILES },
+      [`GET /api/files/${file.id}`]: {
+        file: {
+          bytes: new Uint8Array([80, 75, 3, 4]),
+          headers: {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            'Content-Disposition': "attachment; filename=\"SQL JOIN, __-21.pptx\"; filename*=UTF-8''SQL%20JOIN%2C%20%D0%98%D0%A1-21.pptx",
+          },
+        },
+      },
+    })
+    const user = await open('/more/files', file.name)
+    await user.press(screen.getByRole('button', { name: 'Скачать' }))
+    await waitFor(() => expect(Sharing.shareAsync).toHaveBeenCalled())
+    const [uri, options] = jest.mocked(Sharing.shareAsync).mock.calls[0]
+    expect(uri).toBe('file:///cache/downloads/SQL JOIN, ИС-21.pptx')
+    expect(options?.UTI).toBe('org.openxmlformats.presentationml.presentation')
+    expect(fileSystemMock.__files()).toEqual(['file:///cache/downloads/SQL JOIN, ИС-21.pptx'])
+    const download = requests.find(r => r.path === `/api/files/${file.id}`)
+    expect(download?.headers.Authorization).toBe('Bearer token-demo-1')
+  })
+
+  it('says which file was not downloaded and why', async () => {
+    const file = FILES.files[0]
+    stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/files': { body: FILES }, [`GET /api/files/${file.id}`]: apiError(404, 'file_not_found', 'Файл не найден.') })
+    const user = await open('/more/files', file.name)
+    await user.press(screen.getByRole('button', { name: 'Скачать' }))
+    expect(await screen.findByText(`«${file.name}» не скачан. Файл не найден.`)).toBeOnTheScreen()
+    expect(Sharing.shareAsync).not.toHaveBeenCalled()
+  })
+})
+
+describe('materials', () => {
+  it('opens a cited section marked with the highlighter, and saves an edit with PUT', async () => {
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/materials/db/praktika-4': { body: MATERIAL },
+      'PUT /api/materials/db/praktika-4': { body: { anchors: ['db/praktika-4#intro'] } },
+    })
+    const user = await open('/more/materials/db/praktika-4?section=zadanie', 'Задание')
+    expect(screen.getByTestId('section-zadanie')).toBeOnTheScreen()
+    await user.press(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    await user.type(screen.getByLabelText('Текст документа'), '\nНовая строка.')
+    await user.press(screen.getByRole('button', { name: 'Сохранить' }))
+    expect(await screen.findByText('Сохранено')).toBeOnTheScreen()
+    expect(requests.find(r => r.method === 'PUT')?.body).toEqual({ markdown: `${MATERIAL.markdown}\nНовая строка.` })
+  })
+})
+
+describe('the stand', () => {
+  it('each switch shows the server state after the request', async () => {
+    let state = FLAGS
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/demo/flags': () => ({ body: state }),
+      'POST /api/demo/flags': ({ body }) => {
+        const asked = body as Record<string, boolean>
+        // The server turns materials off as asked, but refuses to change the schedule here.
+        state = 'materials_down' in asked ? FLAGS_MATERIALS_DOWN : state
+        return { body: state }
+      },
+    })
+    const user = await open('/more/stand', 'Материалы недоступны')
+    const materials = screen.getByTestId('flag-materials_down')
+    expect(materials.props.value).toBe(false)
+    await act(async () => fireEvent(materials, 'valueChange', true))
+    await waitFor(() => expect(screen.getByTestId('flag-materials_down').props.value).toBe(true))
+    expect(requests.find(r => r.method === 'POST')?.body).toEqual({ materials_down: true })
+
+    const schedule = screen.getByTestId('flag-schedule_down')
+    await act(async () => fireEvent(schedule, 'valueChange', true))
+    await waitFor(() => expect(requests.filter(r => r.method === 'POST')).toHaveLength(2))
+    await waitFor(() => expect(screen.getByTestId('flag-schedule_down').props.value).toBe(false))
+    void user
+  })
+
+  it('shows the server sentence when a switch is refused, and the server state stays', async () => {
+    stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/demo/flags': { body: FLAGS },
+      'POST /api/demo/flags': apiError(500, 'internal_error', 'Внутренняя ошибка сервера.'),
+    })
+    await open('/more/stand', 'Расписание недоступно')
+    await act(async () => fireEvent(screen.getByTestId('flag-schedule_down'), 'valueChange', true))
+    expect(await screen.findByText('Переключатель не изменён')).toBeOnTheScreen()
+    expect(screen.getByTestId('flag-schedule_down').props.value).toBe(false)
+  })
+
+  it('resets the demo set only after the confirmation, then returns to sign-in', async () => {
+    const { requests } = stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/demo/flags': { body: FLAGS }, 'POST /api/demo/reset': { body: { status: 'ok' } } })
+    const user = await open('/more/stand', 'Сбросить демо-набор')
+    await user.press(screen.getByRole('button', { name: 'Сбросить демо-набор' }))
+    expect(screen.getByText('Сбросить демо-набор?')).toBeOnTheScreen()
+    expect(requests.some(r => r.path === '/api/demo/reset')).toBe(false)
+    await user.press(screen.getByRole('button', { name: 'Сбросить' }))
+    expect(await screen.findByText('Войти в демо-роль')).toBeOnTheScreen()
+    expect(requests.filter(r => r.path === '/api/demo/reset')).toHaveLength(1)
+    expect(secureStoreMock.__peek(TOKEN_KEY)).toBeNull()
+  })
+})

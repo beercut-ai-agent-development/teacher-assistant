@@ -8,6 +8,8 @@ export default function DraftsLayout() {
   return (
     <Stack screenOptions={{ header: stackHeader, contentStyle: { backgroundColor: theme.colors.paper } }}>
       <Stack.Screen name="index" options={{ title: 'Черновики' }} />
+      <Stack.Screen name="[id]" options={{ title: 'Черновик' }} />
+      <Stack.Screen name="preview/[id]" options={{ title: 'Предпросмотр' }} />
     </Stack>
   )
 }

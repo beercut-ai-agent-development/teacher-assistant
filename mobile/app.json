@@ -15,7 +15,9 @@
           "NSAllowsLocalNetworking": true
         },
         "CFBundleDevelopmentRegion": "ru",
-        "CFBundleLocalizations": ["ru"]
+        "CFBundleLocalizations": [
+          "ru"
+        ]
       }
     },
     "android": {
@@ -46,7 +48,8 @@
           ]
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,

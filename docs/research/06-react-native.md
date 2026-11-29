@@ -83,7 +83,7 @@ src/app/(app)/index.tsx    // chat; also schedule.tsx, drafts/index.tsx, drafts/
   - `LinearTransition` is not verified on the page I fetched.
   - https://docs.swmansion.com/react-native-reanimated/docs/layout-animations/entering-exiting-animations/
 - Reduce Motion: `useReducedMotion()` returns a boolean, read synchronously at app start, and does not re-render when the setting changes. Animations take a `.reduceMotion(ReduceMotion.…)` modifier.
-  - Only `ReduceMotion.Never` appeared in the docs examples. `System` and `Always` are not verified there.
+  - Only `ReduceMotion.Never` appeared in the docs examples. `System` and `Always` are not verified there. Checked in Reanimated 4.7.1's types (mobile Task 2): `ReduceMotion` has `System = "system"`, `Always`, `Never`; the app uses `useReducedMotion()` to choose a plain fade.
   - https://docs.swmansion.com/react-native-reanimated/docs/device/useReducedMotion/
 
 ## 5. Chat composer and keyboard
@@ -92,6 +92,7 @@ src/app/(app)/index.tsx    // chat; also schedule.tsx, drafts/index.tsx, drafts/
   - https://kirillzyusko.github.io/react-native-keyboard-controller/docs/guides/building-chat-app
   - The guide's pattern wraps the app in `<SafeAreaProvider><KeyboardProvider>`. The list uses `renderScrollComponent` with `inverted`.
 - `KeyboardAwareScrollView` is the form component. The SDK pin is 1.22.7, so install with `npx expo install react-native-keyboard-controller`. It requires Reanimated.
+- Installed in mobile Task 2 (`react-native-keyboard-controller` 1.22.7, `KeyboardProvider` at the root): `KeyboardAwareScrollView` with `bottomOffset` and `keyboardDismissMode="interactive"` keeps the draft editor's focused field and its buttons above the keyboard on the simulator. Its Jest mock is `react-native-keyboard-controller/jest`.
 - Verdict: for a chat, use keyboard-controller with `KeyboardStickyView`. `KeyboardChatScrollView` is in the guide, but I did not check that it exists in the pinned 1.22.7. Check it after install, and otherwise fall back to `KeyboardAvoidingView`.
 
 ## 6. Lists
@@ -128,6 +129,7 @@ src/app/(app)/index.tsx    // chat; also schedule.tsx, drafts/index.tsx, drafts/
   - `getDocumentAsync({type?, multiple?, copyToCacheDirectory = true})` returns `{canceled:false, assets:[{uri, name, size?, mimeType?, lastModified}]}`. When cancelled it returns `{canceled:true, assets:null}`.
   - https://docs.expo.dev/versions/latest/sdk/document-picker/
 - Upload with `fetch` and `FormData`: the `{uri, name, type}` object form is still the React Native convention. Not verified in the docs I fetched. Do not set `Content-Type` yourself, and test the first upload against the backend.
+  - Verified on the simulator (28–29.11.2026, mobile Task 2): `getDocumentAsync({type: ['text/plain', 'application/sql', …], copyToCacheDirectory: true})` opens the Files picker («Недавние», «Обзор → На iPhone»), files of other types are shown greyed out, cancel returns `{canceled: true}`. `form.append('file', {uri, name, type})` with `fetch` and no `Content-Type` reaches the backend as a multipart part (Jest checks the shape; on the device a picked `.sql` was not driven because the simulator's Files held no text file, see the Task 2 report).
 - Download with an Authorization header (https://docs.expo.dev/versions/latest/sdk/filesystem/):
 ```ts
 import { File, Paths } from 'expo-file-system';
@@ -138,6 +140,7 @@ const file = await task.downloadAsync();          // File | null
 if (file && await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType });
 ```
   - `createDownloadTask(url, destination, { headers, onProgress })` is documented with `headers`.
+  - Settled on the simulator (mobile Task 2): the app downloads with `fetch` (bearer header, through `src/api/client.ts` so a 401 is handled in one place), `await response.arrayBuffer()`, `new File(new Directory(Paths.cache, 'downloads'), name)`, `file.create({overwrite: true})`, `await file.write(bytes)`. A 23 KB `.pptx` arrived intact and `Sharing.shareAsync(file.uri, {mimeType, UTI: 'org.openxmlformats.presentationml.presentation'})` opened the share sheet with the slide thumbnail, «Сохранить в Файлах» saved it. `File.createDownloadTask` was not needed and was not exercised.
   - `File.downloadFileAsync(url, destination)` is documented only without `headers`. The `DownloadOptions` table shows the type as `undefined`, which looks like a docs error. Not verified that it accepts headers.
   - Also available: `file.exists` (a property), `await file.text()`, `await file.bytes()`.
   - `shareAsync(url, {mimeType, dialogTitle, UTI, anchor})`. On iPad `anchor` sets the popover position, and `dialogTitle` is Android and web only. `expo-sharing` is included in Expo Go (https://docs.expo.dev/versions/latest/sdk/sharing/).
@@ -159,7 +162,7 @@ if (file && await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri,
 - App config `userInterfaceStyle` defaults to `light`, so set `"automatic"`. On Android it also needs `expo-system-ui`. Set it at the top level of `expo` (https://docs.expo.dev/versions/latest/config/app/).
 - Use `<StatusBar style="auto" />` from `expo-status-bar`.
 - Safe areas: `react-native-safe-area-context` `~5.11.1` with `SafeAreaProvider`, `useSafeAreaInsets()` and its own `SafeAreaView`. SDK 58 says you may need `SafeAreaView` in more places, for example inside a ScrollView, for iPhone Duo.
-- `expo-haptics` is `~58.0.8`. I did not fetch its API page.
+- `expo-haptics` is `~58.0.8`. I did not fetch its API page. Used in mobile Task 2 as `Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)` after a created publication (simulator has no haptics; called without error).
 
 ## 12. Icons and SVG
 - `@expo/vector-icons` 15.1.1 (latest on npm 2026-02-23). SDK pin `^15.0.2`. Maintained status beyond that was not checked.

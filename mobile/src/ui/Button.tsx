@@ -74,7 +74,7 @@ export function Button({
         ) : icon ? (
           <Ionicons name={icon} size={18} color={textColor} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         ) : null}
-        <AppText variant="label" style={{ color: textColor, textAlign: 'center' }}>
+        <AppText variant="label" style={[styles.label, { color: textColor }]}>
           {label}
         </AppText>
       </View>
@@ -87,8 +87,11 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth * 2,
     justifyContent: 'center',
     alignSelf: 'flex-start',
+    // Never wider than the column it stands in, whatever the text size.
+    maxWidth: '100%',
     paddingVertical: 10,
   },
   fullWidth: { alignSelf: 'stretch' },
-  content: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' },
+  content: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  label: { textAlign: 'center', flexShrink: 1 },
 })

@@ -46,10 +46,11 @@ npm run api:types    # regenerate src/api/schema.d.ts from the backend on :8010
 
 | Path | What |
 |---|---|
-| `src/app/` | routes: `sign-in`, tabs `(app)/` — `index` (Чат), `schedule`, `drafts/`, `more/` |
+| `src/app/` | routes: `sign-in`, tabs `(app)/` — `index` (Чат), `schedule`, `drafts/` (`index`, `[id]`, `preview/[id]`), `more/` (`publications/`, `submissions/`, `files`, `materials/`, `audit`, `stand`) |
+| `src/components/` | document components taking data through props: `DraftSheet`, `PreviewCard`, `PublicationSteps`, `Stamp`, `PlainText`, `MarkdownText`, `CountingNumber` |
 | `src/api/` | `client.ts` (fetch + bearer token), `errors.ts` (ApiError, sentences), `types.ts`, `schema.d.ts` (generated), `queries/` (TanStack Query hooks and `queryKeys`), `query-client.ts` |
 | `src/session/` | `SessionProvider`, `useSession()`; token in SecureStore; one 401 handler |
 | `src/theme/` | `tokens.ts` (colours, spacing, type), `useTheme()` |
-| `src/ui/` | primitives: `AppText`, `Button`, `Row`, `PaperSheet`, `Chip`, `SegmentedControl`, `ScreenHeader`, `StatusLine`, `LoadingView`, `EmptyView`, `ErrorView`, `PlannedView` |
-| `src/lib/` | `format.ts` (stand-time dates), `labels.ts` (`TOOL_LABELS` and other Russian names) |
-| `src/test/` | Jest helpers (`stubServer`, the keychain double) and the screen flows |
+| `src/ui/` | primitives: `AppText`, `Button`, `Row`, `PaperSheet`, `Chip`, `SegmentedControl`, `ScreenHeader`, `StatusLine`, `Notice`, `Facts`, `TextField`, `LoadingView`, `EmptyView`, `ErrorView`, `PlannedView` |
+| `src/lib/` | `format.ts` (stand-time dates), `labels.ts` (Russian names), `saveFile.ts` (download + share sheet), `attachedWork.ts` (`submissionId` for the chat), `deadline.ts`, `anchors.ts`, `unsavedEdits.ts` |
+| `src/test/` | Jest helpers (`stubServer`, the keychain and file-system doubles, `fixtures.ts` with captured server answers) and the screen flows |

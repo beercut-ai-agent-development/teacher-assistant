@@ -7,6 +7,22 @@ jest.mock('expo-secure-store', () => require('./src/test/secure-store').secureSt
 
 jest.mock('expo-file-system', () => require('./src/test/file-system').fileSystemMock)
 
+jest.mock('expo-haptics', () => ({
+  notificationAsync: jest.fn(async () => undefined),
+  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+}))
+
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(async () => true),
+  shareAsync: jest.fn(async () => undefined),
+}))
+
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+}))
+
+jest.mock('react-native-keyboard-controller', () => require('react-native-keyboard-controller/jest'))
+
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
   addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })),
@@ -18,6 +34,7 @@ jest.mock('expo-network', () => ({
 jest.mock('react-native-reanimated/src/initializers', () => ({ initializeReanimatedModule: () => undefined }))
 
 afterEach(() => {
+  jest.clearAllMocks()
   secureStoreMock.__reset()
   fileSystemMock.__reset()
 })

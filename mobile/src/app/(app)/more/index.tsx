@@ -2,6 +2,7 @@
 import { router, type Href } from 'expo-router'
 import { ScrollView } from 'react-native'
 
+import { forgetAllEdits } from '@/lib/unsavedEdits'
 import { useSession } from '@/session'
 import { useTheme } from '@/theme'
 import { Row } from '@/ui'
@@ -27,7 +28,10 @@ export default function MoreScreen() {
         title="Выйти"
         subtitle={teacher ? `Вы вошли как ${teacher.name}` : undefined}
         isDestructive
-        onPress={signOut}
+        onPress={() => {
+          forgetAllEdits()
+          signOut()
+        }}
         accessibilityHint="Завершает сеанс и возвращает к выбору демо-роли"
       />
     </ScrollView>

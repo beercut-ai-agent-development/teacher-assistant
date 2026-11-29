@@ -2,7 +2,7 @@
 // Literata and an optional action on the right, then the quiet status line under it. Passed to
 // navigators as `header: props => <ScreenHeader … />`; stacks feed `right` from `headerRight`.
 import type { ReactNode } from 'react'
-import { Pressable, StyleSheet, View } from 'react-native'
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -23,6 +23,10 @@ export interface ScreenHeaderProps {
 export function ScreenHeader({ title, onBack, right, withModel = true }: ScreenHeaderProps) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
+  // At large text sizes the title needs the whole row (a word must never break in the middle):
+  // the action moves under it, beside the status line.
+  const { fontScale } = useWindowDimensions()
+  const isRightBelow = Boolean(right) && fontScale > 1.35
   return (
     <View
       style={[
@@ -58,10 +62,11 @@ export function ScreenHeader({ title, onBack, right, withModel = true }: ScreenH
         <AppText variant="title" accessibilityRole="header" style={styles.title}>
           {title}
         </AppText>
-        {right ? <View style={styles.right}>{right}</View> : null}
+        {right && !isRightBelow ? <View style={styles.right}>{right}</View> : null}
       </View>
       <View style={{ paddingLeft: onBack ? theme.space.xs + theme.touchTarget : 0 }}>
         <StatusLine withModel={withModel} />
+        {isRightBelow ? <View style={styles.rightBelow}>{right}</View> : null}
       </View>
     </View>
   )
@@ -73,4 +78,5 @@ const styles = StyleSheet.create({
   back: { alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1 },
   right: { flexShrink: 0, alignItems: 'flex-end' },
+  rightBelow: { alignItems: 'flex-start', marginLeft: -8 },
 })

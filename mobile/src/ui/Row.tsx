@@ -36,6 +36,16 @@ export function Row({
   testID,
 }: RowProps) {
   const theme = useTheme()
+  const chevron =
+    onPress && !isDestructive && !trailing ? (
+      <Ionicons
+        name="chevron-forward"
+        size={18}
+        color={theme.colors.graphite}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      />
+    ) : null
   const body = (
     <>
       {leading ? <View style={styles.leading}>{leading}</View> : null}
@@ -49,10 +59,7 @@ export function Row({
           </AppText>
         ) : null}
       </View>
-      {trailing ??
-        (onPress && !isDestructive ? (
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.graphite} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-        ) : null)}
+      {chevron}
     </>
   )
   const frame = {
@@ -63,23 +70,37 @@ export function Row({
     gap: theme.space.md,
   }
   const label = accessibilityLabel ?? [title, subtitle].filter(Boolean).join(', ')
+  // A control on the right (a button) stays its own element, outside the row's own label or
+  // button, so a screen reader reaches both.
+  const end = trailing ? <View style={styles.trailing}>{trailing}</View> : null
   if (!onPress) {
     return (
-      <View testID={testID} style={[styles.row, frame]} accessible accessibilityLabel={label}>
-        {body}
+      <View testID={testID} style={[styles.row, frame]}>
+        <View style={[styles.main, { gap: theme.space.md }]} accessible accessibilityLabel={label}>
+          {body}
+        </View>
+        {end}
       </View>
     )
   }
   return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={accessibilityHint}
-      style={({ pressed }) => [styles.row, frame, pressed && { backgroundColor: theme.colors.surface }]}>
-      {body}
-    </Pressable>
+    <View style={[styles.row, { borderBottomColor: theme.colors.hairline, paddingRight: trailing ? theme.space.lg : 0 }]}>
+      <Pressable
+        testID={testID}
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint={accessibilityHint}
+        style={({ pressed }) => [
+          styles.main,
+          frame,
+          { borderBottomWidth: 0, paddingRight: trailing ? theme.space.sm : theme.space.lg },
+          pressed && { backgroundColor: theme.colors.surface },
+        ]}>
+        {body}
+      </Pressable>
+      {end}
+    </View>
   )
 }
 
@@ -87,4 +108,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   leading: { alignItems: 'center', justifyContent: 'center' },
   texts: { flex: 1, gap: 2 },
+  main: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  trailing: { flexShrink: 0 },
 })

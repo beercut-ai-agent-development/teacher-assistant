@@ -5,9 +5,13 @@ import type { Lesson } from '@/api/types'
 export interface StubResponse {
   status?: number
   body?: unknown
+  /** A file answer (a download): raw bytes and its headers instead of a JSON body. */
+  file?: { bytes: Uint8Array; headers: Record<string, string> }
 }
 
-type Handler = StubResponse | ((request: { url: string; method: string; body: unknown; headers: Record<string, string> }) => StubResponse)
+type Handler =
+  | StubResponse
+  | ((request: { url: string; method: string; body: unknown; headers: Record<string, string> }) => StubResponse | Promise<StubResponse>)
 
 export interface RecordedRequest {
   method: string
@@ -22,28 +26,34 @@ export interface RecordedRequest {
  */
 export function stubServer(routes: Record<string, Handler>) {
   const requests: RecordedRequest[] = []
-  const fetchMock = jest.fn(async (input: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+  const fetchMock = jest.fn(async (input: string, init: { method?: string; headers?: Record<string, string>; body?: unknown } = {}) => {
     const url = String(input)
     const method = (init.method ?? 'GET').toUpperCase()
     const path = url.replace(/^https?:\/\/[^/]+/, '')
-    const body = init.body ? JSON.parse(init.body) : undefined
+    const raw = init.body as unknown
+    const body = typeof raw === 'string' ? JSON.parse(raw) : raw
     const headers = init.headers ?? {}
     requests.push({ method, path, headers, body })
     const key = `${method} ${path.split('?')[0]}`
     const handler = routes[key]
     const answer: StubResponse = handler
       ? typeof handler === 'function'
-        ? handler({ url, method, body, headers })
+        ? await handler({ url, method, body, headers })
         : handler
       : { status: 404, body: { error: { code: 'not_found', message: 'Не найдено.', details: {} } } }
     const status = answer.status ?? 200
     const text = answer.body === undefined ? '' : JSON.stringify(answer.body)
+    const fileHeaders = Object.fromEntries(Object.entries(answer.file?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
     return {
       ok: status >= 200 && status < 300,
       status,
-      headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+      headers: {
+        get: (name: string) =>
+          answer.file ? (fileHeaders[name.toLowerCase()] ?? null) : name.toLowerCase() === 'content-type' ? 'application/json' : null,
+      },
       text: async () => text,
       json: async () => JSON.parse(text),
+      arrayBuffer: async () => (answer.file ? answer.file.bytes.buffer : new ArrayBuffer(0)),
     }
   })
   globalThis.fetch = fetchMock as unknown as typeof fetch
