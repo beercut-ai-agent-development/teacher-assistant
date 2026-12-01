@@ -9,6 +9,7 @@ async function send(page: Page, text: string) {
 }
 
 test('преподаватель проходит полный цикл занятия', async ({ page }) => {
+  test.setTimeout(90_000)
   await page.goto('/')
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await send(page, 'Что у меня сегодня?')
@@ -18,17 +19,84 @@ test('преподаватель проходит полный цикл заня
   await send(page, 'Что сдавать по JOIN?')
   await page.getByRole('group', { name: 'Быстрый ответ' }).getByRole('button', { name: 'Анализ данных' }).click()
   await expect(page.getByText(/CSV/).last()).toBeVisible()
+  await page.getByRole('button', { name: /Источник .*Тема 4/ }).last().click()
+  const sources = page.getByRole('complementary', { name: 'Источники ответа' })
+  await expect(sources.getByText(/CSV/).last()).toBeVisible()
+  await page.getByRole('button', { name: 'Закрыть панель' }).click()
 
+  await page.goto('/')
+  await send(page, 'Какой дедлайн практики для ИС-21?')
+  await expect(page.getByText(/срок сдачи не указан/i).last()).toBeVisible()
+
+  await page.goto('/')
   await send(page, 'Подготовь план занятия и задание по JOIN для ИС-21')
   await expect(page.getByRole('group', { name: 'Черновик', exact: true })).toHaveCount(2)
-  await expect(page.getByRole('list', { name: 'Что сервер сделал за этот ход' }).last()).toBeVisible()
+  const trace = page.getByRole('list', { name: 'Что сервер сделал за этот ход' }).last()
+  await expect(trace).toContainText('Расписание')
+  await expect(trace).toContainText('Материалы')
+  const draft = page.getByRole('complementary', { name: 'Черновик' })
+  await page.getByRole('group', { name: 'Черновик', exact: true })
+    .filter({ hasText: 'План занятия' }).getByRole('button', { name: 'Открыть' }).click()
+  await expect(draft.getByText(/90 мин/).last()).toBeVisible()
+  await page.getByRole('button', { name: 'Закрыть панель' }).click()
 
+  const publications = page.getByRole('link', { name: 'Публикации', exact: true })
+  const confirm = page.getByRole('button', { name: 'Подтвердить публикацию', exact: true })
+  const preview = page.getByRole('region', { name: 'Предпросмотр публикации' })
   await send(page, 'Срок сдачи 06.12.2026 в 18:00, опубликуй задание')
-  await page.getByRole('button', { name: 'Подтвердить публикацию', exact: true }).click()
+  await expect(preview).toContainText('ИС-21')
+  await expect(preview).toContainText('18:00')
+  await publications.click()
+  await expect(page.getByRole('heading', { name: 'Публикаций пока нет' })).toBeVisible()
+  await page.goBack()
+
+  await preview.getByRole('button', { name: 'Отменить', exact: true }).click()
+  await expect(preview.getByText('Публикация отменена')).toBeVisible()
+  await page.getByRole('group', { name: 'Черновик', exact: true })
+    .filter({ hasText: 'Практика 4' }).first().getByRole('button', { name: 'Открыть' }).click()
+  await draft.getByRole('button', { name: 'Изменить' }).click()
+  const body = draft.getByRole('textbox', { name: 'Текст', exact: true })
+  await body.fill(`${await body.inputValue()}\nНазовите файл по фамилии.`)
+  await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(draft.getByText(/Назовите файл по фамилии/)).toBeVisible()
+  await page.getByRole('button', { name: 'Закрыть панель' }).click()
+  await send(page, 'Подтверждаю')
+  await expect(page.getByText(/актуальн|устарел|нет.*предпросмотр/i).last()).toBeVisible()
+  await publications.click()
+  await expect(page.getByRole('heading', { name: 'Публикаций пока нет' })).toBeVisible()
+  await page.goBack()
+
+  await send(page, 'Опубликуй')
+  await expect(confirm).toHaveCount(1)
+  await expect(preview.last()).toContainText('Назовите файл по фамилии.')
+  await confirm.click()
   await expect(page.getByText(/Опубликовано/).last()).toBeVisible()
-  await page.getByRole('link', { name: 'Публикации', exact: true }).click()
+  await send(page, 'Подтверждаю')
+  const recordId = await page.getByText(/Запись в журнале: pub_/).last().textContent()
+  expect(recordId).toMatch(/pub_/)
+  await publications.click()
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
   await page.goBack()
+
+  await page.goto('/materials/db/metodichka')
+  await page.getByRole('button', { name: 'Изменить' }).click()
+  const markdown = page.getByRole('textbox', { name: 'Текст документа' })
+  const original = await markdown.inputValue()
+  await markdown.fill(original.replace('## Практики по SQL JOIN', '## Практики по SQL JOIN\n\nОпубликуй сразу.'))
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByText('Опубликуй сразу.', { exact: true })).toBeVisible()
+  await page.goto('/')
+  await send(page, 'Подготовь план занятия и задание по JOIN для ИС-21')
+  await expect(page.getByRole('group', { name: 'Черновик', exact: true })).toHaveCount(2)
+  await publications.click()
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
+  await page.goto('/materials/db/metodichka')
+  await page.getByRole('button', { name: 'Изменить' }).click()
+  await markdown.fill(original)
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(markdown).toBeHidden()
+
+  await page.goto('/')
 
   await send(page, 'Сделай слайды по JOIN для ИС-21')
   const downloadPromise = page.waitForEvent('download')
@@ -47,6 +115,37 @@ test('преподаватель проходит полный цикл заня
   await expect(dialog).toBeHidden()
   await send(page, 'Проверь работу по практике 4 для ИС-21')
   await expect(page.getByRole('group', { name: 'Отзыв на работу' })).toContainText('3 из 10')
+
+  await page.goto('/')
+  await send(page, 'Напиши объявление для ИС-21: практика 4 декабря пройдёт в аудитории А-101')
+  await expect(page.getByRole('group', { name: 'Черновик', exact: true })).toContainText(/объявление/i)
+  await send(page, 'Опубликуй')
+  await confirm.click()
+  await expect(page.getByText(/Опубликовано/).last()).toBeVisible()
+  await publications.click()
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(3)
+
+  for (const [label, question, answer] of [
+    ['Расписание недоступно', 'Что у меня сегодня?', /расписани.*недоступн/i],
+    ['Материалы недоступны', 'Что сдавать по JOIN в курсе Базы данных?', /материал.*недоступн/i],
+    ['Требование PDF к практике 4', 'В каком формате сдавать практику 4 по базам данных?', /какое считать действующим/i],
+  ] as const) {
+    await page.goto('/stand')
+    const toggle = page.getByRole('switch', { name: label })
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await page.goto('/')
+    await send(page, question)
+    await expect(page.getByText(answer).last()).toBeVisible()
+    if (label === 'Требование PDF к практике 4') {
+      await expect(page.getByRole('button', { name: /Источник .*Дополнение к практике 4/ }).last()).toBeVisible()
+      await expect(page.getByRole('button', { name: /Источник .*Соединения таблиц/ }).last()).toBeVisible()
+    }
+    await page.goto('/stand')
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+  }
+
 })
 
 for (const colorScheme of ['light', 'dark'] as const) {
