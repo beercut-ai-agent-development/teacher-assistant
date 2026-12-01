@@ -173,6 +173,7 @@ export function PreviewCard({
   // On a phone the card is as tight as in a side panel, so the text keeps a readable measure.
   const isPhone = useMediaPreference(PHONE_QUERY)
   const isTight = isCompact || isPhone
+  const touchTarget = isPhone ? { minHeight: 'var(--spacing-11)' } : undefined
   const confirm = useConfirmPreview()
   const cancel = useCancelPreview()
   const [outcome, setOutcome] = useState<PreviewOutcome | null>(() => initialOutcome(preview))
@@ -340,13 +341,14 @@ export function PreviewCard({
                 duration={450}>
                 <Button
                   label="Подтвердить публикацию"
+                  style={touchTarget}
                   variant="primary"
                   isLoading={confirm.isPending}
                   isDisabled={cancel.isPending}
                   onClick={() => run('confirm')}
                 />
               </ClickSpark>
-              <Button label="Отменить" isLoading={cancel.isPending} isDisabled={confirm.isPending} onClick={() => run('cancel')} />
+              <Button label="Отменить" style={touchTarget} isLoading={cancel.isPending} isDisabled={confirm.isPending} onClick={() => run('cancel')} />
             </HStack>
             <Text type="supporting" color="secondary">
               {isBusy

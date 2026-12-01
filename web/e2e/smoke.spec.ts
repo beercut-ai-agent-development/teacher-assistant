@@ -60,7 +60,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(chip).toBeVisible()
     await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme)
     expect(await chip.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+    const attach = page.getByRole('button', { name: 'Прикрепить работу' })
+    expect(await attach.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
     await page.screenshot({ path: testInfo.outputPath('chat.png') })
+    await send(page, 'Срок сдачи 06.12.2026 в 18:00, опубликуй задание')
+    const confirm = page.getByRole('button', { name: 'Подтвердить публикацию' })
+    await expect(confirm).toBeVisible()
+    expect(await confirm.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
     for (const route of ['/schedule', '/drafts', '/publications', '/materials', '/submissions', '/files', '/audit', '/stand']) {
       await page.goto(route)
       await expect(page.getByRole('main').getByRole('heading').first()).toBeVisible()
