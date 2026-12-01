@@ -7,6 +7,7 @@ import { Button } from '@astryxdesign/core/Button'
 import {
   ChatComposer,
   ChatComposerInput,
+  ChatSendButton,
   type ChatComposerInputHandle,
 } from '@astryxdesign/core/Chat'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
@@ -95,6 +96,7 @@ export function Composer({
   }
 
   const attachment = draft.attachment
+  const touchTarget = isPhone ? { minWidth: 'var(--spacing-11)', minHeight: 'var(--spacing-11)' } : undefined
   return (
     <>
       <ChatComposer
@@ -130,6 +132,7 @@ export function Composer({
         headerActions={
           <Button
             label="Прикрепить работу"
+            style={touchTarget}
             variant="ghost"
             size="sm"
             icon={<Icon icon={PaperClipIcon} size="sm" />}
@@ -157,13 +160,14 @@ export function Composer({
           isBusy ? (
             <Button
               label="Помощник отвечает"
+              style={touchTarget}
               variant="primary"
               size="sm"
               isIconOnly
               icon={<Icon icon={PaperAirplaneIcon} size="sm" />}
               isLoading
             />
-          ) : undefined
+          ) : isPhone ? <ChatSendButton style={touchTarget} /> : undefined
         }
       />
       <AttachDialog
