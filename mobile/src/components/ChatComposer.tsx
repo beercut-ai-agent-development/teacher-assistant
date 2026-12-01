@@ -42,12 +42,13 @@ interface ChatComposerProps {
   error?: string
   attachment?: string
   onRemoveAttachment: () => void
+  onReviewAttachment: () => void
   template: ChatRequest['presentation_template']
   onTemplateChange: (template: ChatRequest['presentation_template']) => void
 }
 
 export function ChatComposer({
-  text, onChangeText, onSend, busy, disabled, error, attachment, onRemoveAttachment, template, onTemplateChange,
+  text, onChangeText, onSend, busy, disabled, error, attachment, onRemoveAttachment, onReviewAttachment, template, onTemplateChange,
 }: ChatComposerProps) {
   const theme = useTheme()
   const [showActions, setShowActions] = useState(false)
@@ -60,11 +61,12 @@ export function ChatComposer({
           <ChatIcon icon="close" label="Убрать работу" onPress={onRemoveAttachment} />
         </View>
       )}
+      {attachment && <Button label="Проверить по критериям" variant="secondary" disabled={busy} onPress={onReviewAttachment} />}
       {showActions && (
         <View style={{ padding: theme.space.md, gap: theme.space.sm, borderRadius: theme.radius.card, backgroundColor: theme.colors.surface }}>
           <Button label="Выбрать работу" variant="secondary" icon="attach-outline" onPress={() => {
             setShowActions(false)
-            router.push('/more/submissions')
+            router.push('/submissions')
           }} />
           <AppText variant="caption" tone="graphite">Шаблон слайдов</AppText>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>

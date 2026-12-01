@@ -43,7 +43,7 @@ describe('every list has its rows, its empty state and its error state', () => {
   const LISTS = [
     { url: '/drafts', route: 'GET /api/drafts', full: { drafts: [DRAFT_ASSIGNMENT] }, empty: { drafts: [] }, row: DRAFT_ASSIGNMENT.current.title, emptyText: 'Черновиков пока нет', errorText: 'Не удалось загрузить черновики' },
     { url: '/more/publications', route: 'GET /api/publications', full: PUBLICATIONS, empty: { publications: [], total: 0 }, row: PUBLICATIONS.publications[0].title, emptyText: 'Публикаций пока нет', errorText: 'Не удалось загрузить журнал публикаций' },
-    { url: '/more/submissions', route: 'GET /api/submissions', full: SUBMISSIONS, empty: { submissions: [] }, row: SUBMISSIONS.submissions[0].name, emptyText: 'Работ пока нет', errorText: 'Не удалось загрузить работы' },
+    { url: '/submissions', route: 'GET /api/submissions', full: SUBMISSIONS, empty: { submissions: [] }, row: SUBMISSIONS.submissions[0].name, emptyText: 'Работ пока нет', errorText: 'Не удалось загрузить работы' },
     { url: '/more/files', route: 'GET /api/files', full: FILES, empty: { files: [] }, row: FILES.files[0].name, emptyText: 'Файлов пока нет', errorText: 'Не удалось загрузить файлы' },
     { url: '/more/materials', route: 'GET /api/materials', full: MATERIALS, empty: { documents: [] }, row: MATERIALS.documents[0].title, emptyText: 'Документов пока нет', errorText: 'Не удалось загрузить материалы' },
     { url: '/more/audit', route: 'GET /api/audit', full: AUDIT, empty: { records: [] }, row: 'Публикация', emptyText: 'Журнал действий пуст', errorText: 'Не удалось загрузить журнал действий' },
@@ -94,7 +94,7 @@ describe('works', () => {
       'GET /api/submissions': { body: SUBMISSIONS },
       'POST /api/submissions': { status: 413, body: SUBMISSION_TOO_LARGE },
     })
-    const user = await open('/more/submissions', 'Загрузить работу')
+    const user = await open('/submissions', 'Загрузить работу')
     await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
     expect(await screen.findByText('Работа не загружена')).toBeOnTheScreen()
     expect(screen.getByText('Работа больше 64 КБ.')).toBeOnTheScreen()
@@ -110,7 +110,7 @@ describe('works', () => {
       'GET /api/submissions': { body: SUBMISSIONS },
       'POST /api/submissions': { status: 201, body: { id: 'sub_new', name: 'ivanov.sql', size: 9, created_at: '2026-12-02T08:00:00+09:00' } },
     })
-    const user = await open('/more/submissions/paste', 'Текст работы')
+    const user = await open('/submissions/paste', 'Текст работы')
     await user.type(screen.getByLabelText('Текст работы'), 'SELECT 1;')
     await user.type(screen.getByLabelText('Имя работы, необязательно'), 'ivanov.sql')
     await user.press(screen.getByRole('button', { name: 'Загрузить' }))
@@ -124,7 +124,7 @@ describe('works', () => {
       'GET /api/submissions': { body: SUBMISSIONS },
       [`GET /api/submissions/${SUBMISSION.id}`]: { body: SUBMISSION },
     })
-    const user = await open('/more/submissions', SUBMISSION.name)
+    const user = await open('/submissions', SUBMISSION.name)
     await user.press(screen.getByRole('button', { name: 'Проверить' }))
     expect(await screen.findByText(new RegExp(`Прикреплена работа «${SUBMISSION.name}»`))).toBeOnTheScreen()
     expect(screen).toHavePathname('/')
@@ -133,7 +133,7 @@ describe('works', () => {
 
   it('shows the text of a work with line numbers', async () => {
     stubServer({ ...SIGNED_IN_ROUTES, [`GET /api/submissions/${SUBMISSION.id}`]: { body: SUBMISSION } })
-    await open(`/more/submissions/${SUBMISSION.id}`, SUBMISSION.name)
+    await open(`/submissions/${SUBMISSION.id}`, SUBMISSION.name)
     expect(screen.getByTestId('submission-code')).toHaveTextContent(SUBMISSION.text.split('\n')[0], { exact: false })
     expect(screen.getByRole('button', { name: 'Проверить в чате' })).toBeOnTheScreen()
   })

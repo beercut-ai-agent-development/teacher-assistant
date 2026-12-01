@@ -44,11 +44,13 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
           paddingHorizontal: theme.space.lg,
           paddingVertical: theme.space.md,
           gap: theme.space.md,
-          borderBottomColor: theme.colors.hairline,
+          backgroundColor: theme.colors.surface,
+          borderRadius: theme.space.xl,
+          marginBottom: theme.space.sm,
         },
       ]}>
-      <View style={[styles.when, { borderRightColor: theme.colors.blue, paddingRight: theme.space.md }]}>
-        <AppText variant="bodyStrong" tabular>
+      <View style={[styles.when, { backgroundColor: theme.colors.lavender, padding: theme.space.sm, borderRadius: theme.radius.card }]}>
+        <AppText variant="bodyStrong" tone="blue" tabular>
           {formatTime(lesson.starts_at)}
         </AppText>
         <AppText variant="caption" tone="graphite" tabular>
@@ -87,7 +89,7 @@ export default function ScheduleScreen() {
   }
 
   const header = (
-    <View style={{ paddingHorizontal: theme.space.lg, paddingTop: theme.space.md, paddingBottom: theme.space.sm, gap: theme.space.md }}>
+    <View style={{ padding: theme.space.md, marginBottom: theme.space.md, borderRadius: theme.space.xl, backgroundColor: theme.colors.surface, gap: theme.space.md }}>
       <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} accessibilityLabel="Период" />
       {courses.length > 0 ? (
         <View style={{ gap: theme.space.sm }}>
@@ -169,7 +171,7 @@ export default function ScheduleScreen() {
       renderItem={({ item }) => <LessonRow lesson={item} />}
       ListHeaderComponent={header}
       ListEmptyComponent={empty}
-      contentContainerStyle={styles.grow}
+      contentContainerStyle={[styles.grow, { padding: theme.space.lg }]}
       style={{ backgroundColor: theme.colors.paper }}
       refreshControl={
         <RefreshControl
@@ -185,6 +187,6 @@ export default function ScheduleScreen() {
 const styles = StyleSheet.create({
   grow: { flexGrow: 1 },
   flex: { flex: 1 },
-  lesson: { flexDirection: 'row', alignItems: 'flex-start', borderBottomWidth: StyleSheet.hairlineWidth },
-  when: { minWidth: 64, borderRightWidth: 2, gap: 2 },
+  lesson: { flexDirection: 'row', alignItems: 'flex-start' },
+  when: { minWidth: 68, alignItems: 'center', gap: 2 },
 })

@@ -11,6 +11,9 @@ export interface Palette {
   surface: string
   /** A pressed surface, a selected segment. */
   surfacePressed: string
+  lavender: string
+  mint: string
+  sand: string
   /** Main text. */
   ink: string
   /** Secondary text. */
@@ -44,6 +47,9 @@ const light: Palette = {
   paper: '#FAFBFD',
   surface: '#F0F3F8',
   surfacePressed: '#E2E7F0',
+  lavender: '#EAEAFB',
+  mint: '#E1F2EB',
+  sand: '#F5EDDC',
   ink: '#172044',
   graphite: '#586079',
   blue: '#2A3FC0',
@@ -62,6 +68,9 @@ const dark: Palette = {
   paper: '#11151E',
   surface: '#1A2030',
   surfacePressed: '#252D42',
+  lavender: '#292B48',
+  mint: '#1B3733',
+  sand: '#393127',
   ink: '#E6EAF4',
   graphite: '#9BA4BC',
   blue: '#8C9BFF',

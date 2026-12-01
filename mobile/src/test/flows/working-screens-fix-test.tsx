@@ -45,7 +45,7 @@ describe('works', () => {
       'GET /api/submissions': { body: SUBMISSIONS },
       'POST /api/submissions': { status: 201, body: { id: 'sub_new', name: 'practice4.sql', size: 117, created_at: '2026-12-02T08:00:00+09:00' } },
     })
-    const user = await open('/more/submissions', 'Загрузить работу')
+    const user = await open('/submissions', 'Загрузить работу')
     await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
     expect(await screen.findByText('Загружено: practice4.sql')).toBeOnTheScreen()
     const options = jest.mocked(DocumentPicker.getDocumentAsync).mock.calls[0][0]
@@ -57,7 +57,7 @@ describe('works', () => {
   it('says so when the picker itself fails', async () => {
     jest.mocked(DocumentPicker.getDocumentAsync).mockRejectedValueOnce(new Error('picker busy'))
     stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/submissions': { body: SUBMISSIONS } })
-    const user = await open('/more/submissions', 'Загрузить работу')
+    const user = await open('/submissions', 'Загрузить работу')
     await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
     expect(await screen.findByText('Файл не выбран')).toBeOnTheScreen()
   })
@@ -69,7 +69,7 @@ describe('works', () => {
       'GET /api/submissions': { body: SUBMISSIONS },
       'POST /api/submissions': { status: 413, body: SUBMISSION_TOO_LARGE },
     })
-    const user = await open('/more/submissions/paste', 'Текст работы')
+    const user = await open('/submissions/paste', 'Текст работы')
     await act(async () => fireEvent.changeText(screen.getByLabelText('Текст работы'), big))
     expect(screen.getByText('66 КБ из 64 КБ')).toBeOnTheScreen()
     await user.press(screen.getByRole('button', { name: 'Загрузить' }))

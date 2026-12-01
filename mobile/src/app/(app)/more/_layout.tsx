@@ -12,9 +12,6 @@ export default function MoreLayout() {
       <Stack.Screen name="index" options={{ title: 'Ещё' }} />
       <Stack.Screen name="publications/index" options={{ title: 'Публикации' }} />
       <Stack.Screen name="publications/[id]" options={{ title: 'Публикация' }} />
-      <Stack.Screen name="submissions/index" options={{ title: 'Работы' }} />
-      <Stack.Screen name="submissions/[id]" options={{ title: 'Работа' }} />
-      <Stack.Screen name="submissions/paste" options={{ title: 'Вставить текст' }} />
       <Stack.Screen name="files" options={{ title: 'Файлы' }} />
       <Stack.Screen name="materials/index" options={{ title: 'Материалы' }} />
       <Stack.Screen name="materials/[courseId]/[slug]" options={{ title: 'Документ' }} />

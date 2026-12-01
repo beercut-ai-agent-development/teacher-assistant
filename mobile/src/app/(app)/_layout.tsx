@@ -1,5 +1,3 @@
-// The four tabs of the Design: Чат, Расписание, Черновики, Ещё. «Черновики» and «Ещё» are
-// stacks of their own (their screens push), so their headers come from those stacks.
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs } from 'expo-router/js-tabs'
 import type { ComponentProps } from 'react'
@@ -29,6 +27,7 @@ export default function AppTabsLayout() {
           />
         ),
         sceneStyle: { backgroundColor: theme.colors.paper },
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: theme.colors.blue,
         tabBarInactiveTintColor: theme.colors.graphite,
         tabBarStyle: { backgroundColor: theme.colors.paper, borderTopColor: theme.colors.hairline },
@@ -38,7 +37,11 @@ export default function AppTabsLayout() {
       <Tabs.Screen name="schedule" options={{ title: 'Расписание', tabBarIcon: tabIcon('calendar-outline') }} />
       <Tabs.Screen
         name="drafts"
-        options={{ title: 'Черновики', headerShown: false, tabBarIcon: tabIcon('document-text-outline') }}
+        options={{ title: 'Черновики', headerShown: false, tabBarButton: () => null, tabBarItemStyle: { display: 'none' } }}
+      />
+      <Tabs.Screen
+        name="submissions"
+        options={{ title: 'Работы', headerShown: false, tabBarIcon: tabIcon('clipboard-outline') }}
       />
       <Tabs.Screen
         name="more"

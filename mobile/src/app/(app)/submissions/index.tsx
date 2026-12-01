@@ -33,18 +33,18 @@ function UploadBlock() {
   }
 
   return (
-    <View style={{ padding: theme.space.lg, gap: theme.space.md, borderBottomWidth: 1, borderBottomColor: theme.colors.hairline }}>
+    <View style={{ padding: theme.space.lg, margin: theme.space.lg, gap: theme.space.md, borderRadius: theme.space.xl, backgroundColor: theme.colors.mint }}>
       <View style={{ gap: theme.space.xxs }}>
         <AppText variant="heading" accessibilityRole="header">
           Загрузить работу
         </AppText>
         <AppText variant="caption" tone="graphite">
-          Файл .sql или .txt до 64 КБ в кодировке UTF-8, или текст работы целиком. Другой файл сервер не примет.
+          Выберите файл .sql или .txt до 64 КБ или вставьте текст работы.
         </AppText>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
         <Button label="Выбрать файл" icon="document-attach-outline" isLoading={upload.isPending} onPress={() => void pick()} />
-        <Button label="Вставить текст" variant="secondary" icon="clipboard-outline" disabled={upload.isPending} onPress={() => router.push('/more/submissions/paste')} />
+        <Button label="Вставить текст" variant="secondary" icon="clipboard-outline" disabled={upload.isPending} onPress={() => router.push('/submissions/paste')} />
       </View>
       {pickFailed ? <Notice tone="error" title={PICK_FAILED} description={PICK_FAILED_DESCRIPTION} /> : null}
       {upload.error ? <Notice tone="error" title="Работа не загружена" description={upload.error.message} testID="upload-error" /> : null}
@@ -101,7 +101,7 @@ export default function SubmissionsScreen() {
           title={item.name}
           subtitle={`${formatBytes(item.size)}, ${formatDayTime(item.created_at)}`}
           accessibilityHint="Открывает текст работы"
-          onPress={() => router.push({ pathname: '/more/submissions/[id]', params: { id: item.id } })}
+          onPress={() => router.push({ pathname: '/submissions/[id]', params: { id: item.id } })}
           trailing={<Button label="Проверить" variant="secondary" accessibilityHint={`Открывает чат с работой ${item.name}`} onPress={() => openChatWithWork(item.id)} />}
         />
       )}

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import { useRef, useState, type ComponentRef } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
+import { KeyboardAvoidingView, Platform, ScrollView, View, useWindowDimensions } from 'react-native'
 
 import { api, errorMessage, getAuthToken } from '@/api/client'
 import { useMe, useSubmission } from '@/api/queries'
@@ -10,6 +10,7 @@ import type { AgentReply, ChatRequest, ConversationsResponse, MessagesResponse }
 import { ChatComposer, ChatIcon } from '@/components/ChatComposer'
 import { PlainText } from '@/components'
 import { ChatReply } from '@/components/ChatReply'
+import { WorkspaceTile } from '@/components/WorkspaceTile'
 import { readAttachedWork } from '@/lib/attachedWork'
 import { quickReplies } from '@/lib/quickReplies'
 import { useSession } from '@/session'
@@ -29,6 +30,8 @@ const messageKey = (id: string) => ['chat', 'messages', id] as const
 
 export default function ChatScreen() {
   const theme = useTheme()
+  const { width, fontScale } = useWindowDimensions()
+  const columns = width >= 340 && fontScale <= 1.4
   const { teacher } = useSession()
   const owner = teacher?.id ?? ''
   const client = useQueryClient()
@@ -131,6 +134,7 @@ export default function ChatScreen() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Tabs.Screen options={{
         title: showThreads ? 'История' : 'Чат',
+        tabBarLabel: 'Чат',
         headerRight: () => (
           <View style={{ flexDirection: 'row' }}>
             <ChatIcon icon={showThreads ? 'arrow-back' : 'time-outline'} label={showThreads ? 'Вернуться к чату' : 'История диалогов'}
@@ -169,10 +173,16 @@ export default function ChatScreen() {
                   <AppText variant="display">Чем помочь?</AppText>
                   <AppText tone="graphite">Спросите о занятиях или попросите подготовить материалы.</AppText>
                 </View>
-                {prompts.map(prompt => (
-                  <Button key={prompt.text} label={'label' in prompt ? prompt.label : prompt.text} icon={prompt.icon}
-                    variant="secondary" onPress={() => void send(prompt.text, false)} />
-                ))}
+                <View style={{ gap: theme.space.sm }}>
+                  <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon} background="lavender"
+                    onPress={() => void send(prompts[0].text, false)} />
+                  <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
+                    <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon} background="mint" accent="stamp"
+                      onPress={() => void send(prompts[1].text, false)} />
+                    <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon} background="sand"
+                      onPress={() => void send(prompts[2].text, false)} />
+                  </View>
+                </View>
               </View>
             )}
             {id && history.isPending && <AppText>Загружаю сообщения…</AppText>}
@@ -210,6 +220,7 @@ export default function ChatScreen() {
           disabled={!text.trim() || Boolean(id && history.isPending)} error={errors[id]}
           attachment={attached ? work.data?.name ?? attached : undefined}
           onRemoveAttachment={() => router.setParams({ submissionId: '' })}
+          onReviewAttachment={() => void send('Проверь работу по критериям задания.')}
           template={template} onTemplateChange={setTemplate} />
       )}
     </KeyboardAvoidingView>
