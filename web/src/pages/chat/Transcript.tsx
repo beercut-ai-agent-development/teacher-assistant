@@ -3,7 +3,7 @@
 // «Составляю ответ…». Built from the `ai-chat` template's ChatMessageList.
 import { Icon } from '@astryxdesign/core/Icon'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ChatMessage, ChatMessageBubble, ChatMessageList, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { Token } from '@astryxdesign/core/Token'
 import { PaperClipIcon } from '@heroicons/react/24/outline'
@@ -68,6 +68,29 @@ export function Transcript({ stored, live, pending, courses, onOpen, onSend }: T
     const container = layout?.scrollContainerRef.current
     if (sentText !== null && container) container.scrollTo({ top: container.scrollHeight })
   }, [sentText, layout])
+  // A reply that arrives is shown from its start (a preview is read from the top down to its
+  // buttons), not from the bottom. Replies already there when the list mounts stay as they are.
+  const newestReply = useRef<HTMLElement>(null)
+  const shownTurns = useRef(live.length)
+  useEffect(() => {
+    if (live.length <= shownTurns.current) {
+      shownTurns.current = live.length
+      return
+    }
+    // After the layout's own follow-the-bottom scroll has started, so this one wins. The count is
+    // taken when the scroll happens, so an effect run twice still scrolls once.
+    let second = 0
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        shownTurns.current = live.length
+        newestReply.current?.scrollIntoView({ block: 'start' })
+      })
+    })
+    return () => {
+      cancelAnimationFrame(first)
+      cancelAnimationFrame(second)
+    }
+  }, [live.length])
   const lastLive = live.length - 1
   const lastStored = stored.length - 1
   return (
@@ -92,6 +115,7 @@ export function Transcript({ stored, live, pending, courses, onOpen, onSend }: T
         <TeacherMessage key={`${turn.key}-q`} text={turn.text} attachmentName={turn.attachmentName} />,
         <ChatMessage key={`${turn.key}-a`} sender="assistant">
           <ChatMessageBubble variant="ghost" width="100%">
+            <VStack ref={index === lastLive ? newestReply : undefined} data-reply="">
             <Reply
               reply={turn.reply}
               replyKey={turn.key}
@@ -102,6 +126,7 @@ export function Transcript({ stored, live, pending, courses, onOpen, onSend }: T
               onOpen={onOpen}
               onSend={onSend}
             />
+            </VStack>
           </ChatMessageBubble>
         </ChatMessage>,
       ])}

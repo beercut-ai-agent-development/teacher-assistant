@@ -5,9 +5,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { api, setUnauthorizedHandler, tokenStore } from '../api/client'
 import { sessionValue } from '../api/storage'
 import { sessionKeys } from '../api/queries'
+import { readTeacher, TEACHER_KEY } from './sessionStore'
 import type { LoginRequest, LoginResponse, TeacherInfo } from '../api/types'
 
-const TEACHER_KEY = 'kafedra.session.teacher'
 
 export interface Session {
   token: string | null
@@ -17,16 +17,6 @@ export interface Session {
 }
 
 const SessionContext = createContext<Session | null>(null)
-
-function readTeacher(): TeacherInfo | null {
-  const raw = sessionValue.get(TEACHER_KEY)
-  if (!raw) return null
-  try {
-    return JSON.parse(raw) as TeacherInfo
-  } catch {
-    return null
-  }
-}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()

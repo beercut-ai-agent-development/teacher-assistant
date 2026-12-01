@@ -61,7 +61,9 @@ describe('StandPage', () => {
         json(200, { configured: true, offline: false, used: 12, remaining: 988, tokens: 23000, remaining_tokens: 977000 }),
     })
     expect(await screen.findByRole('status', { name: 'Запросов осталось' })).toHaveTextContent('988')
-    expect(screen.getByRole('status', { name: 'Токенов осталось' })).toHaveTextContent('977 000')
+    // Only the requests left count up (the Design's counter); the tokens are a plain number.
+    expect(screen.getByText('977 000')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'Токенов осталось' })).toBeNull()
   })
 
   it('says when the model works offline', async () => {

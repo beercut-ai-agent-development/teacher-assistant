@@ -4,26 +4,25 @@
 import type { ComponentType, SVGProps } from 'react'
 import { CheckCircleIcon, MinusCircleIcon, QuestionMarkCircleIcon, XCircleIcon } from '@heroicons/react/24/solid'
 
+import { toolStatusLabel } from '../../app/labels'
+
 export type StepTone = 'success' | 'secondary' | 'warning' | 'error'
 
 export interface StepLook {
-  /** Russian status, shown under the tool's name. */
+  /** Russian status, shown under the tool's name, agreeing with it. */
   label: string
   icon: ComponentType<SVGProps<SVGSVGElement>>
   tone: StepTone
 }
 
-const LOOKS: Record<string, StepLook> = {
-  ok: { label: 'выполнено', icon: CheckCircleIcon, tone: 'success' },
-  empty: { label: 'пусто', icon: MinusCircleIcon, tone: 'secondary' },
-  needs_clarification: { label: 'нужно уточнение', icon: QuestionMarkCircleIcon, tone: 'warning' },
-  unavailable: { label: 'источник недоступен', icon: XCircleIcon, tone: 'error' },
-  denied: { label: 'нет доступа', icon: XCircleIcon, tone: 'error' },
-  invalid: { label: 'отклонено', icon: XCircleIcon, tone: 'error' },
-  error: { label: 'ошибка', icon: XCircleIcon, tone: 'error' },
+const MARKS: Record<string, Pick<StepLook, 'icon' | 'tone'>> = {
+  ok: { icon: CheckCircleIcon, tone: 'success' },
+  empty: { icon: MinusCircleIcon, tone: 'secondary' },
+  needs_clarification: { icon: QuestionMarkCircleIcon, tone: 'warning' },
 }
 
-/** A status the client does not know is shown by its code with a cross: never as success. */
-export function stepLook(status: string): StepLook {
-  return LOOKS[status] ?? { label: status, icon: XCircleIcon, tone: 'error' }
+/** A refusal, a failure and a status the client does not know take a cross: never success. */
+export function stepLook(tool: string, status: string, detailCode?: string | null): StepLook {
+  const mark = MARKS[status] ?? { icon: XCircleIcon, tone: 'error' as const }
+  return { ...mark, label: toolStatusLabel(tool, status, detailCode) }
 }
