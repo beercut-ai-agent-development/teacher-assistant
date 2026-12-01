@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "ignorePatterns": ["src/themes/**", "src/astryx-themes.ts", "src/api/schema.d.ts", "src/reactbits/**"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": [
+      "warn",
+      {
+        "allowConstantExport": true,
+        "allowExportNames": ["useSession", "useThemeMode", "routes", "createAppRouter"]
+      }
+    ]
+  }
+}

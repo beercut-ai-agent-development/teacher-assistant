@@ -1,0 +1,252 @@
+{
+  "name": "kafedra",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#2A3FC0",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#586079",
+      "source": "dial"
+    },
+    {
+      "thing": "success",
+      "value": "#1B8457",
+      "source": "dial"
+    },
+    {
+      "thing": "warning",
+      "value": "#FFE14D",
+      "source": "dial"
+    },
+    {
+      "thing": "danger",
+      "value": "#CC2F45",
+      "source": "dial"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#FAFBFD",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#11151E",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-text-primary",
+      "value": "#172044",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-text-primary",
+      "value": "#E6EAF4",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-text-secondary",
+      "value": "#586079",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-text-secondary",
+      "value": "#9BA4BC",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-accent",
+      "value": "#2A3FC0",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-accent",
+      "value": "#8C9BFF",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-success",
+      "value": "#1B8457",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-success",
+      "value": "#4CC38A",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-warning",
+      "value": "#FFE14D",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-warning",
+      "value": "#E8C93A",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-error",
+      "value": "#CC2F45",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-error",
+      "value": "#FF7A8A",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-background-surface",
+      "value": "#F0F3F8",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-background-surface",
+      "value": "#1A2030",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "info",
+      "value": "#2A3FC0",
+      "source": "dial"
+    },
+    {
+      "thing": "corners",
+      "value": "6px",
+      "source": "dial"
+    },
+    {
+      "thing": "color",
+      "value": "#ffffff",
+      "source": "property",
+      "on": "toast",
+      "when": "type:error"
+    },
+    {
+      "thing": "background-color",
+      "value": "#3A4157",
+      "source": "property",
+      "on": "progress-bar-track",
+      "mode": "dark"
+    },
+    {
+      "thing": "font",
+      "value": "\"Golos Text Variable\", system-ui, sans-serif",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "\"Literata Variable\", Georgia, serif",
+      "source": "dial",
+      "on": "heading"
+    },
+    {
+      "thing": "font",
+      "value": "\"JetBrains Mono Variable\", ui-monospace, monospace",
+      "source": "dial",
+      "on": "code"
+    },
+    {
+      "thing": "corners",
+      "value": "square",
+      "source": "dial",
+      "on": "card",
+      "when": "elevation:low"
+    },
+    {
+      "thing": "font-family",
+      "value": "\"Literata Variable\", Georgia, serif",
+      "source": "property",
+      "on": "card",
+      "when": "elevation:low"
+    },
+    {
+      "thing": "--font-family-body",
+      "value": "\"Literata Variable\", Georgia, serif",
+      "source": "token",
+      "on": "card",
+      "when": "elevation:low"
+    },
+    {
+      "thing": "background-color",
+      "value": "#FFFFFF",
+      "source": "property",
+      "on": "card",
+      "when": "elevation:low",
+      "mode": "light"
+    },
+    {
+      "thing": "background-color",
+      "value": "#232B3F",
+      "source": "property",
+      "on": "card",
+      "when": "elevation:low",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "#FFE14D",
+      "source": "property",
+      "on": "card",
+      "when": "variant:yellow",
+      "mode": "light"
+    },
+    {
+      "thing": "background-color",
+      "value": "#E8C93A",
+      "source": "property",
+      "on": "card",
+      "when": "variant:yellow",
+      "mode": "dark"
+    },
+    {
+      "thing": "--color-text-primary",
+      "value": "#172044",
+      "source": "token",
+      "on": "card",
+      "when": "variant:yellow"
+    },
+    {
+      "thing": "--color-text-secondary",
+      "value": "#3A4157",
+      "source": "token",
+      "on": "card",
+      "when": "variant:yellow"
+    },
+    {
+      "thing": "--color-text-accent",
+      "value": "#1F2F9E",
+      "source": "token",
+      "on": "card",
+      "when": "variant:yellow"
+    },
+    {
+      "thing": "height",
+      "value": "44px",
+      "source": "property",
+      "on": "button",
+      "when": "size:lg"
+    }
+  ],
+  "lifted": [],
+  "palette": "fa875eb816cd34d9972b754a07537b4b3cf2a00a7785bdb08cdb7f5f177e3662"
+}

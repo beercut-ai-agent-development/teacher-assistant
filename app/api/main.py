@@ -11,6 +11,7 @@ from app.api.deps import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.api.errors import install_error_handlers
 from app.api.routes import api_router
 from app.api.routes.model import ModelUsage
+from app.api.web import mount_web_client
 from app.clock import make_clock
 from app.config import Settings, get_settings
 from app.db.connection import connect, init_schema
@@ -74,4 +75,5 @@ def create_app(settings: Settings | None = None, *, llm: LLMClient | None = None
         return {"status": "ok", "now": app.state.clock.now().isoformat()}
 
     app.include_router(api_router)
+    mount_web_client(app, settings.web_dist)
     return app

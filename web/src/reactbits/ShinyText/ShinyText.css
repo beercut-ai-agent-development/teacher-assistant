@@ -1,0 +1,38 @@
+.shiny-text {
+  --shiny-text-color: #b5b5b5a4;
+  --shiny-text-shine: rgba(255, 255, 255, 0.8);
+  color: var(--shiny-text-color);
+  background: linear-gradient(
+    120deg,
+    transparent 40%,
+    var(--shiny-text-shine) 50%,
+    transparent 60%
+  ),
+    linear-gradient(var(--shiny-text-color), var(--shiny-text-color));
+  background-size: 200% 100%, 100% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  display: inline-block;
+  animation: shiny-text-shine 5s linear infinite;
+}
+
+@keyframes shiny-text-shine {
+  0% {
+    background-position: 100% 0, 0 0;
+  }
+  100% {
+    background-position: -100% 0, 0 0;
+  }
+}
+
+.shiny-text.disabled {
+  animation: none;
+}
+
+/* Added for this project: no running highlight for readers who asked for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .shiny-text {
+    animation: none;
+  }
+}
