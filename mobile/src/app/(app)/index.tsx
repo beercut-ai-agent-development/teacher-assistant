@@ -1,19 +1,28 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { router, useLocalSearchParams } from 'expo-router'
+import { Tabs } from 'expo-router/js-tabs'
 import { useRef, useState, type ComponentRef } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
 
 import { api, errorMessage, getAuthToken } from '@/api/client'
 import { useMe, useSubmission } from '@/api/queries'
 import type { AgentReply, ChatRequest, ConversationsResponse, MessagesResponse } from '@/api/types'
+import { ChatComposer, ChatIcon } from '@/components/ChatComposer'
+import { PlainText } from '@/components'
 import { ChatReply } from '@/components/ChatReply'
 import { readAttachedWork } from '@/lib/attachedWork'
 import { quickReplies } from '@/lib/quickReplies'
 import { useSession } from '@/session'
 import { useTheme } from '@/theme'
-import { AppText, Button, PaperSheet, TextField } from '@/ui'
+import { AppText, Button, Row } from '@/ui'
 
 const emptyThread = ''
+const offlineFooter = 'Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания и материалов, связный текст — заготовка.'
+const prompts = [
+  { text: 'Что у меня сегодня?', icon: 'calendar-outline' },
+  { text: 'Что сдавать по JOIN?', icon: 'book-outline' },
+  { text: 'Подготовь план занятия и задание по JOIN для ИС-21', label: 'Подготовить план и задание', icon: 'document-text-outline' },
+] as const
 const unsent = new Map<string, Map<string, string>>()
 const lastThread = new Map<string, string>()
 const messageKey = (id: string) => ['chat', 'messages', id] as const
@@ -33,9 +42,10 @@ export default function ChatScreen() {
   const [template, setTemplate] = useState<ChatRequest['presentation_template']>('sage')
   const [latest, setLatest] = useState<Record<string, { reply: AgentReply; index: number }>>({})
   const pending = useRef(new Set<string>())
-  const [sending, setSending] = useState<string[]>([])
+  const [sending, setSending] = useState<Record<string, string>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
+  const stickToBottom = useRef(true)
 
   const conversations = useQuery({
     queryKey: ['chat', 'conversations'],
@@ -57,6 +67,7 @@ export default function ChatScreen() {
   }
 
   function selectThread(thread: string) {
+    stickToBottom.current = true
     activeId.current = thread
     lastThread.set(owner, thread)
     setId(thread)
@@ -69,8 +80,9 @@ export default function ChatScreen() {
     const thread = activeId.current
     if (!question || pending.current.has(thread)) return
     const token = getAuthToken()
+    stickToBottom.current = true
     pending.current.add(thread)
-    setSending([...pending.current])
+    setSending(items => ({ ...items, [thread]: question }))
     setErrors(previous => ({ ...previous, [thread]: '' }))
 
     try {
@@ -104,7 +116,7 @@ export default function ChatScreen() {
       if (getAuthToken() === token) setErrors(previous => ({ ...previous, [thread]: errorMessage(error) }))
     } finally {
       pending.current.delete(thread)
-      setSending([...pending.current])
+      setSending(items => ({ ...items, [thread]: '' }))
     }
   }
 
@@ -112,70 +124,106 @@ export default function ChatScreen() {
   const recent = latest[id]
   const reply = recent?.reply
   const choices = reply ? quickReplies(reply, me.data?.courses ?? []) : []
-  const isSending = sending.includes(id)
+  const pendingQuestion = sending[id]
+  const isSending = Boolean(pendingQuestion)
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm, padding: theme.space.md }}>
-        <Button label="Новый диалог" variant="secondary" disabled={!id && isSending} onPress={() => selectThread(emptyThread)} />
-        <Button label={showThreads ? 'Закрыть историю' : 'История диалогов'} variant="ghost" onPress={() => setShowThreads(value => !value)} />
-      </View>
-      <ScrollView ref={scroll} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ gap: theme.space.md, paddingHorizontal: theme.space.md, paddingBottom: theme.space.md }}
-        onContentSizeChange={() => { if (!showThreads) scroll.current?.scrollToEnd({ animated: false }) }}>
+      <Tabs.Screen options={{
+        title: showThreads ? 'История' : 'Чат',
+        headerRight: () => (
+          <View style={{ flexDirection: 'row' }}>
+            <ChatIcon icon={showThreads ? 'arrow-back' : 'time-outline'} label={showThreads ? 'Вернуться к чату' : 'История диалогов'}
+              onPress={() => { stickToBottom.current = true; setShowThreads(value => !value) }} />
+            <ChatIcon icon="create-outline" label="Новый диалог" disabled={!id && isSending}
+              onPress={() => selectThread(emptyThread)} />
+          </View>
+        ),
+      }} />
+      <ScrollView key={showThreads ? 'history' : id} ref={scroll} style={{ flex: 1 }}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        contentContainerStyle={{ gap: theme.space.lg, padding: theme.space.lg }}
+        scrollEventThrottle={32}
+        onScroll={({ nativeEvent }) => {
+          if (showThreads) return
+          const { contentOffset, contentSize, layoutMeasurement } = nativeEvent
+          stickToBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < theme.space.xxxl
+        }}
+        onContentSizeChange={() => {
+          if (!showThreads && stickToBottom.current) scroll.current?.scrollToEnd({ animated: false })
+        }}>
         {showThreads ? (
           <>
             {conversations.isPending && <AppText>Загружаю диалоги…</AppText>}
             {conversations.error && <Button label="Повторить загрузку диалогов" onPress={() => void conversations.refetch()} />}
             {conversations.data?.conversations.length === 0 && <AppText>Диалогов пока нет</AppText>}
             {conversations.data?.conversations.map(thread => (
-              <Button key={thread.id} label={thread.title || 'Диалог'} variant="secondary" onPress={() => selectThread(thread.id)} />
+              <Row key={thread.id} title={thread.title || 'Диалог'} onPress={() => selectThread(thread.id)} />
             ))}
           </>
         ) : (
           <>
             {!id && !isSending && (
-              <>
-                <AppText>Спросите о занятиях или попросите подготовить материалы.</AppText>
-                <Button label="Что у меня сегодня?" variant="secondary" onPress={() => void send('Что у меня сегодня?', false)} />
-              </>
+              <View style={{ gap: theme.space.lg, paddingTop: theme.space.xxl }}>
+                <View style={{ gap: theme.space.xs }}>
+                  <AppText variant="display">Чем помочь?</AppText>
+                  <AppText tone="graphite">Спросите о занятиях или попросите подготовить материалы.</AppText>
+                </View>
+                {prompts.map(prompt => (
+                  <Button key={prompt.text} label={'label' in prompt ? prompt.label : prompt.text} icon={prompt.icon}
+                    variant="secondary" onPress={() => void send(prompt.text, false)} />
+                ))}
+              </View>
             )}
             {id && history.isPending && <AppText>Загружаю сообщения…</AppText>}
             {id && history.error && !history.data && <Button label="Повторить загрузку сообщений" onPress={() => void history.refetch()} />}
-            {messages.map((message, index) => (
-              <PaperSheet key={index}>
-                <AppText variant="label">{message.role === 'user' ? 'Вы' : 'Помощник'}</AppText>
-                <AppText selectable>{message.content}</AppText>
-                {reply && recent.index === index && message.role === 'assistant' && message.content === reply.text && <ChatReply reply={reply} />}
-              </PaperSheet>
-            ))}
+            {messages.map((message, index) => {
+              if (message.role === 'user') return <Question key={index} text={message.content} />
+              const offline = message.content.endsWith(offlineFooter)
+              const content = offline ? message.content.slice(0, -offlineFooter.length).trimEnd() : message.content
+              return (
+                <View key={index} style={{ gap: theme.space.sm }}>
+                  <AppText variant="label" tone="blue">Помощник</AppText>
+                  <PlainText text={content} variant="body" />
+                  {reply && recent.index === index && message.content === reply.text
+                    ? <ChatReply reply={reply} />
+                    : offline && <AppText variant="caption" tone="graphite">Без модели</AppText>}
+                </View>
+              )
+            })}
             {choices.map(choice => (
               <Button key={choice.text} label={choice.text} variant="secondary" disabled={isSending}
                 onPress={() => void send(choice.text, false)} />
             ))}
-            {isSending && <AppText accessibilityLiveRegion="polite">Составляю ответ…</AppText>}
+            {isSending && (
+              <>
+                <Question text={pendingQuestion} />
+                <AppText variant="caption" tone="graphite" accessibilityLiveRegion="polite">Составляю ответ…</AppText>
+              </>
+            )}
           </>
         )}
       </ScrollView>
       {!showThreads && (
-        <View style={{ gap: theme.space.sm, padding: theme.space.md, borderTopWidth: 1, borderTopColor: theme.colors.hairline }}>
-          {attached && (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
-              <AppText>Прикреплена работа «{work.data?.name ?? attached}»</AppText>
-              <Button label="Убрать" variant="ghost" onPress={() => router.setParams({ submissionId: '' })} />
-            </View>
-          )}
-          <TextField label="Сообщение" value={text} onChangeText={value => writeComposer(id, value)}
-            multiline maxHeight={110} maxLength={4000} placeholder="Что у меня сегодня?" />
-          {errors[id] && <AppText accessibilityRole="alert">{errors[id]}</AppText>}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
-            <Button label={template === 'sage' ? 'Слайды · Sage' : 'Слайды · Midnight'} variant="ghost"
-              onPress={() => setTemplate(value => value === 'sage' ? 'midnight' : 'sage')} />
-            <Button label="Отправить" isLoading={isSending} disabled={!text.trim() || Boolean(id && history.isPending)}
-              onPress={() => void send(text)} />
-          </View>
-        </View>
+        <ChatComposer key={id} text={text} onChangeText={value => writeComposer(id, value)}
+          onSend={() => void send(text)} busy={isSending}
+          disabled={!text.trim() || Boolean(id && history.isPending)} error={errors[id]}
+          attachment={attached ? work.data?.name ?? attached : undefined}
+          onRemoveAttachment={() => router.setParams({ submissionId: '' })}
+          template={template} onTemplateChange={setTemplate} />
       )}
     </KeyboardAvoidingView>
+  )
+}
+
+function Question({ text }: { text: string }) {
+  const theme = useTheme()
+  return (
+    <View style={{
+      alignSelf: 'flex-end', maxWidth: '88%', backgroundColor: theme.colors.surface,
+      borderRadius: theme.space.lg, paddingVertical: theme.space.sm, paddingHorizontal: theme.space.lg,
+    }}>
+      <AppText selectable>{text}</AppText>
+    </View>
   )
 }
