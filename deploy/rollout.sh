@@ -158,6 +158,10 @@ backup_database() {
 prune_backups() {
     local backups="$1/data/backup" path name others=0 count=0 i=0
     local stamps=()
+    if [ -L "$1/data" ] || [ -L "$backups" ] || { [ -e "$backups" ] && [ ! -d "$backups" ]; }; then
+        printf 'refusing to prune: %s is not a real directory\n' "$backups" >&2
+        return 1
+    fi
     for path in "$backups"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z; do
         name=${path##*/}
         case $name in
@@ -236,7 +240,7 @@ release() {
     if [ -f "$dir/data/backup/$stamp/app.db" ]; then
         copied=$stamp
     fi
-    prune_backups "$dir"
+    prune_backups "$dir" || return 1
 
     if run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app; then
         printf 'the new container is healthy\n'
@@ -269,7 +273,8 @@ release() {
     run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app || ok=0
     # The failed new image, by its id: never a prune, never the image now serving.
     if [ "$new_image" != "$old_image" ] &&
-        [ "$new_image" != "$(docker image inspect --format '{{.Id}}' "$image:latest" 2>/dev/null)" ]; then
+        [ "$new_image" != "$(docker image inspect --format '{{.Id}}' "$image:latest" 2>/dev/null)" ] &&
+        [ "$new_image" != "$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null)" ]; then
         run docker rmi "$new_image" || true
     fi
     if [ "$ok" = 1 ]; then

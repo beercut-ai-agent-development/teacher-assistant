@@ -523,3 +523,15 @@ def test_unsafe_arguments_are_refused(args):
     )
     assert r.returncode != 0
     assert "+ " not in r.stdout
+
+
+def test_prune_refuses_a_backup_directory_symlink(tmp_path):
+    srv = tmp_path / "stand"
+    (srv / "data").mkdir(parents=True)
+    backup_target = tmp_path / "outside"
+    backup_target.mkdir()
+    (srv / "data" / "backup").symlink_to(backup_target, target_is_directory=True)
+    result = _function("prune_backups", str(srv))
+    assert result.returncode == 1
+    assert "refusing to prune" in result.stderr
+    assert backup_target.is_dir()
