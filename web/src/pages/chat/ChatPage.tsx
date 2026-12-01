@@ -62,16 +62,10 @@ const DESK_DEFAULT = 460
 const DESK_MAX = 760
 const COLUMN_WIDTH = 280
 
-/** The path of the chat screen on view, or null when another screen is: a late reply reads it. */
-let chatPath: string | null = null
-
-/** The composer takes focus when it appears next (after the landing gives way to the transcript). */
-let focusComposerNext = false
-
-/** What a failed turn says under the composer; the text went back into it. */
-function unsentMessage(error: Error): string {
+function unsentMessage(error: Error, fromComposer: boolean): string {
   const reason = error instanceof ApiError ? error.message : 'Запрос не выполнен.'
-  return `Ответ не получен. ${reason} Текст сообщения вернулся в поле ввода.`
+  const next = fromComposer ? 'Текст сообщения вернулся в поле ввода.' : 'Можно выбрать ответ ещё раз.'
+  return `Ответ не получен. ${reason} ${next}`
 }
 
 export function ChatPage() {
@@ -88,32 +82,34 @@ export function ChatPage() {
   const live = useLiveConversation(conversationId)
   const announce = useAnnounce()
   const [template, setTemplate] = useState<PresentationTemplate>('sage')
-  const [sendError, setSendError] = useState<string | null>(null)
+  const [sendError, setSendError] = useState<{ path: string; text: string } | null>(null)
   const inputRef = useRef<ChatComposerInputHandle>(null)
+
+  const chatPath = useRef<string | null>(null)
+  const focusComposerNext = useRef(false)
 
   // Where the teacher is now, read by a reply that arrives later (null once they left the chat).
   useEffect(() => {
-    chatPath = location.pathname
+    chatPath.current = location.pathname
     return () => {
-      chatPath = null
+      chatPath.current = null
     }
   }, [location.pathname])
 
   const send = useSendMessage({
-    onUnsent: (message, error) => {
+    onUnsent: message => {
       // A quick reply never touched the composer, so nothing goes back into it.
       if (message.isFromComposer) restoreUnsent(message.teacherId, message.text, message.submission)
-      void error
     },
     onReply: (reply, message) => {
       // A new conversation opens only if the teacher is still where they sent the message from.
-      if (message.conversationId === null && chatPath === message.fromPath)
-        void navigate(`/c/${encodeURIComponent(reply.conversation_id)}`)
+      if (message.conversationId === null && chatPath.current === message.fromPath)
+        void navigate(`/c/${encodeURIComponent(reply.conversation_id)}`, { state: { focusComposer: message.isFromComposer } })
     },
     isCurrent: message => signedInTeacherId() === message.teacherId,
   })
   // One message at a time, even for two clicks in one frame.
-  const isSending = useRef(false)
+  const inFlight = useRef(new Set<string | null>())
 
   // Layout: the page's own width decides where the desk panel goes.
   const pageRef = useRef<HTMLElement>(null)
@@ -191,30 +187,29 @@ export function ChatPage() {
     : null
   const isBusy = pending !== null
 
-  const sendMessage = (text: string, attachment: AttachedWork | null, isFromComposer: boolean) => {
+  const sendMessage = async (text: string, attachment: AttachedWork | null, isFromComposer: boolean) => {
     const trimmed = text.trim()
-    if (!trimmed || isBusy || isSending.current || !teacherId) return
-    isSending.current = true
+    if (!trimmed || isBusy || inFlight.current.has(conversationId) || !teacherId) return
+    const path = location.pathname
+    inFlight.current.add(conversationId)
     setSendError(null)
-    // The composer is emptied by its own send; a quick reply leaves its text and work alone.
     if (isFromComposer) writeDraft(teacherId, { text: '', attachment: null })
-    if (isFromComposer && conversationId === null) focusComposerNext = true
-    send.mutate(
-      { conversationId, text: trimmed, template, submission: attachment, teacherId, isFromComposer, fromPath: location.pathname },
-      {
-        onError: error => {
-          focusComposerNext = false
-          if (!(error instanceof ApiError && error.status === 401)) setSendError(unsentMessage(error))
-        },
-        onSettled: () => {
-          isSending.current = false
-        },
-      },
-    )
+    if (isFromComposer && conversationId === null) focusComposerNext.current = true
+    try {
+      await send.mutateAsync(
+        { conversationId, text: trimmed, template, submission: attachment, teacherId, isFromComposer, fromPath: path },
+      )
+    } catch (error) {
+      if (conversationId === null) focusComposerNext.current = false
+      if (chatPath.current === path && error instanceof Error && !(error instanceof ApiError && error.status === 401))
+        setSendError({ path, text: unsentMessage(error, isFromComposer) })
+    } finally {
+      inFlight.current.delete(conversationId)
+    }
   }
 
   const quickReply = (text: string) => {
-    sendMessage(text, null, false)
+    void sendMessage(text, null, false)
     inputRef.current?.focus()
   }
 
@@ -241,20 +236,22 @@ export function ChatPage() {
   const isTranscriptShown = !isEmpty && !isLoadingView && !isErrorView
   // The page may mount anew at `/c/{id}`, so the wish is kept until the new conversation is on view.
   useEffect(() => {
-    if (!isTranscriptShown || !focusComposerNext) return
+    const fromNavigation = location.state?.focusComposer === true
+    if (!isTranscriptShown || (!focusComposerNext.current && !fromNavigation)) return
     inputRef.current?.focus()
-    if (conversationId !== null) focusComposerNext = false
-  }, [isTranscriptShown, conversationId])
+    focusComposerNext.current = false
+    if (fromNavigation) void navigate(location.pathname, { replace: true, state: null })
+  }, [isTranscriptShown, location.pathname, location.state, navigate])
 
   const composer = (isLanding: boolean) => (
     <Composer
       teacherId={teacherId}
       isBusy={isBusy}
       isDisabled={isLoadingView || isErrorView}
-      onSend={(text, attachment) => sendMessage(text, attachment, true)}
+      onSend={(text, attachment) => void sendMessage(text, attachment, true)}
       template={template}
       onTemplateChange={setTemplate}
-      error={sendError}
+      error={sendError?.path === location.pathname ? sendError.text : null}
       inputRef={inputRef}
       isLanding={isLanding}
     />
@@ -360,7 +357,7 @@ export function ChatPage() {
                 <DockedDesk
                   title={deskTitle(desk)}
                   width={deskWidth}
-                  resizable={deskResize}
+                  resizable={{ ...deskResize, size: deskWidth }}
                   onClose={closeDesk}
                   frameRef={deskFrame}>
                   {deskBody}

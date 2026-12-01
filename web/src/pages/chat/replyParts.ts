@@ -15,8 +15,18 @@ export function replyDrafts(reply: AgentReply): readonly ReplyDraft[] {
  */
 export function withoutPreviewBody(text: string, body: string): string {
   const trimmed = body.trim()
-  if (!trimmed) return text
-  const at = text.indexOf(trimmed)
-  if (at === -1) return text
-  return (text.slice(0, at) + text.slice(at + trimmed.length)).replace(/\n{3,}/g, '\n\n').trim()
+  if (trimmed.length < 40) return text
+  const lines = text.split('\n')
+  const bodyLines = trimmed.split('\n')
+  const start = lines.findIndex((line, at) =>
+    line === bodyLines[0] && bodyLines.every((part, index) => lines[at + index] === part),
+  )
+  if (start === -1) return text
+  const before = lines.slice(0, start)
+  const after = lines.slice(start + bodyLines.length)
+  while (before.at(-1)?.trim() === '') before.pop()
+  if (before.at(-1)?.trim() === 'Текст:') before.pop()
+  while (before.at(-1)?.trim() === '') before.pop()
+  while (after[0]?.trim() === '') after.shift()
+  return [before.join('\n'), after.join('\n')].filter(Boolean).join('\n\n')
 }
