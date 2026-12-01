@@ -67,7 +67,7 @@ describe('sign-out', () => {
     // The sign-in waits for the keychain; then the delete finishes and the new token is written.
     expect(screen.getByRole('button', { name: 'Войти' })).toBeBusy()
     await act(async () => releaseDelete())
-    await screen.findByText('Раздел появится в следующей версии')
+    await screen.findByText('Спросите о занятиях или попросите подготовить материалы.')
     expect(secureStoreMock.__peek(TOKEN_KEY)).toBe(LOGIN.token)
     secureStoreMock.deleteItemAsync.mockImplementation(realDelete)
   })

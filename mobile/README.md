@@ -32,6 +32,33 @@ The app talks to `EXPO_PUBLIC_API_URL` (default `http://localhost:8010`). Sign i
 «Демо-преподаватель» or «Гость»; the access code only when the backend was started with
 `DEMO_ACCESS_CODE`.
 
+## Закрытая Android-бета на тестовых данных
+
+Бета работает с локальным офлайн-стендом. Он использует синтетическое расписание, материалы
+и работы. Для входа выберите «Демо-преподаватель». Если задан `DEMO_ACCESS_CODE`, введите его.
+
+Запуск API из корня репозитория в PowerShell:
+
+```powershell
+$env:LLM_OFFLINE = 'true'
+$env:STAND_NOW = '2026-12-02T08:00:00+09:00'
+$env:DB_PATH = 'mobile/.tmp/beta.db'
+uv run uvicorn app.api.main:create_app --factory --host 127.0.0.1 --port 8010
+```
+
+Для готового бета-APK подключите эмулятор или телефон по ADB. Из `mobile/`:
+
+```powershell
+adb reverse tcp:8010 tcp:8010
+adb install -r .tmp/beta/kafedra-android-beta.apk
+```
+
+Для разработки с Metro также выполните `adb reverse tcp:8081 tcp:8081`, затем
+`npx expo run:android --device`. На Windows для длинных путей нужен Ninja 1.12 или новее.
+
+Для удалённого тестирования соберите APK с `EXPO_PUBLIC_API_URL` отдельного тестового HTTPS-сервера
+и задайте на этом сервере `DEMO_ACCESS_CODE`.
+
 ## Checks
 
 ```bash

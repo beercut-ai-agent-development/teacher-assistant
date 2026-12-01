@@ -24,6 +24,9 @@ import { fileSystemMock } from '../file-system'
 import { secureStoreMock } from '../secure-store'
 import { apiError, SIGNED_IN_ROUTES, stubServer } from '../server'
 
+// The first render loads the full route tree, including its native mocks, in a cold Jest process.
+const COLD_ROUTER_TIMEOUT = 20_000
+
 const SERVER_DOWN = apiError(500, 'internal_error', 'Внутренняя ошибка сервера.')
 
 beforeEach(() => {
@@ -51,7 +54,7 @@ describe('every list has its rows, its empty state and its error state', () => {
       stubServer({ ...SIGNED_IN_ROUTES, [list.route]: { body: list.full } })
       await renderRouter('./src/app', { initialUrl: list.url })
       expect((await screen.findAllByText(list.row)).length).toBeGreaterThan(0)
-    })
+    }, COLD_ROUTER_TIMEOUT)
     it(`${list.url}: empty`, async () => {
       stubServer({ ...SIGNED_IN_ROUTES, [list.route]: { body: list.empty } })
       await renderRouter('./src/app', { initialUrl: list.url })

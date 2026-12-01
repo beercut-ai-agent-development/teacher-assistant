@@ -26,7 +26,7 @@ it('keeps the unsaved draft edit through a 401 and restores it for the same teac
   await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
 
   await user.press(await screen.findByRole('button', { name: 'Войти' }))
-  await screen.findByText('Раздел появится в следующей версии')
+  await screen.findByText('Спросите о занятиях или попросите подготовить материалы.')
   await user.press(screen.getByRole('button', { name: /^Черновики/ }))
   await user.press(await screen.findByText(DRAFT_ASSIGNMENT.current.title))
   await user.press(await screen.findByRole('button', { name: 'Изменить' }))

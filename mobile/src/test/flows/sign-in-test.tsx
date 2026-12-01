@@ -18,7 +18,7 @@ describe('sign-in', () => {
     await user.type(screen.getByLabelText('Код доступа'), 'kafedra-dev')
     await user.press(screen.getByRole('button', { name: 'Войти' }))
 
-    await screen.findByText('Раздел появится в следующей версии')
+    await screen.findByText('Спросите о занятиях или попросите подготовить материалы.')
     const login = requests.find(r => r.path === '/api/auth/demo-login')
     expect(login?.method).toBe('POST')
     expect(login?.body).toEqual({ teacher_id: 'teacher-guest', access_code: 'kafedra-dev' })
