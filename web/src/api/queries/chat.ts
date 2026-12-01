@@ -149,6 +149,7 @@ export function useSource(anchor: string | null) {
 export function usePreview(id: string) {
   return useQuery({
     queryKey: publicationKeys.preview(id),
+    enabled: query => !query.state.data || query.state.data.status === 'pending',
     queryFn: () => api.get<Preview>(`/api/previews/${encodeURIComponent(id)}`),
   })
 }

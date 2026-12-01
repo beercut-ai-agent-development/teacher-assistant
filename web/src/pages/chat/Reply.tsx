@@ -4,7 +4,7 @@
 // server asked. A stored reply has its text only, and only that is shown.
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Token } from '@astryxdesign/core/Token'
 import type { AgentReply, CourseInfo } from '../../api/types'
 import { ChatPreviewCard } from './ChatPreviewCard'
@@ -77,12 +77,12 @@ export function Reply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onO
         }
       />
       {banner && <Banner status="warning" title={banner.title} description={banner.description} />}
-      <HStack gap={3} vAlign="start">
+      <VStack gap={2} hAlign="start">
         {reply.offline && (
           // The server's text already says it in a sentence; the chip marks the turn.
           <Token label="Без модели" size="sm" description="Ответ собран без языковой модели" data-offline="" />
         )}
-        <StackItem size="fill">
+        <VStack width="100%">
           <TurnLine
             trace={reply.trace}
             replyKey={replyKey}
@@ -92,8 +92,8 @@ export function Reply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onO
                 onOpen({ kind: 'sources', title: `${label}: источники шага`, sources: step.sources, selected: step.sources[0].anchor })
             }}
           />
-        </StackItem>
-      </HStack>
+        </VStack>
+      </VStack>
       {drafts.map(entry => (
         <DraftCard key={entry.id} draft={entry} onOpen={() => onOpen({ kind: 'draft', draftId: entry.id })} />
       ))}

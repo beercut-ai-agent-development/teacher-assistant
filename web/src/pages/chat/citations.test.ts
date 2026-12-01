@@ -28,10 +28,17 @@ describe('splitCitations', () => {
 })
 
 describe('withoutPreviewBody', () => {
-  it('takes out the body found word for word', () => {
-    expect(withoutPreviewBody('Предпросмотр:\nТекст:\nУсловие\nДва запроса.\n\nНичего не опубликовано.', 'Условие\nДва запроса.')).toBe(
-      'Предпросмотр:\nТекст:\n\nНичего не опубликовано.',
+  it('removes a long standalone body and its label, preserving unrelated paragraph breaks', () => {
+    const body = 'Условие задания\nНапишите два запроса и сравните результаты.'
+    expect(withoutPreviewBody(`Первая строка\n\n\nПредпросмотр:\nТекст:\n${body}\n\nНичего не опубликовано.`, body)).toBe(
+      'Первая строка\n\n\nПредпросмотр:\n\nНичего не опубликовано.',
     )
+  })
+
+  it('keeps a short body and a body inside a longer line', () => {
+    const body = 'Напишите два запроса и сравните полученные результаты.'
+    expect(withoutPreviewBody('Условие: два запроса.', 'два запроса.')).toBe('Условие: два запроса.')
+    expect(withoutPreviewBody(`Условие: ${body}`, body)).toBe(`Условие: ${body}`)
   })
 
   it('leaves the text when the body is not in it verbatim', () => {

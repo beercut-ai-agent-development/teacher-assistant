@@ -16,7 +16,7 @@ import { api } from '../../api/client'
 import { useDraft } from '../../api/queries'
 import type { Publication, ReplyDraft, ReplyFile, ReviewCriterion, ReviewReply } from '../../api/types'
 import { formatBytes, formatDayTime } from '../../app/format'
-import { DRAFT_KIND_LABELS, draftKindLabel } from '../../app/labels'
+import { draftKindLabel } from '../../app/labels'
 import { saveBlob } from '../../app/saveFile'
 import { useStampEntrance } from '../../motion/stamp'
 import { PHONE_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
@@ -75,7 +75,7 @@ function ReadDraftCard({ draftId, onOpen }: { draftId: string; onOpen: () => voi
   return (
     <DraftCardFrame
       title={draft.data.current.title}
-      kindLine={`${DRAFT_KIND_LABELS[draft.data.kind]}, текущая версия ${draft.data.current.version}`}
+      kindLine={`${draftKindLabel(draft.data.kind)}, текущая версия ${draft.data.current.version}`}
       onOpen={onOpen}
     />
   )

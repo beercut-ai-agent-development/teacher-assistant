@@ -1,5 +1,5 @@
 // Sending, routing, focus and the parts of a reply around the line of the turn.
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { agentReply, apiError, draft, offlineNote, preview } from '../../test/fixtures'
@@ -31,7 +31,7 @@ describe('sending', () => {
     await user.type(within(dialog).getByLabelText('Текст работы'), 'SELECT 1;')
     await user.click(within(dialog).getByRole('button', { name: 'Прикрепить' }))
     await screen.findByText('ivanov.sql')
-    await user.click(composerInput())
+    await user.click(await screen.findByRole('textbox', { name: 'Сообщение помощнику' }))
     await user.keyboard('Черновик вопроса')
 
     await user.click(screen.getByRole('button', { name: 'Второе' }))
@@ -109,6 +109,32 @@ describe('sending', () => {
     await waitFor(() => expect(screen.queryByText('Составляю ответ…')).toBeNull())
     reply.resolve(json(200, agentReply()))
     await new Promise(resolve => setTimeout(resolve, 50))
+    expect(router.state.location.pathname).toBe('/c/cnv_9')
+  })
+
+  it('sends in another conversation while the first reply is pending', async () => {
+    const user = userEvent.setup()
+    const first = deferred()
+    const { router, fetchMock } = renderSignedIn('/c/cnv_1', {
+      ...conversationsStub,
+      'GET /api/conversations/cnv_1/messages': () => json(200, { messages: [] }),
+      'GET /api/conversations/cnv_9/messages': () => json(200, { messages: [] }),
+      'POST /api/chat': init => JSON.parse(String(init?.body)).conversation_id === 'cnv_1'
+        ? first.promise
+        : json(200, agentReply({ conversation_id: 'cnv_9', text: 'Ответ во втором разговоре' })),
+    })
+    await sendMessage(user, 'Первый вопрос')
+    await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(1))
+    await act(() => router.navigate('/c/cnv_9'))
+    await waitFor(() => expect(screen.queryByText('Составляю ответ…')).toBeNull())
+    await sendMessage(user, 'Второй вопрос')
+    await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(2))
+    await screen.findByText('Ответ во втором разговоре')
+    expect(chatBodies(fetchMock)).toMatchObject([
+      { conversation_id: 'cnv_1', text: 'Первый вопрос' },
+      { conversation_id: 'cnv_9', text: 'Второй вопрос' },
+    ])
+    first.resolve(json(200, agentReply({ conversation_id: 'cnv_1' })))
     expect(router.state.location.pathname).toBe('/c/cnv_9')
   })
 

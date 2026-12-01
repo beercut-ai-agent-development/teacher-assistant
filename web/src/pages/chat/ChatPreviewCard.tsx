@@ -2,6 +2,9 @@
 // after every turn (`GET /api/previews/{id}`): a typed «Подтверждаю», a later edit of the draft or a
 // newer preview settle it, and a settled card never offers a button again. A pending preview whose
 // draft has changed since is outdated: the server would refuse it, so the card says so first.
+import { Button } from '@astryxdesign/core/Button'
+import { VStack } from '@astryxdesign/core/Stack'
+import { Banner } from '@astryxdesign/core/Banner'
 import { useQueryClient } from '@tanstack/react-query'
 import { auditKeys, sessionKeys, useDraft, usePreview, usePublications } from '../../api/queries'
 import type { Preview } from '../../api/types'
@@ -16,7 +19,7 @@ export interface ChatPreviewCardProps {
 export function ChatPreviewCard({ preview, onShowCurrentVersion }: ChatPreviewCardProps) {
   const queryClient = useQueryClient()
   const live = usePreview(preview.id)
-  const draft = useDraft(preview.draft_id)
+  const draft = useDraft(preview.draft_id, !live.data || live.data.status === 'pending')
   const isConfirmed = live.data?.status === 'confirmed'
   const publications = usePublications({ enabled: isConfirmed })
 
@@ -43,6 +46,18 @@ export function ChatPreviewCard({ preview, onShowCurrentVersion }: ChatPreviewCa
         settled = { kind: 'stale', draftId: now.draft_id, currentVersion: current.version }
       isKnown = true
     }
+  }
+
+  if (live.isError || ((!now || now.status === 'pending') && draft.isError)) {
+    return (
+      <VStack gap={2}>
+        <Banner status="warning" title="Не удалось проверить предпросмотр" />
+        <Button label="Повторить" onClick={() => {
+          if (live.isError) void live.refetch()
+          if (draft.isError) void draft.refetch()
+        }} />
+      </VStack>
+    )
   }
 
   return (

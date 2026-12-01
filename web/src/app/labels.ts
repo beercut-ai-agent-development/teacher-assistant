@@ -59,7 +59,7 @@ const DONE: Record<Form, string> = { m: 'выполнен', f: 'выполнен
  */
 export function toolStatusLabel(tool: string, status: string, detailCode?: string | null): string {
   const form = TOOL_FORMS[tool] ?? 'n'
-  if (detailCode === 'needs_model') return 'нужна модель'
+  if (status === 'refused' && detailCode === 'needs_model') return 'нужна модель'
   switch (status) {
     case 'ok':
       return DONE_WORDS[tool] ?? DONE[form]
