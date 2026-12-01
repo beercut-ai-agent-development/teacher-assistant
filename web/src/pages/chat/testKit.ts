@@ -51,4 +51,3 @@ export async function chatWith(reply: ReturnType<typeof agentReply>, stubs: Reco
   await waitFor(() => expect(document.querySelector('[data-reply]')).not.toBeNull())
   return { user, ...rendered }
 }
-

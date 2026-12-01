@@ -50,9 +50,9 @@ kill PID                            # блокировка освобождае�
 
   ```
   teacher.94-228-173-231.sslip.io {
-  	encode zstd gzip
-  	header X-Robots-Tag "noindex, nofollow"
-  	reverse_proxy teacher-assistant-app:8000
+    encode zstd gzip
+    header X-Robots-Tag "noindex, nofollow"
+    reverse_proxy teacher-assistant-app:8000
   }
   ```
 

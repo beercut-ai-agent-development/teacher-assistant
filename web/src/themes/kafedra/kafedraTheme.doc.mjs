@@ -1,4 +1,4 @@
-// Written by `astryx experimental theme editor show kafedra` after every build of themes/kafedra/; do not edit it here. Change the theme with the editor. 
+// Written by `astryx experimental theme editor show kafedra` after every build of themes/kafedra/; do not edit it here. Change the theme with the editor.
 
 /** @type {import('@astryxdesign/cli/authoring').ThemeDoc} */
 export default {
