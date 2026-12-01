@@ -44,7 +44,7 @@ export function EmptyConversation({ teacherName, composer, onSuggestion }: Empty
                   <ClickableCard
                     key={suggestion.prompt}
                     label={`Подставить: ${suggestion.prompt.trim()}`}
-                    variant="muted"
+                    variant="default"
                     padding={3}
                     onClick={() => onSuggestion(suggestion.prompt)}>
                     <VStack gap={0.5}>
