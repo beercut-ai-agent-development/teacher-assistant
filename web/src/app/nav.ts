@@ -36,4 +36,3 @@ export function isNavSelected(entry: NavEntry, pathname: string): boolean {
   if (entry.path === '/') return pathname === '/' || pathname.startsWith('/c/')
   return pathname === entry.path || (entry.matchPrefix === true && pathname.startsWith(`${entry.path}/`))
 }
-

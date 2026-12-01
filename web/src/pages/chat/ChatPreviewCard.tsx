@@ -76,4 +76,3 @@ export function ChatPreviewCard({ preview, onShowCurrentVersion }: ChatPreviewCa
     />
   )
 }
-
