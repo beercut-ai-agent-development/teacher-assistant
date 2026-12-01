@@ -12,22 +12,34 @@
 
 ## Запуск
 
-Нужен [uv](https://docs.astral.sh/uv/); Python 3.12 он скачает сам.
+### Docker — одна команда
+
+Нужен Docker Engine 25 или новее с Compose 2.24 или новее.
 
 ```bash
-uv sync                      # установить зависимости
-cp .env.example .env         # заполнить GIGACHAT_API_KEY в .env
-uv run uvicorn app.api.main:create_app --factory --reload
-uv run pytest -q             # тесты
-```
-
-Проверка: `GET http://localhost:8000/api/health`.
-
-Через Docker:
-
-```bash
+cp .env.example .env         # необязательно: без .env значения те же
 docker compose up --build
 ```
+
+Откройте http://localhost:8000: веб-клиент и API (`/api/...`) отвечают с одного адреса. Ключ модели не нужен: и без `.env`, и с `.env`, скопированным из `.env.example`, стоит `LLM_FALLBACK_OFFLINE=true`, поэтому без ключа (или когда шлюз недоступен) стенд отвечает детерминированной офлайн-заменой; время стенда — `STAND_NOW=2026-12-02T08:00:00+09:00`. Чтобы подключить GigaChat, впишите `GIGACHAT_API_KEY` в `.env`: тогда сначала спрашивается шлюз. Проверка: `GET http://localhost:8000/api/health`.
+
+Порт слушается только на этой машине (`127.0.0.1:8000`). Чтобы намеренно открыть его в сеть, замените в `docker-compose.yml` строку порта на `"8000:8000"`. База SQLite лежит в `./data` и переживает перезапуск контейнера; приложение в контейнере работает от пользователя с uid 10001, и на Linux каталог `./data` принадлежит ему (это делает служба `data-owner` при запуске).
+
+### Без Docker
+
+Нужны [uv](https://docs.astral.sh/uv/) (Python 3.12 он скачает сам) и Node 24 или новее.
+
+```bash
+uv sync                                  # зависимости Python
+cp .env.example .env                     # заполнить GIGACHAT_API_KEY в .env
+(cd web && npm ci && npm run build)      # собрать веб-клиент в web/dist
+uv run uvicorn app.api.main:create_app --factory --reload
+uv run pytest -q                         # тесты
+```
+
+Сервер отдаёт собранный клиент из каталога `WEB_DIST` (по умолчанию `web/dist`) на том же адресе, что и API. Если клиент не собран, API работает, а `GET /` отвечает, что клиент не собран. Для разработки клиента с горячей перезагрузкой: `cd web && npm run dev` (http://localhost:5173, запросы `/api` уходят на порт 8000).
+
+Выкладка на стенд команды — [deploy/README.md](deploy/README.md).
 
 ## API
 

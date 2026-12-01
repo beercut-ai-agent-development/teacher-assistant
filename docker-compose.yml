@@ -1,8 +1,28 @@
+# Local run: `docker compose up --build`, then http://localhost:8000 (web client and /api).
 services:
-  app:
+  # Gives ./data to the image's non-root user (uid 10001): on Linux Docker creates it as root.
+  data-owner:
+    image: teacher-assistant-app:local
     build: .
+    user: "0"
+    entrypoint: ["sh", "-c", "chown 10001:10001 /app/data || true"]
+    volumes:
+      - ./data:/app/data
+
+  app:
+    image: teacher-assistant-app:local
+    build: .
+    depends_on:
+      data-owner:
+        condition: service_completed_successfully
     ports:
-      - "8000:8000"
-    env_file: .env
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Without a model key the stand answers through the offline stand-in.
+      LLM_FALLBACK_OFFLINE: ${LLM_FALLBACK_OFFLINE:-true}
+      STAND_NOW: ${STAND_NOW:-2026-12-02T08:00:00+09:00}
     volumes:
       - ./data:/app/data

@@ -1,0 +1,23 @@
+# Only app/, the Python lock files and web/ (without node_modules) reach the build.
+.git
+.github
+.env
+.env.*
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.superpowers
+.omc
+.playwright-mcp
+.worktrees
+.DS_Store
+data
+tests
+docs
+mobile
+deploy
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
