@@ -155,39 +155,49 @@ backup_database() {
 
 # Keep the newest three copies. Only real directories whose name is exactly a stamp this
 # script writes are ever removed; anything else under data/backup is left alone.
-prune_backups() {
-    local backups="$1/data/backup" path name others=0 count=0 i=0
-    local stamps=()
+prune_backups() (
+    local dir backups="$1/data/backup" path name others=0 count=0 i=0
+    local LC_ALL=C stamps=()
     if [ -L "$1/data" ] || [ -L "$backups" ] || { [ -e "$backups" ] && [ ! -d "$backups" ]; }; then
         printf 'refusing to prune: %s is not a real directory\n' "$backups" >&2
         return 1
     fi
-    for path in "$backups"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z; do
+    [ -d "$backups" ] || return 0
+    # Delete relative to the verified directory. A rename or replacement of its path cannot
+    # redirect a later deletion to another directory.
+    cd -P -- "$1" || return 1
+    dir=$PWD
+    cd -P -- data/backup || return 1
+    if [ "$PWD" != "$dir/data/backup" ]; then
+        printf 'refusing to prune: %s is not a real directory\n' "$backups" >&2
+        return 1
+    fi
+    for path in ./[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z; do
         name=${path##*/}
         case $name in
             [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
             *) continue ;;
         esac
-        if [ -d "$backups/$name" ] && [ ! -L "$backups/$name" ]; then
+        if [ -d "$path" ] && [ ! -L "$path" ]; then
             stamps[count]=$name
             count=$((count + 1))
         fi
     done
-    for path in "$backups"/* "$backups"/.[!.]*; do
+    for path in ./* ./.[!.]* ./..?*; do
         if [ -e "$path" ] || [ -L "$path" ]; then
             others=$((others + 1))
         fi
     done
     others=$((others - count))
     while [ $((count - i)) -gt 3 ]; do
-        run rm -rf -- "$backups/${stamps[i]}"
+        run rm -rf -- "./${stamps[i]}" || return 1
         i=$((i + 1))
     done
     if [ "$others" -gt 0 ]; then
         printf 'left alone in %s: %s entries that are not copies made by this script\n' \
             "$backups" "$others"
     fi
-}
+)
 
 # Put data/backup/STAMP/app.db back as data/app.db (the app's container is stopped).
 # Links are refused, never written through.

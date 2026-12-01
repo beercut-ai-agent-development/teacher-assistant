@@ -331,8 +331,8 @@ def test_prune_removes_only_true_stamps_and_never_follows_names(tmp_path):
     assert canary.is_dir() and (home / ".ssh").is_dir() and (work / ".ssh").is_dir()
     assert "left alone in" in r.stdout and ": 5 entries" in r.stdout
     assert [line for line in r.stdout.splitlines() if line.startswith("+ rm")] == [
-        f"+ rm -rf -- {backups}/20261101T000000Z",
-        f"+ rm -rf -- {backups}/20261102T000000Z",
+        "+ rm -rf -- ./20261101T000000Z",
+        "+ rm -rf -- ./20261102T000000Z",
     ]
 
 
@@ -535,3 +535,25 @@ def test_prune_refuses_a_backup_directory_symlink(tmp_path):
     assert result.returncode == 1
     assert "refusing to prune" in result.stderr
     assert backup_target.is_dir()
+
+
+def test_prune_stays_inside_the_open_backup_directory_after_a_rename(tmp_path):
+    srv = tmp_path / "stand"
+    backup_dir = srv / "data" / "backup"
+    for day in range(1, 5):
+        (backup_dir / f"202611{day:02d}T000000Z").mkdir(parents=True)
+    result = _bash(
+        """
+        run() {
+            mv "$STAND/data/backup" "$STAND/data/moved"
+            mkdir -p "$STAND/data/backup/20261101T000000Z"
+            command "$@"
+        }
+        STAND=$1
+        prune_backups "$STAND"
+        """,
+        str(srv),
+    )
+    assert result.returncode == 0, result.stderr
+    assert (backup_dir / "20261101T000000Z").is_dir()
+    assert not (srv / "data" / "moved" / "20261101T000000Z").exists()
