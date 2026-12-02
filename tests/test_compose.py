@@ -22,6 +22,7 @@ from app.agent.compose import (
     answer,
     cited_numbers,
     lesson_plan_fields,
+    renumber_citations,
     revision,
     slides_points,
     small_talk,
@@ -374,6 +375,52 @@ def test_truncated_text_reply_is_a_failure():
 def test_cited_numbers():
     assert cited_numbers("Сдать CSV [2]. Критерии [1][2], см. [7] и [0].", 3) == [2, 1]
     assert cited_numbers("Без ссылок.", 3) == []
+
+
+def test_renumber_citations():
+    text = "Шкала [3][1]. Формат [03], см. [7] и [0][9]. Снова [1].\n[3] Строка."
+    cited = cited_numbers(text, 3)
+    assert cited == [3, 1]
+    assert renumber_citations(text, cited) == (
+        "Шкала [1][2]. Формат [1], см. и. Снова [2].\n[1] Строка."
+    )
+    assert renumber_citations("Без ссылок [5].", []) == "Без ссылок."
+
+
+def test_a_number_in_code_is_not_a_citation():
+    """The clients' rule: on a line with an even number of backticks the text between them is
+    code and is never linked; with an odd number the whole line is plain. Fences are lines like
+    any other, so a number inside a fenced block is linked, and counted, as on the clients."""
+    text = "Запрос `SELECT tags[3] FROM t` [2]. Ещё `row[0]` и `arr[10]` [1]."
+    cited = cited_numbers(text, 3)
+    assert cited == [2, 1]
+    assert renumber_citations(text, cited) == (
+        "Запрос `SELECT tags[3] FROM t` [1]. Ещё `row[0]` и `arr[10]` [2]."
+    )
+    odd = "Одна кавычка ` и ссылка [3].\r\n`a\r[2]` b"
+    assert cited_numbers(odd, 3) == [3, 2]
+    assert renumber_citations(odd, [3, 2]) == "Одна кавычка ` и ссылка [1].\r\n`a\r[2]` b"
+    fenced = "```sql\nSELECT a[2] FROM t\n```"
+    assert cited_numbers(fenced, 3) == [2]
+    assert renumber_citations(fenced, [2]) == "```sql\nSELECT a[1] FROM t\n```"
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        pytest.param("Текст [9]далее.", "Текст далее.", id="word-after"),
+        pytest.param("Текст [9] далее.", "Текст далее.", id="spaces-around"),
+        pytest.param("См. [9].", "См.", id="stop-after-a-stop"),
+        pytest.param("Важно! [9].", "Важно!", id="stop-after-an-exclamation"),
+        pytest.param("Текст [9].", "Текст.", id="stop"),
+        pytest.param("Текст [9], далее.", "Текст, далее.", id="comma"),
+        pytest.param("Пункты:\n[9] второй [1].", "Пункты:\nвторой [1].", id="line-start"),
+        pytest.param("Код `x` [9] далее.", "Код `x` далее.", id="after-code"),
+        pytest.param("Код `x`[9]`y`.", "Код `x` `y`.", id="between-code"),
+    ],
+)
+def test_a_dropped_number_leaves_the_words_apart(text, shown):
+    assert renumber_citations(text, [1]) == shown
 
 
 def test_ungrounded_dates():

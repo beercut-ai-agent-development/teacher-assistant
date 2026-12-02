@@ -73,12 +73,18 @@ def _answer_from(turn: Turn, found: list[SectionHit], lessons: list[dict[str, An
         turn.reply.status = "llm_unavailable"
         _fallback(turn, render.LLM_FALLBACK_NOTE.format(code=exc.code), hits)
         return
+    # The clients open the text's [k] as `reply.sources[k - 1]`: the cited sections are numbered
+    # 1..k in order of first citation, in the text, the block and the sources alike.
+    cited = compose.cited_numbers(text, len(hits))
+    text = compose.renumber_citations(text, cited)
+    # The guard reads the text as shown. New numbers inside brackets change no date it reads,
+    # but a dropped number can join one: «27 [9] декабря».
     if turn.ungrounded(text, [hit.text for hit in hits], lessons):
         _fallback(turn, render.DATE_GUARD_NOTE, hits)
         return
-    numbered = [(n, hits[n - 1].ref()) for n in compose.cited_numbers(text, len(hits)) or [1]]
-    turn.parts += [text, render.sources_block(numbered)]
-    turn.reply.sources = [ref for _, ref in numbered]
+    sources = [hits[n - 1].ref() for n in cited or [1]]
+    turn.parts += [text, render.sources_block(list(enumerate(sources, start=1)))]
+    turn.reply.sources = sources
 
 
 def small_talk(turn: Turn) -> None:
