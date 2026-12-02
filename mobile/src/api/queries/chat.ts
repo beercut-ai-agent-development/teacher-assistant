@@ -83,6 +83,13 @@ export interface SendMessage {
   isFromComposer: boolean
   /** The session the message was sent in: a reply that comes back after it ended is not shown. */
   token: string | null
+  /**
+   * How many stored messages the conversation showed when this was sent (0 for a new one). The
+   * server stores the question as the turn starts, so a history read during the turn (the app
+   * coming back to the front, the conversation opened again) already holds it: the transcript
+   * shows this many stored messages, then this session's turns.
+   */
+  storedBefore: number
 }
 
 export interface SendMessageOptions {
@@ -132,13 +139,10 @@ export function useSendMessage({ onReply }: SendMessageOptions = {}) {
       // Signed out (or signed in again) while the turn ran: the reply is not this session's.
       if (!isCurrentSession(message)) return
       const id = reply.conversation_id
-      // The stored messages known before this turn; a new conversation has none.
-      const stored =
-        message.conversationId === null ? 0 : (queryClient.getQueryData<MessagesResponse>(chatKeys.messages(id))?.messages.length ?? 0)
       turnCounter += 1
       const turn: LiveTurn = { key: `${reply.request_id}-${turnCounter}`, text: message.text, attachmentName: message.submission?.name ?? null, reply }
       queryClient.setQueryData<LiveConversation>(chatKeys.live(id), previous =>
-        previous ? { ...previous, turns: [...previous.turns, turn] } : { baseline: stored, turns: [turn] },
+        previous ? { ...previous, turns: [...previous.turns, turn] } : { baseline: message.storedBefore, turns: [turn] },
       )
       onReply?.(reply, message)
     },

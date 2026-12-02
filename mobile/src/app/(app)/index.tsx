@@ -161,6 +161,7 @@ export default function ChatScreen() {
       submission,
       isFromComposer,
       token,
+      storedBefore: thread ? (history.data?.messages.length ?? 0) : 0,
     }
     // No `finally`: the React Compiler cannot compile a component that has one, and this screen is
     // meant to be compiled (the tests run it compiled, as the phone does). The catch takes every error.
@@ -187,7 +188,9 @@ export default function ChatScreen() {
   const quickReply = (text: string) => void sendMessage(text, false, null)
   const liveTurns = live.data?.turns ?? []
   const stored = history.data?.messages ?? []
-  const shownStored = live.data ? stored.slice(0, live.data.baseline) : stored
+  // The stored messages before this session's turns; while a message is in flight, those before it
+  // (the server has already stored the question, and the pending bubble shows it).
+  const shownStored = live.data ? stored.slice(0, live.data.baseline) : pending ? stored.slice(0, pending.storedBefore) : stored
   const hasContent = liveTurns.length > 0 || history.data !== undefined
   const isEmpty = !id && !pending && !liveTurns.length
   const isLoadingView = Boolean(id) && history.isPending && !liveTurns.length

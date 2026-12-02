@@ -2,7 +2,7 @@
 // the attached work, the chosen course, the composer's text through a 401 and a failed send, one
 // message at a time per conversation, the refresh after a turn, switching conversations, and a
 // failed background refresh that never replaces what is on the screen.
-import { QueryClient } from '@tanstack/react-query'
+import { focusManager, QueryClient } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import * as Reanimated from 'react-native-reanimated'
@@ -62,6 +62,15 @@ async function pressSend() {
 }
 
 const composerValue = () => screen.getByLabelText('Сообщение').props.value as string
+
+/** Lets an answer already on its way reach the screen (TanStack notifies on a timer; timers are fake here). */
+async function settle() {
+  for (let round = 0; round < 5; round += 1) {
+    await act(async () => {
+      jest.advanceTimersByTime(0)
+    })
+  }
+}
 
 function chatServer(routes: Routes) {
   return stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/conversations': { body: CONVERSATIONS }, ...routes })
@@ -332,6 +341,50 @@ describe('after a turn', () => {
     expect(await screen.findByText('Разговор не обновился: Сервер не ответил.')).toBeOnTheScreen()
     expect(screen.getByText('Анализ данных')).toBeOnTheScreen()
     expect(screen.getByText('Ответ на третий вопрос.')).toBeOnTheScreen()
+  })
+
+  it('the question shows once while the reply is awaited and once after it, though the history was read again meanwhile', async () => {
+    const QUESTION = 'А по базам данных?'
+    const at = '2026-12-02T08:00:00+09:00'
+    const before = MESSAGES_S2.messages.slice(0, 2)
+    let stored = before
+    let reads = 0
+    const reply = held()
+    showThread(REPLY_S2_CLARIFY.conversation_id)
+    chatServer({
+      [`GET /api/conversations/${REPLY_S2_CLARIFY.conversation_id}/messages`]: () => {
+        reads += 1
+        return { body: { messages: stored } }
+      },
+      'POST /api/chat': async () => {
+        // As the server does: the question is stored when the turn starts, the reply when it ends.
+        stored = [...before, { role: 'user', content: QUESTION, created_at: at }]
+        await reply.promise
+        stored = [...stored, { role: 'assistant', content: 'Ответ.', created_at: at }]
+        return { body: { ...REPLY_S2_CLARIFY, text: 'Ответ.' } as AgentReply }
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await screen.findByText('Что сдавать по JOIN?')
+    await type(QUESTION)
+    await pressSend()
+    await screen.findByText('Составляю ответ…')
+    // The teacher leaves the app for a moment while the assistant composes, and comes back.
+    const readsBefore = reads
+    await act(async () => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await waitFor(() => expect(reads).toBeGreaterThan(readsBefore))
+    await settle()
+    expect(screen.getAllByText(QUESTION)).toHaveLength(1)
+    await act(async () => reply.release())
+    await waitFor(() => expect(screen.getAllByText('Ответ.')).toHaveLength(1))
+    await waitFor(() => expect(reads).toBeGreaterThan(readsBefore + 1))
+    await settle()
+    expect(screen.getAllByText(QUESTION)).toHaveLength(1)
+    expect(screen.getAllByText('Ответ.')).toHaveLength(1)
+    focusManager.setFocused(undefined)
   })
 })
 
