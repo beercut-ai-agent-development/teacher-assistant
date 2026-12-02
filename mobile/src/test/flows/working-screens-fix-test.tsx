@@ -1,11 +1,10 @@
 // The working screens' edges the first review asked to pin down: the picker accepts any file and
-// the server decides; a refused picker is reported; the 64 KiB rule through pasted text; one
+// sends it as the phone's fetch can; a refused picker is reported; the 64 KiB rule through pasted text; one
 // download at a time; the share sheet's own failure; the third stand switch; the material editor's
 // «Сохранить» in the header.
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import * as DocumentPicker from 'expo-document-picker'
-import { File } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 
 import { setAuthToken } from '@/api/client'
@@ -26,6 +25,20 @@ async function open(url: string, text: string) {
   return userEvent.setup()
 }
 
+// The phone's FormData: React Native's, patched by Expo's runtime (expo/src/winter/runtime.native.ts).
+// Jest's own global is Node's, which turns any object into "[object Object]" and so can never
+// refuse a part the phone refuses.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const ReactNativeFormData = require('react-native/Libraries/Network/FormData').default as new () => object
+class DeviceFormData extends ReactNativeFormData {}
+// jest-expo stubs the patch out (it is "for native runtime only"); the phone runs the real one.
+const { installFormDataPatch } = jest.requireActual<{ installFormDataPatch: (target: unknown) => void }>('expo/src/winter/FormData')
+installFormDataPatch(DeviceFormData)
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { convertFormDataAsync } = require('expo/src/winter/fetch/convertFormData') as {
+  convertFormDataAsync: (form: FormData) => Promise<{ body: Uint8Array; boundary: string }>
+}
+
 const PPTX = {
   bytes: new Uint8Array([80, 75, 3, 4]),
   headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'Content-Disposition': 'attachment; filename="slides.pptx"' },
@@ -33,30 +46,41 @@ const PPTX = {
 
 describe('works', () => {
   it('the picker offers any file (a .sql is a dynamic type on iOS) and sends it as a file part with its own name', async () => {
+    const PICKED = 'file:///cache/DocumentPicker/7F3A.sql'
+    await new fileSystemMock.File(PICKED).write('SELECT 1;')
     jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({
       canceled: false,
-      assets: [{ uri: 'file:///cache/DocumentPicker/7F3A.sql', name: 'Иванов, практика 4.sql', size: 117, mimeType: undefined, lastModified: 0 }],
+      assets: [{ uri: PICKED, name: 'Иванов, практика 4.sql', size: 9, mimeType: undefined, lastModified: 0 }],
     } as unknown as DocumentPicker.DocumentPickerResult)
-    const appended: [string, unknown][] = []
-    const append = jest.spyOn(FormData.prototype, 'append').mockImplementation((name: string, value: unknown) => {
-      appended.push([name, value])
-    })
-    stubServer({
+    const { requests } = stubServer({
       ...SIGNED_IN_ROUTES,
       'GET /api/submissions': { body: SUBMISSIONS },
-      'POST /api/submissions': { status: 201, body: { id: 'sub_new', name: 'practice4.sql', size: 117, created_at: '2026-12-02T08:00:00+09:00' } },
+      'POST /api/submissions': { status: 201, body: { id: 'sub_new', name: 'Иванов, практика 4.sql', size: 9, created_at: '2026-12-02T08:00:00+09:00' } },
     })
-    const user = await open('/submissions', 'Загрузить работу')
-    await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
-    expect(await screen.findByText('Загружено: practice4.sql')).toBeOnTheScreen()
+    const jestFormData = globalThis.FormData
+    globalThis.FormData = DeviceFormData as unknown as typeof FormData
+    try {
+      const user = await open('/submissions', 'Загрузить работу')
+      await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
+      expect(await screen.findByText('Загружено: Иванов, практика 4.sql')).toBeOnTheScreen()
+    } finally {
+      globalThis.FormData = jestFormData
+    }
     const options = jest.mocked(DocumentPicker.getDocumentAsync).mock.calls[0][0]
     expect(options?.type).toContain('*/*')
-    // Expo's fetch, the global fetch since SDK 58, encodes a part only from a Blob such as
-    // expo-file-system's `File`; React Native's {uri, name, type} object it refuses before any
-    // request is made. The picked name goes as its own field: the copy in the cache is renamed.
-    expect(appended).toEqual([['name', 'Иванов, практика 4.sql'], ['file', expect.any(File)]])
-    expect((appended[1][1] as File).uri).toBe('file:///cache/DocumentPicker/7F3A.sql')
-    append.mockRestore()
+    // What leaves the phone: Expo's fetch encodes the form with this encoder, which refuses a part
+    // that is neither a string, a Blob nor an object with `bytes()` (React Native's {uri, name,
+    // type} was refused so, before any request). The boundary is left to fetch.
+    const upload = requests.find(r => r.method === 'POST' && r.path === '/api/submissions')
+    expect(upload?.headers['Content-Type']).toBeUndefined()
+    const { body, boundary } = await convertFormDataAsync(upload?.body as FormData)
+    const sent = new TextDecoder().decode(body)
+    // The picked name goes as its own field (the copy in the cache is renamed); the file with its bytes.
+    expect(sent).toBe(
+      `--${boundary}\r\ncontent-disposition: form-data; name="name"\r\n\r\nИванов, практика 4.sql\r\n`
+        + `--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="7F3A.sql"\r\n\r\nSELECT 1;\r\n`
+        + `--${boundary}--\r\n`,
+    )
   })
 
   it('says so when the picker itself fails', async () => {

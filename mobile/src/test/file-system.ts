@@ -1,5 +1,6 @@
 // An in-memory file system with the shape of expo-file-system's `File`, `Directory` and `Paths`
-// that the app uses: files written by `api.download`, the downloads folder cleared on sign-out.
+// that the app uses: files written by `api.download`, the downloads folder cleared on sign-out, a
+// picked work read for its upload.
 type Part = string | { uri: string }
 
 const entries = new Map<string, Uint8Array>()
@@ -51,6 +52,10 @@ class FakeFile {
   }
   async text(): Promise<string> {
     return new TextDecoder().decode(entries.get(this.uri) ?? new Uint8Array())
+  }
+  /** The whole content, as the real `File` gives it (Blob's `bytes()`): what Expo's fetch sends. */
+  async bytes(): Promise<Uint8Array> {
+    return entries.get(this.uri) ?? new Uint8Array()
   }
   delete() {
     entries.delete(this.uri)
