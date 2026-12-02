@@ -72,10 +72,16 @@ def get_request_id(request: Request) -> str:
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
-    conn = connect(request.app.state.settings.db_path)
+    settings = request.app.state.settings
+    # Rows changed through this connection, rolled-back ones included: the error handler
+    # offers "repeat" only to a request that changed nothing. A busy `connect` changed nothing.
+    request.state.db_changed = False
+    conn = connect(settings.db_path, settings.db_busy_timeout_ms)
+    changes_at_open = conn.total_changes
     try:
         yield conn
     finally:
+        request.state.db_changed = conn.total_changes != changes_at_open
         conn.close()
 
 

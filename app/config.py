@@ -4,16 +4,19 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.clock import TZ
+from app.db.connection import DEFAULT_BUSY_TIMEOUT_MS
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     db_path: Path = Path("data/app.db")
+    # How long a write waits for another request's write lock before answering 503.
+    db_busy_timeout_ms: int = Field(default=DEFAULT_BUSY_TIMEOUT_MS, ge=0)
     stand_now: datetime | None = None
     gigachat_base_url: str = "https://contest.ctai.dev/v1"
     gigachat_api_key: SecretStr | None = None

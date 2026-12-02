@@ -9,6 +9,7 @@ from app.api.deps import Conn, Deps, TeacherId
 from app.api.errors import ApiError
 from app.api.schemas import CourseInfo, LoginRequest, LoginResponse, MeResponse, TeacherInfo
 from app.clock import real_now
+from app.db.connection import write_transaction
 
 router = APIRouter()
 
@@ -50,7 +51,7 @@ def demo_login(body: LoginRequest, request: Request, deps: Deps) -> LoginRespons
     if profile is None:
         raise ApiError(401, "invalid_credentials")
     token = secrets.token_urlsafe(32)
-    with deps.conn:
+    with write_transaction(deps.conn):
         deps.conn.execute(
             "INSERT INTO sessions (token, teacher_id, created_at) VALUES (?, ?, ?)",
             (token, body.teacher_id, real_now().isoformat()),
