@@ -29,6 +29,9 @@ jest.mock('react-native/Libraries/Utilities/useColorScheme', () => {
     mockScheme.listeners.add(listener)
     return () => mockScheme.listeners.delete(listener)
   }
+  // Called only as React Native's own `useColorScheme` is, by the theme; named so, React Compiler
+  // would compile it inside this factory, which may not reach outside itself.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   return { __esModule: true, default: () => useSyncExternalStore(subscribe, () => mockScheme.value) }
 })
 
