@@ -1,0 +1,114 @@
+[data-astryx-theme="kafedra"] {
+  --reload-control: light-dark(#fff, #191d20);
+  --reload-control-border: light-dark(#c6d3d4, #465256);
+  --reload-control-hover: light-dark(#eaf2f1, #2a3539);
+  --reload-control-focus: light-dark(#24726a, #89ded0);
+  --reload-menu: light-dark(#fcfefe, #1d2326);
+  --reload-menu-option: light-dark(#dceee9, #244941);
+  --reload-menu-on-option: light-dark(#164f43, #d6fff1);
+  --reload-menu-shadow: light-dark(#2537442b, #0009);
+  --reload-control-radius: .75rem;
+  --reload-menu-radius: 1rem;
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
+) {
+  border-radius: var(--reload-control-radius);
+  background-color: var(--reload-control);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
+):not(:has([aria-invalid="true"])) {
+  border-color: var(--reload-control-border);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
+):not(:has([aria-disabled="true"], :disabled, [aria-invalid="true"])):hover {
+  border-color: var(--reload-control-focus);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
+):has(:focus-visible, [aria-expanded="true"]):not(:has([aria-invalid="true"])) {
+  border-color: var(--reload-control-focus);
+  box-shadow: 0 0 0 .16rem color-mix(in srgb, var(--reload-control-focus) 24%, transparent);
+}
+
+.reload-toolbar-select {
+  min-width: 0;
+  max-width: min(13rem, 42vw);
+  border-radius: 2rem;
+  border: 1px solid var(--reload-control-border);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector-popup,
+  .astryx-popover:has(> .astryx-dropdown-menu),
+  .astryx-popover:has(.astryx-date-time-input-time-listbox),
+  .astryx-popover:has([role="grid"]:is([aria-label], [aria-labelledby]))
+) {
+  color: var(--color-text-primary);
+  background: var(--reload-menu);
+  border: 1px solid var(--reload-control-border);
+  border-radius: var(--reload-menu-radius);
+  box-shadow: 0 .65rem 1.65rem var(--reload-menu-shadow);
+}
+
+[data-astryx-theme="kafedra"] :is(.astryx-selector-popup, .astryx-dropdown-menu, .astryx-date-time-input-time-listbox) {
+  padding: var(--spacing-1);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector-option-row, .astryx-dropdown-menu-item, .astryx-date-time-input-time-option
+) {
+  min-height: var(--spacing-9);
+  border-radius: calc(var(--reload-control-radius) - .2rem);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector-option-row, .astryx-dropdown-menu-item, .astryx-date-time-input-time-option
+):not([aria-disabled="true"], [aria-selected="true"]):is(:hover, :focus-visible, [data-highlighted]) {
+  background: var(--reload-control-hover);
+}
+
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector-option-row, .astryx-date-time-input-time-option
+)[aria-selected="true"] {
+  background: var(--reload-menu-option);
+  color: var(--reload-menu-on-option);
+  font-weight: 600;
+}
+
+[data-astryx-theme="kafedra"] .astryx-selector-check {
+  color: var(--reload-menu-on-option);
+}
+[data-astryx-theme="kafedra"] [role="tab"] {
+  border-radius: var(--reload-control-radius);
+}
+[data-astryx-theme="kafedra"] [role="tab"][aria-selected="true"] {
+  background: var(--reload-menu-option);
+  color: var(--reload-menu-on-option);
+}
+
+[data-astryx-theme="kafedra"] :is(.astryx-dialog, .astryx-drawer) {
+  background-color: var(--reload-menu);
+}
+[data-astryx-theme="kafedra"] :is(.astryx-selector-option-row, .astryx-dropdown-menu-item):focus-visible {
+  outline: 2px solid var(--reload-control-focus);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  [data-astryx-theme="kafedra"] :is(.astryx-selector-option-row, .astryx-dropdown-menu-item) {
+    min-height: var(--spacing-11);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-astryx-theme="kafedra"] :is(.astryx-selector-option-row, .astryx-dropdown-menu-item, [role="tab"]) {
+    transition: background-color .15s ease, color .15s ease;
+  }
+}

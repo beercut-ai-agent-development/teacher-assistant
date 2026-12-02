@@ -54,9 +54,9 @@ describe('sending', () => {
   it('sends the chosen presentation template', async () => {
     const user = userEvent.setup()
     const { fetchMock } = renderSignedIn('/', { ...conversationsStub, ...historyAfterTurn(), 'POST /api/chat': () => json(200, agentReply()) })
-    await user.click(await screen.findByRole('button', { name: /Слайды: Светлый/ }))
-    await user.click(await screen.findByRole('menuitem', { name: /Тёмный/ }))
-    expect(screen.getByRole('button', { name: /Слайды: Тёмный/ })).toBeInTheDocument()
+    await user.click(await screen.findByRole('combobox', { name: 'Шаблон слайдов' }))
+    await user.click(await screen.findByRole('option', { name: /Тёмный/ }))
+    expect(screen.getByRole('combobox', { name: 'Шаблон слайдов' })).toHaveTextContent('Слайды: Тёмный')
     await sendMessage(user, 'Сделай слайды по JOIN для ИС-21')
     await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(1))
     expect(chatBodies(fetchMock)[0]).toMatchObject({ presentation_template: 'midnight' })

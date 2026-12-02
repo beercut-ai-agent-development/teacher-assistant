@@ -14,6 +14,8 @@ router = APIRouter()
 def chat(
     body: ChatRequest, request: Request, deps: Deps, teacher_id: TeacherId, request_id: RequestId
 ) -> AgentReply:
+    if body.course_id is not None:
+        deps.access.require_course(teacher_id, body.course_id)
     if body.submission_id is not None:
         # Before a conversation is created: another teacher's work is simply not found.
         deps.submissions.get(submission_id=body.submission_id, teacher_id=teacher_id)
@@ -32,4 +34,5 @@ def chat(
         request_id=request_id,
         presentation_template=body.presentation_template,
         submission_id=body.submission_id,
+        course_id=body.course_id,
     )

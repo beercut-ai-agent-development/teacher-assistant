@@ -9,10 +9,9 @@ import { Token } from '@astryxdesign/core/Token'
 import { PaperClipIcon } from '@heroicons/react/24/outline'
 import type { LiveTurn } from '../../api/queries'
 import type { CourseInfo, StoredMessage } from '../../api/types'
-import { useThemeMode } from '../../app/theme-mode'
 import { PlainText } from '../../components/PlainText'
-import { palette } from '../../motion/palette'
-import ShinyText from '../../reactbits/ShinyText/ShinyText'
+import { Text } from '@astryxdesign/core/Text'
+import { AuroraOrb } from './AuroraOrb'
 import type { DeskItem } from './deskItem'
 import { QuickReplies, Reply } from './Reply'
 import { ReplyText } from './ReplyText'
@@ -47,13 +46,14 @@ function TeacherMessage({ text, attachmentName }: { text: string; attachmentName
 }
 
 function Composing() {
-  const { appearance } = useThemeMode()
-  const colors = palette[appearance]
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost">
-        {/* The list is a polite log: adding this line is what a screen reader hears. */}
-        <ShinyText text="Составляю ответ…" speed={2.4} color={colors.graphite} shineColor={colors.ink} />
+        <HStack className="reload-thinking" gap={2} vAlign="center">
+          <AuroraOrb isThinking />
+          <Text color="secondary">Составляю ответ…</Text>
+          <span className="reload-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+        </HStack>
       </ChatMessageBubble>
     </ChatMessage>
   )

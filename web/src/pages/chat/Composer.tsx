@@ -3,6 +3,7 @@
 // and the send button, which shows a working state while a turn runs. The text and the attached
 // work live in the session's draft store, so they survive a turn, a 401 and the next sign-in.
 import { useRef, useState, type KeyboardEvent, type Ref } from 'react'
+import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import {
   ChatComposer,
@@ -11,13 +12,14 @@ import {
   type ChatComposerInputHandle,
 } from '@astryxdesign/core/Chat'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout'
-import { VStack } from '@astryxdesign/core/Stack'
+import { Selector, SelectorOption } from '@astryxdesign/core/Selector'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { Token } from '@astryxdesign/core/Token'
 import { PaperAirplaneIcon, PaperClipIcon, PresentationChartBarIcon } from '@heroicons/react/24/outline'
+import { useSubmissions } from '../../api/queries/submissions'
 import { formatBytes } from '../../app/format'
 import { WorkUpload } from '../../components/WorkUpload'
 import { PHONE_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
@@ -42,17 +44,43 @@ export interface ComposerProps {
 }
 
 function AttachDialog({ isOpen, onClose, onAttached }: { isOpen: boolean; onClose: () => void; onAttached: (work: AttachedWork) => void }) {
+  const [chooseExisting, setChooseExisting] = useState(false)
+  const [existingId, setExistingId] = useState<string | null>(null)
+  const submissions = useSubmissions(isOpen && chooseExisting)
+  const existing = submissions.data?.submissions.find(work => work.id === existingId)
+  const close = () => {
+    setChooseExisting(false)
+    setExistingId(null)
+    onClose()
+  }
   return (
-    <Dialog isOpen={isOpen} onOpenChange={open => !open && onClose()} purpose="form" width={560}>
+    <Dialog isOpen={isOpen} onOpenChange={open => !open && close()} purpose="form" width={560}>
       <Layout
-        header={<DialogHeader title="Прикрепить работу" subtitle="Работа сохранится в разделе «Работы» и уйдёт с вашим следующим сообщением." onOpenChange={open => !open && onClose()} />}
+        header={<DialogHeader title="Прикрепить работу" subtitle="Работа сохранится в разделе «Работы» и уйдёт с вашим следующим сообщением." onOpenChange={open => !open && close()} />}
         content={
           <LayoutContent>
             <VStack gap={4}>
               <Text type="supporting" color="secondary">
                 Файл .sql или .txt до 64 КБ в кодировке UTF-8, или текст работы целиком.
               </Text>
-              {isOpen && (
+              <Button label={chooseExisting ? 'Загрузить новую работу' : 'Выбрать загруженную работу'}
+                variant="secondary" onClick={() => setChooseExisting(value => !value)} />
+              {chooseExisting && (
+                <VStack gap={2}>
+                  <Selector label="Работа для проверки" indicatorPosition="start" value={existingId ?? ''}
+                    options={(submissions.data?.submissions ?? []).map(work => ({ value: work.id, label: work.name }))}
+                    onChange={value => setExistingId(value || null)} />
+                  {submissions.isError && <Banner status="error" title="Не удалось загрузить список работ." />}
+                  {submissions.isSuccess && !submissions.data.submissions.length && <Text>Загруженных работ пока нет.</Text>}
+                  <Button label="Прикрепить выбранную работу" isDisabled={!existing} onClick={() => {
+                    if (existing) {
+                      onAttached(existing)
+                      close()
+                    }
+                  }} />
+                </VStack>
+              )}
+              {isOpen && !chooseExisting && (
                 <WorkUpload
                   panelId="chat-attach-panel"
                   submitLabel="Прикрепить"
@@ -100,6 +128,8 @@ export function Composer({
   return (
     <>
       <ChatComposer
+        className="reload-composer"
+        data-thinking={isBusy ? '' : undefined}
         value={draft.text}
         onChange={setText}
         onSubmit={text => {
@@ -129,7 +159,8 @@ export function Composer({
             />
           ) : undefined
         }
-        headerActions={
+        footerActions={
+          <HStack gap={1} wrap="wrap">
           <Button
             label="Прикрепить работу"
             style={touchTarget}
@@ -139,22 +170,24 @@ export function Composer({
             isIconOnly={isPhone}
             onClick={() => setIsAttaching(true)}
           />
-        }
-        footerActions={
-          <DropdownMenu
-            button={{
-              label: `Слайды: ${TEMPLATE_LABELS[template]}`,
-              variant: 'ghost',
-              size: 'sm',
-              icon: <Icon icon={PresentationChartBarIcon} size="sm" />,
-              tooltip: 'Шаблон презентации, если вы попросите слайды',
-            }}
-            items={(Object.keys(TEMPLATE_LABELS) as PresentationTemplate[]).map(value => ({
-              label: TEMPLATE_LABELS[value],
-              description: value === template ? 'Выбран' : undefined,
-              onClick: () => onTemplateChange(value),
+          <Selector
+            controlClassName="reload-toolbar-select"
+            label="Шаблон слайдов"
+            isLabelHidden
+            size="sm"
+            variant="secondary"
+            indicatorPosition="start"
+            startIcon={PresentationChartBarIcon}
+            value={template}
+            options={(Object.keys(TEMPLATE_LABELS) as PresentationTemplate[]).map(value => ({
+              value, label: TEMPLATE_LABELS[value],
             }))}
+            renderValue={option => <SelectorOption label={`Слайды: ${option.label}`} />}
+            onChange={value => {
+              if (value === 'sage' || value === 'midnight') onTemplateChange(value)
+            }}
           />
+          </HStack>
         }
         sendButton={
           isBusy ? (

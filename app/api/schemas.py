@@ -45,6 +45,7 @@ class LoginResponse(MeResponse):
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
     text: Annotated[str, Field(min_length=1, max_length=4000)]
+    course_id: str | None = None
     presentation_template: Literal["sage", "midnight"] = "sage"
     submission_id: str | None = None  # a work uploaded through POST /api/submissions to review
 

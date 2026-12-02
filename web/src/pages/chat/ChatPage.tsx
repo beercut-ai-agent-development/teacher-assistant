@@ -81,6 +81,7 @@ export function ChatPage() {
   const history = useConversationMessages(conversationId)
   const live = useLiveConversation(conversationId)
   const announce = useAnnounce()
+  const [courseId, setCourseId] = useState<string | null>(null)
   const [template, setTemplate] = useState<PresentationTemplate>('sage')
   const [sendError, setSendError] = useState<{ path: string; text: string } | null>(null)
   const inputRef = useRef<ChatComposerInputHandle>(null)
@@ -120,7 +121,7 @@ export function ChatPage() {
   const [desk, setDesk] = useState<DeskItem | null>(null)
   const [isDeskDirty, setIsDeskDirty] = useState(false)
   const discard = useDiscardGuard(isDeskDirty)
-  const [isColumnOpen, setIsColumnOpen] = useState(true)
+  const [isColumnOpen, setIsColumnOpen] = useState(false)
   const [isConversationsDrawerOpen, setIsConversationsDrawerOpen] = useState(false)
   const deskResize = useResizable({ defaultSize: DESK_DEFAULT, minSize: DESK_MIN, maxSize: DESK_MAX, autoSaveId: 'kafedra-desk-panel' })
 
@@ -197,7 +198,7 @@ export function ChatPage() {
     if (isFromComposer && conversationId === null) focusComposerNext.current = true
     try {
       await send.mutateAsync(
-        { conversationId, text: trimmed, template, submission: attachment, teacherId, isFromComposer, fromPath: path },
+        { conversationId, text: trimmed, template, courseId, submission: attachment, teacherId, isFromComposer, fromPath: path },
       )
     } catch (error) {
       if (conversationId === null) focusComposerNext.current = false
@@ -259,7 +260,7 @@ export function ChatPage() {
 
   let conversation
   if (isEmpty) {
-    conversation = <EmptyConversation teacherName={teacher?.name ?? null} composer={composer(true)} onSuggestion={suggest} />
+    conversation = <EmptyConversation composer={composer(true)} onSuggestion={suggest} />
   } else if (isLoadingView) {
     conversation = <LoadingRows label="Загружаю разговор" rows={4} />
   } else if (isErrorView && history.error) {
@@ -323,7 +324,7 @@ export function ChatPage() {
   const deskBody = desk && <DeskContent item={desk} onShow={openDesk} onDirtyChange={setIsDeskDirty} />
 
   return (
-    <VStack height="100%" width="100%" ref={pageRef}>
+    <VStack className="reload-chat" height="100%" width="100%" ref={pageRef}>
       <VisuallyHidden as="h1">Чат</VisuallyHidden>
       <Layout
         height="fill"
@@ -341,9 +342,12 @@ export function ChatPage() {
                 </>
               )}
               <StackItem size="fill">
-                <VStack height="100%">
+                <VStack className="reload-chat-surface" data-thinking={isBusy ? '' : undefined} height="100%">
                   <ChatHeader
                     title={title}
+                    courses={courses}
+                    courseId={courseId}
+                    onCourse={setCourseId}
                     isColumnWide={isColumnWide}
                     isColumnShown={isColumnShown}
                     onToggleConversations={toggleConversations}

@@ -539,6 +539,8 @@ export interface components {
             conversation_id?: string | null;
             /** Text */
             text: string;
+            /** Course Id */
+            course_id?: string | null;
             /**
              * Presentation Template
              * @default sage

@@ -146,6 +146,7 @@ export function SchedulePage() {
     <VStack gap={3}>
       <HStack wrap="wrap" gap={3} vAlign="end">
         <Selector
+          indicatorPosition="start"
           label="Курс"
           size="sm"
           width={240}
@@ -159,6 +160,7 @@ export function SchedulePage() {
           }}
         />
         <Selector
+          indicatorPosition="start"
           label="Группа"
           size="sm"
           width={180}
