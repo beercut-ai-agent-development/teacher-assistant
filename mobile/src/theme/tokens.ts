@@ -1,88 +1,139 @@
-// The theme «Кафедра» of the web client, for the phone: paper, ink, graphite, a ballpoint blue,
-// a highlighter, a green stamp and a red pen. This is the only module with colour literals;
-// everything else takes its colours from `useTheme()`.
+// The mint palette of the web client (`web/src/themes/reload.css`, PR #21), for the phone: white
+// paper, a mint-grey tint, near-black ink, a deep green action colour, a mint marker and the
+// assistant's orb. The success, warning and error colours are those of the theme «Кафедра» before
+// it. This is the only module with colour literals; everything else takes its colours from
+// `useTheme()`. The key names are the ones the screens already use (`blue` is the action colour).
 
 export type SchemeName = 'light' | 'dark'
 
 export interface Palette {
-  /** Page background. */
+  /** Page background (the web's `paper`). */
   paper: string
-  /** Panels, cards, the tab bar. */
+  /** Panels, cards, the tab bar, the composer (the web's `tint`). */
   surface: string
-  /** A pressed surface, a selected segment. */
+  /** A pressed surface, a selected segment (`tint-hover`). */
   surfacePressed: string
+  /** Tile fills of the empty conversation (`sky`). */
   lavender: string
+  /** Tile fill (`mint`). */
   mint: string
+  /** Tile fill. */
   sand: string
   /** Main text. */
   ink: string
-  /** Secondary text. */
+  /** Secondary text (`muted`). */
   graphite: string
-  /** Primary action, links, focus. */
+  /** Primary action, links (`action`). */
   blue: string
-  /** Text on a blue fill. */
+  /** Text on an action fill (`on-action`). */
   onBlue: string
-  /** Citations, «ждёт подтверждения». */
+  /** The focus ring (`focus`). */
+  focus: string
+  /** The band that sweeps across «Составляю ответ…»: the paper, half seen through. */
+  shimmer: string
+  /** «Ждёт подтверждения». */
   highlighter: string
   /** Text on the highlighter. */
   onHighlighter: string
+  /** A citation `[n]` and a chosen chip (`marker`). */
+  marker: string
+  /** Text on the marker. */
+  onMarker: string
+  /** The rail of the line of the turn. */
+  rail: string
+  /** A finished step's tick. */
+  done: string
   /** Published, passed. */
   stamp: string
   /** Errors, an outdated version. */
   redPen: string
   /** A soft fill under an error message. */
   redPenWash: string
-  /** Hairline borders of sheets, dividers. */
+  /** Hairline borders of sheets, dividers (`edge`). */
   hairline: string
-  /** Borders of secondary buttons and other decoration. */
+  /** Borders of secondary buttons and other decoration (`edge-strong`). */
   border: string
   /**
    * Edges that tell a control apart (input borders, an unselected radio ring, a switch track):
    * at least 3:1 against both paper and surface (WCAG 1.4.11).
    */
   controlBorder: string
+  /** The assistant's orb: its core, three lights, its shadow and its gloss. */
+  orbCore: string
+  orbTeal: string
+  orbBlue: string
+  orbMint: string
+  orbViolet: string
+  orbShadow: string
+  orbGloss: string
 }
 
 const light: Palette = {
-  paper: '#FAFBFD',
-  surface: '#F0F3F8',
-  surfacePressed: '#E2E7F0',
-  lavender: '#EAEAFB',
-  mint: '#E1F2EB',
+  paper: '#FFFFFF',
+  surface: '#E9EFED',
+  surfacePressed: '#DDE8E5',
+  lavender: '#C9E6FF',
+  mint: '#C2F5E4',
   sand: '#F5EDDC',
-  ink: '#172044',
-  graphite: '#586079',
-  blue: '#2A3FC0',
+  ink: '#161B1C',
+  graphite: '#4D5859',
+  blue: '#174B43',
   onBlue: '#FFFFFF',
+  focus: '#1E6E60',
+  shimmer: '#FFFFFFD9',
   highlighter: '#FFE14D',
-  onHighlighter: '#172044',
+  onHighlighter: '#161B1C',
+  marker: '#D3F1E6',
+  onMarker: '#13463D',
+  rail: '#8ADFC9',
+  done: '#1B7F63',
   stamp: '#1B8457',
   redPen: '#CC2F45',
   redPenWash: '#FCEEF0',
-  hairline: '#DCE1EA',
-  border: '#B9C0CF',
-  controlBorder: '#7D869C',
+  hairline: '#D4DEDC',
+  border: '#B3C4C1',
+  controlBorder: '#5F6B6C',
+  orbCore: '#0E3B4F',
+  orbTeal: '#2EC4A6',
+  orbBlue: '#3D8BE0',
+  orbMint: '#C3FFF4',
+  orbViolet: '#5743EE',
+  orbShadow: '#2F5FB82E',
+  orbGloss: '#FFFFFFCC',
 }
 
 const dark: Palette = {
-  paper: '#11151E',
-  surface: '#1A2030',
-  surfacePressed: '#252D42',
-  lavender: '#292B48',
-  mint: '#1B3733',
+  paper: '#111718',
+  surface: '#1C2527',
+  surfacePressed: '#24302F',
+  lavender: '#1E4A6A66',
+  mint: '#1F5A4E66',
   sand: '#393127',
-  ink: '#E6EAF4',
-  graphite: '#9BA4BC',
-  blue: '#8C9BFF',
-  onBlue: '#11151E',
+  ink: '#EEF3F2',
+  graphite: '#A7B3B3',
+  blue: '#DDF3EC',
+  onBlue: '#0E1715',
+  focus: '#7FE3CD',
+  shimmer: '#111718D9',
   highlighter: '#E8C93A',
-  onHighlighter: '#11151E',
+  onHighlighter: '#111718',
+  marker: '#1D4740',
+  onMarker: '#C2F5E6',
+  rail: '#3FA58E',
+  done: '#5FD3B0',
   stamp: '#4CC38A',
   redPen: '#FF7A8A',
   redPenWash: '#3A1E28',
-  hairline: '#2A3247',
-  border: '#46506A',
-  controlBorder: '#69738F',
+  hairline: '#2A3739',
+  border: '#3E5053',
+  controlBorder: '#8F9B9C',
+  orbCore: '#0A2A39',
+  orbTeal: '#3AD8B8',
+  orbBlue: '#4F9EF0',
+  orbMint: '#B8FFF0',
+  orbViolet: '#6656F0',
+  orbShadow: '#2BBFC238',
+  orbGloss: '#FFFFFFB3',
 }
 
 export const palettes: Record<SchemeName, Palette> = { light, dark }
