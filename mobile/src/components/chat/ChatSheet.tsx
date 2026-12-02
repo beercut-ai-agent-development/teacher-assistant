@@ -12,7 +12,7 @@ import type { SourceRef, TraceStep } from '@/api/types'
 import { toolLabel } from '@/lib/labels'
 import { stepLook } from '@/lib/replyParts'
 import { useTheme } from '@/theme'
-import { AppText, Button, Notice, PaperSheet } from '@/ui'
+import { AppText, Button, Notice, PaperSheet, useRetry } from '@/ui'
 import { MarkdownText } from '../MarkdownText'
 import { openSource } from '../DraftSheet'
 
@@ -23,6 +23,7 @@ export type ChatSheetItem =
 function SourceFragment({ anchor, onOpenDocument }: { anchor: string; onOpenDocument: () => void }) {
   const theme = useTheme()
   const source = useSource(anchor)
+  const asked = useRetry(source.error)
   if (source.isPending) {
     return (
       <AppText variant="caption" tone="graphite" accessibilityLiveRegion="polite">
@@ -36,10 +37,10 @@ function SourceFragment({ anchor, onOpenDocument }: { anchor: string; onOpenDocu
     return (
       <Notice
         tone={isUnavailable ? 'pending' : 'error'}
-        isAnnounced
+        isAnnounced={!asked.isAsked}
         title={isUnavailable ? errorMessage(source.error) : 'Фрагмент не загрузился'}
         description={isUnavailable ? undefined : errorMessage(source.error)}>
-        <Button label="Повторить" variant="secondary" isLoading={source.isFetching} onPress={() => void source.refetch()} />
+        <Button label="Повторить" variant="secondary" isLoading={source.isFetching} onPress={() => asked.retry(() => void source.refetch())} />
       </Notice>
     )
   }

@@ -120,6 +120,29 @@ describe('a failed read is told to VoiceOver', () => {
     expect(told(announce)).toEqual([SPOKEN])
   })
 
+  it('again when the teacher\'s own «Повторить» fails in the same words, not while it runs; a later read she did not ask for is not told', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const server = scheduleServer([() => FAILED])
+    await renderRouter('./src/app', { initialUrl: '/schedule' })
+    expect(await screen.findByText(TITLE)).toBeOnTheScreen()
+    expect(told(announce)).toEqual([SPOKEN])
+
+    await userEvent.setup().press(retry())
+    await waitFor(() => expect(server.reads()).toBe(2))
+    await expectTheErrorWhileItIsReadAgain()
+    expect(told(announce)).toEqual([SPOKEN])
+    await server.release()
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(told(announce)).toEqual([SPOKEN, SPOKEN])
+
+    await comeBackToTheApp()
+    await waitFor(() => expect(server.reads()).toBe(3))
+    await expectTheErrorWhileItIsReadAgain()
+    await server.release()
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(told(announce)).toEqual([SPOKEN, SPOKEN])
+  })
+
   it('on Android by the live region of the error alone, not a second time by an announcement', async () => {
     const os = jest.replaceProperty(Platform, 'OS', 'android')
     try {

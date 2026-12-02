@@ -49,7 +49,7 @@ import { formatDayTime, plural } from '@/lib/format'
 import type { PresentationTemplate } from '@/lib/replyParts'
 import { useSession } from '@/session'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Row, useAnnouncement } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Row, useAnnouncement, useRetry } from '@/ui'
 
 const prompts = [
   { text: 'Что у меня сегодня?', icon: 'calendar-outline' },
@@ -205,7 +205,8 @@ export default function ChatScreen() {
   const isErrorView = Boolean(history.error) && !hasContent
   // A refresh failed but the conversation is here: it stays, and the failure is said quietly.
   const refreshFailure = !isEmpty && !isLoadingView && !isErrorView && history.error ? `Разговор не обновился: ${errorMessage(history.error)}` : null
-  useAnnouncement(refreshFailure)
+  const refreshAsked = useRetry(history.error)
+  useAnnouncement(refreshAsked.isAsked ? null : refreshFailure)
   const text = draft.text
 
   let transcript
@@ -249,7 +250,7 @@ export default function ChatScreen() {
             <AppText variant="caption" tone="graphite" style={{ flex: 1 }}>
               {refreshFailure}
             </AppText>
-            <Button label="Повторить" variant="ghost" isLoading={history.isFetching} onPress={() => void history.refetch()} />
+            <Button label="Повторить" variant="ghost" isLoading={history.isFetching} onPress={() => refreshAsked.retry(() => void history.refetch())} />
           </View>
         ) : null}
         {shownStored.map((message, index) =>

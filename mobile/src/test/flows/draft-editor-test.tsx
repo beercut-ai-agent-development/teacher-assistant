@@ -1,7 +1,7 @@
 // The draft editor pins the version it opened: a change made elsewhere (the chat can make one)
 // is never overwritten, and the dirty check compares instants, not the deadline's string form.
 import { userEvent } from '@testing-library/react-native'
-import { act, renderRouter, screen } from 'expo-router/testing-library'
+import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
 
 import { DEADLINE_FORMAT_MESSAGE } from '@/lib/deadline'
@@ -109,6 +109,36 @@ describe('the draft editor', () => {
       await user.type(screen.getByLabelText('Текст'), ' Ещё строка.')
       expect(screen.getByLabelText('Текст').props.value).toContain('Ещё строка.')
       expect(told(announce, `Срок сдачи: ${DEADLINE_FORMAT_MESSAGE}`)).toHaveLength(1)
+    })
+
+    it('a field\'s error again when a second «Сохранить» meets it in the same words', async () => {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      await renderRouter('./src/app', { initialUrl: `/drafts/${DRAFT_ID}` })
+      const user = userEvent.setup()
+      await user.press(await screen.findByRole('button', { name: 'Изменить' }))
+      await user.clear(screen.getByLabelText('Срок сдачи'))
+      await user.type(screen.getByLabelText('Срок сдачи'), 'в пятницу')
+      await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+      expect(await screen.findByText(DEADLINE_FORMAT_MESSAGE)).toBeOnTheScreen()
+      expect(told(announce, `Срок сдачи: ${DEADLINE_FORMAT_MESSAGE}`)).toHaveLength(1)
+
+      await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+      expect(told(announce, `Срок сдачи: ${DEADLINE_FORMAT_MESSAGE}`)).toHaveLength(2)
+    })
+
+    it('a failed save again when a second «Сохранить» fails in the same words', async () => {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      await renderRouter('./src/app', { initialUrl: `/drafts/${DRAFT_ID}` })
+      const user = userEvent.setup()
+      await user.press(await screen.findByRole('button', { name: 'Изменить' }))
+      await user.type(screen.getByLabelText('Заголовок'), ' — к среде')
+      await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+      expect(await screen.findByText('Не сохранено')).toBeOnTheScreen()
+      expect(told(announce, 'Не сохранено. Внутренняя ошибка сервера. Повторите запрос позже.')).toHaveLength(1)
+
+      await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+      await waitFor(() => expect(told(announce, 'Не сохранено. Внутренняя ошибка сервера. Повторите запрос позже.')).toHaveLength(2))
+      expect(screen.getByText('Не сохранено')).toBeOnTheScreen()
     })
 
     it('a failed save: «Не сохранено» and the server\'s sentence', async () => {

@@ -11,7 +11,7 @@ import { errorMessage } from '@/api/client'
 import { auditKeys, sessionKeys, useDraft, usePreparedPreview, usePreview, usePublications } from '@/api/queries'
 import type { Preview } from '@/api/types'
 import { useTheme } from '@/theme'
-import { Button, Notice } from '@/ui'
+import { Button, Notice, useRetry } from '@/ui'
 import { PreviewCard, type PreviewOutcome, type VersionCheck } from '../PreviewCard'
 
 export function ChatPreviewCard({ preview: replied, conversationId, turnKey }: { preview: Preview; conversationId: string; turnKey: string }) {
@@ -57,10 +57,12 @@ export function ChatPreviewCard({ preview: replied, conversationId, turnKey }: {
   // A failed read hides nothing: the text to confirm stays, only the buttons wait for a state the
   // server has confirmed. A card already known keeps its state when a later background read fails.
   const isUnchecked = !isKnown && (live.isError || ((!now || now.status === 'pending') && draft.isError))
-  const retry = () => {
-    if (live.isError) void live.refetch()
-    if (draft.isError) void draft.refetch()
-  }
+  const asked = useRetry(live.error ?? draft.error)
+  const retry = () =>
+    asked.retry(() => {
+      if (live.isError) void live.refetch()
+      if (draft.isError) void draft.refetch()
+    })
   const versionCheck: VersionCheck = isKnown ? { status: 'known' } : isUnchecked ? { status: 'unchecked' } : { status: 'checking' }
 
   return (
@@ -68,7 +70,7 @@ export function ChatPreviewCard({ preview: replied, conversationId, turnKey }: {
       {isUnchecked ? (
         <Notice
           tone="pending"
-          isAnnounced
+          isAnnounced={!asked.isAsked}
           title="Не удалось проверить предпросмотр"
           description={`Текст ниже ещё не опубликован. Кнопки появятся, когда сервер подтвердит состояние. ${errorMessage(live.error ?? draft.error)}`}>
           <Button label="Повторить" variant="secondary" isLoading={live.isFetching || draft.isFetching} onPress={retry} />

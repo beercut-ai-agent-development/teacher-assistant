@@ -388,6 +388,20 @@ describe('the composer\'s text', () => {
     expect(announce.mock.calls.filter(([message]) => message === failure)).toHaveLength(1)
   })
 
+  it('a second send that fails in the same words is told to VoiceOver again', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    chatServer({ 'POST /api/chat': apiError(503, 'database_busy', BUSY) })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await type('Что у меня сегодня?')
+    await pressSend()
+    const failure = `Ответ не получен. ${BUSY} Текст сообщения остался в поле ввода.`
+    expect(await screen.findByText(failure)).toBeOnTheScreen()
+    expect(announce.mock.calls.filter(([message]) => message === failure)).toHaveLength(1)
+    await pressSend()
+    await waitFor(() => expect(announce.mock.calls.filter(([message]) => message === failure)).toHaveLength(2))
+    expect(screen.getByText(failure)).toBeOnTheScreen()
+  })
+
   it('a failed quick reply says it can be chosen again', async () => {
     chatServer({ 'POST /api/chat': apiError(500, 'internal', 'Сервер не ответил.') })
     await renderRouter('./src/app', { initialUrl: '/' })
@@ -535,6 +549,53 @@ describe('after a turn', () => {
     expect(await screen.findByText('Разговор не обновился: Сервер не ответил.')).toBeOnTheScreen()
     expect(screen.getByText('Анализ данных')).toBeOnTheScreen()
     expect(screen.getByText('Ответ на третий вопрос.')).toBeOnTheScreen()
+  })
+
+  it('a refresh that fails again by the teacher\'s «Повторить», in the same words, is told again; one on the return to the app is not', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const failure = 'Разговор не обновился: Сервер не ответил.'
+    const toldFailure = () => announce.mock.calls.filter(([message]) => message === failure)
+    let reads = 0
+    // Once set, the next reads wait for it: each one is seen in flight, then answered.
+    let gate: ReturnType<typeof held> | null = null
+    showThread(REPLY_S2_CLARIFY.conversation_id)
+    chatServer({
+      [`GET /api/conversations/${REPLY_S2_CLARIFY.conversation_id}/messages`]: async () => {
+        reads += 1
+        if (reads === 1) return { body: MESSAGES_S2 }
+        if (gate) await gate.promise
+        return apiError(500, 'internal', 'Сервер не ответил.')
+      },
+      'POST /api/chat': { body: { ...REPLY_S2_CLARIFY, text: 'Ответ на третий вопрос.' } as AgentReply },
+    })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await screen.findByText('Анализ данных')
+    await type('А по базам данных?')
+    await pressSend()
+    expect(await screen.findByText(failure)).toBeOnTheScreen()
+    const retry = () => screen.getByRole('button', { name: 'Повторить' })
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(toldFailure()).toHaveLength(1)
+
+    /** Waits for the read in flight beside the kept line, then lets it fail in the same words. */
+    const failAgain = async (start: () => Promise<void>) => {
+      const answer = held()
+      gate = answer
+      const before = reads
+      await start()
+      await waitFor(() => expect(reads).toBe(before + 1))
+      await waitFor(() => expect(retry()).toBeBusy())
+      expect(screen.getByText(failure)).toBeOnTheScreen()
+      await act(async () => answer.release())
+      await waitFor(() => expect(retry()).not.toBeBusy())
+    }
+
+    await failAgain(() => userEvent.setup().press(retry()))
+    expect(toldFailure()).toHaveLength(2)
+
+    await failAgain(comeBackToTheApp)
+    expect(toldFailure()).toHaveLength(2)
+    expect(screen.getByText(failure)).toBeOnTheScreen()
   })
 
   it('the question shows once while the reply is awaited and once after it, though the history was read again meanwhile', async () => {

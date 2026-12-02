@@ -78,6 +78,24 @@ describe('sign-in', () => {
     expect(announce.mock.calls).toEqual([['Войти не удалось. Внутренняя ошибка сервера. Повторите запрос позже.']])
   })
 
+  it('tells VoiceOver again when a second «Войти» fails in the same words', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const spoken = 'Войти не удалось. Внутренняя ошибка сервера. Повторите запрос позже.'
+    stubServer({
+      'GET /api/health': { body: HEALTH },
+      'POST /api/auth/demo-login': apiError(500, 'internal_error', 'Внутренняя ошибка сервера. Повторите запрос позже.'),
+    })
+    const user = userEvent.setup()
+    await renderRouter('./src/app', { initialUrl: '/' })
+
+    await user.press(await screen.findByRole('button', { name: 'Войти' }))
+    expect(await screen.findByText('Войти не удалось')).toBeOnTheScreen()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Войти' })).not.toBeBusy())
+    await user.press(screen.getByRole('button', { name: 'Войти' }))
+    await waitFor(() => expect(announce.mock.calls).toEqual([[spoken], [spoken]]))
+    expect(screen.getByText('Войти не удалось')).toBeOnTheScreen()
+  })
+
   it('shows the stand time above the form', async () => {
     stubServer({ 'GET /api/health': { body: HEALTH } })
     await renderRouter('./src/app', { initialUrl: '/' })

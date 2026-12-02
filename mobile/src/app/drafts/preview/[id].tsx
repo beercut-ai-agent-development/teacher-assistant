@@ -4,7 +4,7 @@
 import { router, useLocalSearchParams } from 'expo-router'
 import { RefreshControl, ScrollView } from 'react-native'
 
-import { ApiError, errorMessage } from '@/api/errors'
+import { ApiError } from '@/api/errors'
 import { useDraft, usePreview } from '@/api/queries'
 import { PreviewCard } from '@/components'
 import { useTheme } from '@/theme'
@@ -41,7 +41,7 @@ export default function PreviewScreen() {
           draft.data
             ? { status: 'known' }
             : draft.error
-              ? { status: 'failed', message: errorMessage(draft.error), onRetry: () => void draft.refetch(), isRetrying: draft.isFetching }
+              ? { status: 'failed', error: draft.error, onRetry: () => void draft.refetch(), isRetrying: draft.isFetching }
               : { status: 'checking' }
         }
         onPrepared={next => router.replace({ pathname: '/drafts/preview/[id]', params: { id: next.id } })}

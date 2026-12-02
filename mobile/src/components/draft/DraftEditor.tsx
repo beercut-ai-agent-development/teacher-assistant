@@ -73,7 +73,9 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   const [wasRestored] = useState(Boolean(restored))
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({})
   const [formError, setFormError] = useState<string | null>(null)
-  useAnnouncement(fieldErrors.group_id && `Группа: ${fieldErrors.group_id}`)
+  // Each «Сохранить» may meet a field's error in the same words: it is told again.
+  const [saves, setSaves] = useState(0)
+  useAnnouncement(fieldErrors.group_id && `Группа: ${fieldErrors.group_id}`, saves)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const patch = usePatchDraft(draft.id)
   // Leaving while the save is in flight («Назад» or the swipe back, to the chat or the list) waits for
@@ -106,6 +108,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
 
   const save = () => {
     if (hasMoved || patch.isPending) return
+    setSaves(count => count + 1)
     if (!deadline.ok) {
       setFieldErrors({ deadline: deadline.message })
       return
@@ -169,12 +172,13 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
       {wasRestored ? (
         <Notice tone="info" title="Восстановлена несохранённая правка" description="Текст, который вы набирали, на месте. Сохраните его или отмените правку." />
       ) : null}
-      <TextField label="Заголовок" value={form.title} onChangeText={title => update({ title })} error={fieldErrors.title} returnKeyType="next" />
+      <TextField label="Заголовок" value={form.title} onChangeText={title => update({ title })} error={fieldErrors.title} errorAsked={saves} returnKeyType="next" />
       <TextField
         label="Текст"
         value={form.body}
         onChangeText={body => update({ body })}
         error={fieldErrors.body}
+        errorAsked={saves}
         multiline
         minHeight={220}
         maxHeight={420}
@@ -204,6 +208,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
           placeholder="06.12.2026 18:00"
           hint={form.deadline.trim() ? 'Время стенда, ДД.ММ.ГГГГ ЧЧ:ММ' : 'Срок не задан'}
           error={fieldErrors.deadline}
+          errorAsked={saves}
           keyboardType="numbers-and-punctuation"
           autoCorrect={false}
         />

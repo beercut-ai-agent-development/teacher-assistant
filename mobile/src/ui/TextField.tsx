@@ -15,6 +15,8 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'onChange
   hint?: string
   /** The message for this field (the server's, when it sent one); replaces the hint. */
   error?: string | null
+  /** The teacher's presses that may end in `error` («Сохранить»): each new one tells it again. */
+  errorAsked?: number
   /** JetBrains Mono, for SQL and Markdown. */
   isMono?: boolean
   /** Height of a multi-line field before it scrolls inside. */
@@ -23,12 +25,12 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'onChange
 }
 
 export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldProps>(function TextField(
-  { label, value, onChangeText, hint, error, isMono, multiline, maxHeight, minHeight, testID, ...rest },
+  { label, value, onChangeText, hint, error, errorAsked, isMono, multiline, maxHeight, minHeight, testID, ...rest },
   ref,
 ) {
   const theme = useTheme()
   const id = useId()
-  useAnnouncement(error ? `${label}: ${error}` : null)
+  useAnnouncement(error ? `${label}: ${error}` : null, errorAsked)
   return (
     <View style={{ gap: theme.space.xs }}>
       <AppText variant="label" nativeID={`${id}-label`}>

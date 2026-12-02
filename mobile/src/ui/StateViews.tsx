@@ -6,7 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 
 import { errorMessage } from '@/api/errors'
 import { useTheme } from '@/theme'
-import { spoken, useAnnouncement } from './announce'
+import { spoken, useAnnouncement, useRetry } from './announce'
 import { AppText } from './AppText'
 import { Button } from './Button'
 
@@ -86,7 +86,8 @@ export interface ErrorViewProps {
 
 export function ErrorView({ title, error, onRetry, isRetrying, testID }: ErrorViewProps) {
   const theme = useTheme()
-  useAnnouncement(spoken(title, errorMessage(error)))
+  const asked = useRetry(error)
+  useAnnouncement(asked.isAsked ? null : spoken(title, errorMessage(error)))
   return (
     <Frame>
       <View
@@ -108,7 +109,7 @@ export function ErrorView({ title, error, onRetry, isRetrying, testID }: ErrorVi
         </AppText>
         <AppText>{errorMessage(error)}</AppText>
         {onRetry ? (
-          <Button label="Повторить" variant="secondary" onPress={onRetry} isLoading={isRetrying} style={{ marginTop: theme.space.xs }} />
+          <Button label="Повторить" variant="secondary" onPress={() => asked.retry(onRetry)} isLoading={isRetrying} style={{ marginTop: theme.space.xs }} />
         ) : null}
       </View>
     </Frame>

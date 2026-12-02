@@ -3,6 +3,7 @@
 // that survives the background refresh, and a confirmation held until the draft's version is known.
 import { userEvent } from '@testing-library/react-native'
 import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 
 import { TOKEN_KEY } from '@/session'
 import { DRAFT_ASSIGNMENT, DRAFT_VERSIONS, PREVIEW_PENDING, STALE_CONFIRMATION } from '../fixtures'
@@ -143,5 +144,30 @@ describe('the confirmation waits for the draft version', () => {
     fails = false
     await user.press(screen.getByRole('button', { name: 'Повторить' }))
     expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeOnTheScreen()
+  })
+
+  it('tells the failed check to VoiceOver again when «Повторить» fails in the same words', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const spoken = 'Не удалось проверить версию черновика. Внутренняя ошибка сервера.'
+    let reads = 0
+    stubServer(
+      routes(() => PREVIEW_PENDING, {
+        [`GET /api/drafts/${DRAFT_ID}`]: () => {
+          reads += 1
+          return apiError(500, 'internal_error', 'Внутренняя ошибка сервера.')
+        },
+      }),
+    )
+    await renderRouter('./src/app', { initialUrl: `/drafts/preview/${PREVIEW_ID}` })
+    expect(await screen.findByText('Не удалось проверить версию черновика')).toBeOnTheScreen()
+    const retry = () => screen.getByRole('button', { name: 'Повторить' })
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(announce.mock.calls.filter(([message]) => message === spoken)).toHaveLength(1)
+
+    const before = reads
+    await userEvent.setup().press(retry())
+    await waitFor(() => expect(reads).toBe(before + 1))
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(announce.mock.calls.filter(([message]) => message === spoken)).toHaveLength(2)
   })
 })

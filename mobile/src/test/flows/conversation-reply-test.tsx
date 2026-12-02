@@ -5,6 +5,7 @@
 import * as Sharing from 'expo-sharing'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 
 import type { AgentReply } from '@/api/types'
 import { NEW_CONVERSATION, showThread } from '@/lib/chatDraft'
@@ -168,6 +169,24 @@ describe('citations', () => {
     await user.press(screen.getByRole('button', { name: `[1] ${REPLY_S2_ANSWER.sources[0].title}` }))
     expect(await screen.findByText(down)).toBeOnTheScreen()
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeOnTheScreen()
+  })
+
+  it('a fragment that fails again by «Повторить», in the same words, is told to VoiceOver again', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const down = 'Материалы курса сейчас недоступны.'
+    const { requests, user } = await turn(REPLY_S2_ANSWER, { 'GET /api/sources': apiError(503, 'source_unavailable', down) })
+    await user.press(screen.getByRole('button', { name: `[1] ${REPLY_S2_ANSWER.sources[0].title}` }))
+    expect(await screen.findByText(down)).toBeOnTheScreen()
+    const retry = () => screen.getByRole('button', { name: 'Повторить' })
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(announce.mock.calls.filter(([message]) => message === down)).toHaveLength(1)
+
+    const reads = () => requests.filter(r => r.path.startsWith('/api/sources')).length
+    const before = reads()
+    await user.press(retry())
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(announce.mock.calls.filter(([message]) => message === down)).toHaveLength(2)
   })
 })
 
@@ -346,5 +365,22 @@ describe('the preview card', () => {
     fails = false
     await user.press(screen.getByRole('button', { name: 'Повторить' }))
     expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeOnTheScreen()
+  })
+
+  it('a read that fails again by «Повторить», in the same words, is told to VoiceOver again', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const toldCheck = () => announce.mock.calls.filter(([message]) => String(message).startsWith('Не удалось проверить предпросмотр'))
+    const { requests, user } = await turn(REPLY_S5, routes(apiError(500, 'internal', 'Сервер не ответил.')))
+    expect(await screen.findByText('Не удалось проверить предпросмотр')).toBeOnTheScreen()
+    const retry = () => screen.getByRole('button', { name: 'Повторить' })
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(toldCheck()).toHaveLength(1)
+
+    const reads = () => requests.filter(r => r.path === `/api/previews/${preview.id}`).length
+    const before = reads()
+    await user.press(retry())
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(toldCheck()).toHaveLength(2)
   })
 })

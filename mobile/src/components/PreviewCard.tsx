@@ -11,13 +11,13 @@ import { router } from 'expo-router'
 import { useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 
-import { ApiError } from '@/api/errors'
+import { ApiError, errorMessage } from '@/api/errors'
 import { useCancelPreview, useConfirmPreview, usePreparePreview } from '@/api/queries'
 import type { Preview, Publication } from '@/api/types'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { announce, AppText, Button, Facts, Notice, PaperSheet, useAnnouncement } from '@/ui'
+import { announce, AppText, Button, Facts, Notice, PaperSheet, useAnnouncement, useRetry } from '@/ui'
 import { PlainText } from './PlainText'
 import { PublicationSteps, type PublicationStage } from './PublicationSteps'
 import { Stamp } from './Stamp'
@@ -65,7 +65,7 @@ export interface PreviewCardProps {
 export type VersionCheck =
   | { status: 'known' }
   | { status: 'checking' }
-  | { status: 'failed'; message: string; onRetry: () => void; isRetrying?: boolean }
+  | { status: 'failed'; error: unknown; onRetry: () => void; isRetrying?: boolean }
   /** The preview's state could not be read; the caller says so above the card. No button. */
   | { status: 'unchecked' }
 
@@ -196,6 +196,7 @@ export function PreviewCard({
   const inFlight = useRef(false)
   // The teacher's own action wins; before it, what the server's state of the preview tells.
   const outcome = settled ?? told ?? initialOutcome(preview, currentVersion)
+  const versionAsked = useRetry(versionCheck.status === 'failed' ? versionCheck.error : null)
 
   const settle = (next: PreviewOutcome) => {
     setSettled(next)
@@ -335,8 +336,12 @@ export function PreviewCard({
         </AppText>
       ) : null}
       {!outcome && versionCheck.status === 'failed' ? (
-        <Notice tone="error" title="Не удалось проверить версию черновика" description={versionCheck.message}>
-          <Button label="Повторить" variant="secondary" isLoading={versionCheck.isRetrying} onPress={versionCheck.onRetry} />
+        <Notice
+          tone="error"
+          isAnnounced={!versionAsked.isAsked}
+          title="Не удалось проверить версию черновика"
+          description={errorMessage(versionCheck.error)}>
+          <Button label="Повторить" variant="secondary" isLoading={versionCheck.isRetrying} onPress={() => versionAsked.retry(versionCheck.onRetry)} />
         </Notice>
       ) : null}
       {!outcome && versionCheck.status === 'known' ? (
