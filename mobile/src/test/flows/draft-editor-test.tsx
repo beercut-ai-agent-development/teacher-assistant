@@ -7,13 +7,29 @@ import { AccessibilityInfo } from 'react-native'
 import { DEADLINE_FORMAT_MESSAGE } from '@/lib/deadline'
 import { forgetAllEdits } from '@/lib/unsavedEdits'
 import { TOKEN_KEY } from '@/session'
+import { palettes } from '@/theme'
 import { DRAFT_ASSIGNMENT, DRAFT_VERSIONS } from '../fixtures'
 import { secureStoreMock } from '../secure-store'
 import { apiError, SIGNED_IN_ROUTES, stubServer } from '../server'
 
 const DRAFT_ID = DRAFT_ASSIGNMENT.id
 
+/** The system's scheme, which turns dark while the editor is open (at sunset, or from Control Centre). */
+const mockScheme = { value: 'light' as 'light' | 'dark', listeners: new Set<() => void>() }
+
+jest.mock('react-native/Libraries/Utilities/useColorScheme', () => {
+  const { useSyncExternalStore } = jest.requireActual<typeof import('react')>('react')
+  const subscribe = (listener: () => void) => {
+    mockScheme.listeners.add(listener)
+    return () => mockScheme.listeners.delete(listener)
+  }
+  // As in root-background-test: named so, React Compiler would compile it inside this factory.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  return { __esModule: true, default: () => useSyncExternalStore(subscribe, () => mockScheme.value) }
+})
+
 beforeEach(() => {
+  mockScheme.value = 'light'
   secureStoreMock.__seed(TOKEN_KEY, 'token-demo-1')
 })
 
@@ -106,8 +122,10 @@ describe('the draft editor', () => {
 
       expect(await screen.findByText(DEADLINE_FORMAT_MESSAGE)).toBeOnTheScreen()
       expect(told(announce, `Срок сдачи: ${DEADLINE_FORMAT_MESSAGE}`)).toHaveLength(1)
-      await user.type(screen.getByLabelText('Текст'), ' Ещё строка.')
-      expect(screen.getByLabelText('Текст').props.value).toContain('Ещё строка.')
+      // She corrects the deadline in the field that shows the error: it is drawn again on each key.
+      await user.type(screen.getByLabelText('Срок сдачи'), ' 18:00')
+      expect(screen.getByLabelText('Срок сдачи').props.value).toBe('в пятницу 18:00')
+      expect(screen.getByText(DEADLINE_FORMAT_MESSAGE)).toBeOnTheScreen()
       expect(told(announce, `Срок сдачи: ${DEADLINE_FORMAT_MESSAGE}`)).toHaveLength(1)
     })
 
@@ -153,6 +171,12 @@ describe('the draft editor', () => {
       expect(told(announce, 'Не сохранено. Внутренняя ошибка сервера. Повторите запрос позже.')).toHaveLength(1)
       await user.type(screen.getByLabelText('Заголовок'), '!')
       expect(screen.getByLabelText('Заголовок').props.value).toContain('к среде!')
+      // Typing leaves the notice as it was; the system turning dark draws it again, in its dark colours.
+      await act(async () => {
+        mockScheme.value = 'dark'
+        mockScheme.listeners.forEach(listener => listener())
+      })
+      expect(screen.getByText('Не сохранено').parent).toHaveStyle({ backgroundColor: palettes.dark.redPenWash })
       expect(told(announce, 'Не сохранено. Внутренняя ошибка сервера. Повторите запрос позже.')).toHaveLength(1)
     })
   })
