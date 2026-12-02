@@ -255,7 +255,7 @@ describe('the attached work', () => {
   })
 
   it('a work that cannot be read is told to VoiceOver when the line appears, not only shown', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const work = held()
     chatServer({
       [`GET /api/submissions/${WORK.id}`]: async () => {
@@ -266,14 +266,14 @@ describe('the attached work', () => {
     await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
     expect(await screen.findByText('Прикреплена работа')).toBeOnTheScreen()
     // While the work is read nothing is said about it.
-    expect(announce).not.toHaveBeenCalledWith('Работа недоступна')
+    expect(announce.mock.calls.filter(([message]) => message === 'Работа недоступна')).toHaveLength(0)
     await act(async () => work.release())
     expect(await screen.findByRole('alert', { name: 'Работа недоступна' })).toBeOnTheScreen()
     expect(announce.mock.calls.filter(([message]) => message === 'Работа недоступна')).toHaveLength(1)
   })
 
   it('a work that cannot be read stays «недоступна» while the app reads it again on return, and is told once', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     let reads = 0
     let standMinute = 0
     const reread = held()
@@ -309,7 +309,7 @@ describe('the attached work', () => {
   it('on Android a work that cannot be read is told by the line\'s live region alone, not a second time', async () => {
     const os = jest.replaceProperty(Platform, 'OS', 'android')
     try {
-      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
       chatServer({ [`GET /api/submissions/${WORK.id}`]: apiError(404, 'submission_not_found', 'Работа не найдена.') })
       await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
       expect((await screen.findByText('Работа недоступна')).props.accessibilityLiveRegion).toBe('polite')
@@ -375,7 +375,7 @@ describe('the composer\'s text', () => {
   })
 
   it('a failed send is told to VoiceOver once, when its line appears; typing on does not tell it again', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     chatServer({ 'POST /api/chat': apiError(503, 'database_busy', BUSY) })
     await renderRouter('./src/app', { initialUrl: '/' })
     await type('Что у меня сегодня?')
@@ -389,7 +389,7 @@ describe('the composer\'s text', () => {
   })
 
   it('a second send that fails in the same words is told to VoiceOver again', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     chatServer({ 'POST /api/chat': apiError(503, 'database_busy', BUSY) })
     await renderRouter('./src/app', { initialUrl: '/' })
     await type('Что у меня сегодня?')
@@ -552,7 +552,7 @@ describe('after a turn', () => {
   })
 
   it('a refresh that fails again by the teacher\'s «Повторить», in the same words, is told again; one on the return to the app is not', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const failure = 'Разговор не обновился: Сервер не ответил.'
     const toldFailure = () => announce.mock.calls.filter(([message]) => message === failure)
     let reads = 0

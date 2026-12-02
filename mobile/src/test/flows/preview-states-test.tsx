@@ -147,7 +147,7 @@ describe('the confirmation waits for the draft version', () => {
   })
 
   it('tells the failed check to VoiceOver again when «Повторить» fails in the same words', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const spoken = 'Не удалось проверить версию черновика. Внутренняя ошибка сервера.'
     let reads = 0
     stubServer(

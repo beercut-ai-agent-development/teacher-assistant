@@ -106,7 +106,7 @@ describe('a failed read', () => {
 
 describe('a failed read is told to VoiceOver', () => {
   it('once, when it appears: not again while it is read again, nor when that read fails in the same words', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const server = scheduleServer([() => FAILED])
     await renderRouter('./src/app', { initialUrl: '/schedule' })
     expect(await screen.findByText(TITLE)).toBeOnTheScreen()
@@ -121,7 +121,7 @@ describe('a failed read is told to VoiceOver', () => {
   })
 
   it('again when the teacher\'s own «Повторить» fails in the same words, not while it runs; a later read she did not ask for is not told', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const server = scheduleServer([() => FAILED])
     await renderRouter('./src/app', { initialUrl: '/schedule' })
     expect(await screen.findByText(TITLE)).toBeOnTheScreen()
@@ -146,7 +146,7 @@ describe('a failed read is told to VoiceOver', () => {
   it('on Android by the live region of the error alone, not a second time by an announcement', async () => {
     const os = jest.replaceProperty(Platform, 'OS', 'android')
     try {
-      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
       scheduleServer([() => FAILED])
       await renderRouter('./src/app', { initialUrl: '/schedule' })
       expect(await screen.findByText(TITLE)).toBeOnTheScreen()

@@ -48,7 +48,7 @@ describe('sign-in', () => {
   })
 
   it('tells VoiceOver why signing in failed, once, when the line appears', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     stubServer({
       'GET /api/health': { body: HEALTH },
       'POST /api/auth/demo-login': apiError(401, 'invalid_credentials', 'Неверный преподаватель или код доступа.'),
@@ -60,11 +60,11 @@ describe('sign-in', () => {
     await user.press(screen.getByRole('button', { name: 'Войти' }))
 
     expect(await screen.findByText('Неверный преподаватель или код доступа.')).toBeOnTheScreen()
-    expect(announce.mock.calls).toEqual([['Код доступа: Неверный преподаватель или код доступа.']])
+    expect(announce.mock.calls).toEqual([['Код доступа: Неверный преподаватель или код доступа.', { queue: true }]])
   })
 
   it('tells VoiceOver a failure that is not about the code, with what failed', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     stubServer({
       'GET /api/health': { body: HEALTH },
       'POST /api/auth/demo-login': apiError(500, 'internal_error', 'Внутренняя ошибка сервера. Повторите запрос позже.'),
@@ -75,11 +75,11 @@ describe('sign-in', () => {
     await user.press(await screen.findByRole('button', { name: 'Войти' }))
 
     expect(await screen.findByText('Войти не удалось')).toBeOnTheScreen()
-    expect(announce.mock.calls).toEqual([['Войти не удалось. Внутренняя ошибка сервера. Повторите запрос позже.']])
+    expect(announce.mock.calls).toEqual([['Войти не удалось. Внутренняя ошибка сервера. Повторите запрос позже.', { queue: true }]])
   })
 
   it('tells VoiceOver again when a second «Войти» fails in the same words', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const spoken = 'Войти не удалось. Внутренняя ошибка сервера. Повторите запрос позже.'
     stubServer({
       'GET /api/health': { body: HEALTH },
@@ -92,7 +92,7 @@ describe('sign-in', () => {
     expect(await screen.findByText('Войти не удалось')).toBeOnTheScreen()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Войти' })).not.toBeBusy())
     await user.press(screen.getByRole('button', { name: 'Войти' }))
-    await waitFor(() => expect(announce.mock.calls).toEqual([[spoken], [spoken]]))
+    await waitFor(() => expect(announce.mock.calls).toEqual([[spoken, { queue: true }], [spoken, { queue: true }]]))
     expect(screen.getByText('Войти не удалось')).toBeOnTheScreen()
   })
 

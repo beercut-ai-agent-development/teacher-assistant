@@ -96,7 +96,7 @@ describe('the draft editor', () => {
     })
 
     it('a field\'s error, with the field\'s name; typing on does not tell it again', async () => {
-      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
       await renderRouter('./src/app', { initialUrl: `/drafts/${DRAFT_ID}` })
       const user = userEvent.setup()
       await user.press(await screen.findByRole('button', { name: 'Изменить' }))
@@ -112,7 +112,7 @@ describe('the draft editor', () => {
     })
 
     it('a field\'s error again when a second «Сохранить» meets it in the same words', async () => {
-      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
       await renderRouter('./src/app', { initialUrl: `/drafts/${DRAFT_ID}` })
       const user = userEvent.setup()
       await user.press(await screen.findByRole('button', { name: 'Изменить' }))
@@ -127,7 +127,7 @@ describe('the draft editor', () => {
     })
 
     it('a failed save again when a second «Сохранить» fails in the same words', async () => {
-      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
       await renderRouter('./src/app', { initialUrl: `/drafts/${DRAFT_ID}` })
       const user = userEvent.setup()
       await user.press(await screen.findByRole('button', { name: 'Изменить' }))
@@ -142,7 +142,7 @@ describe('the draft editor', () => {
     })
 
     it('a failed save: «Не сохранено» and the server\'s sentence', async () => {
-      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
       await renderRouter('./src/app', { initialUrl: `/drafts/${DRAFT_ID}` })
       const user = userEvent.setup()
       await user.press(await screen.findByRole('button', { name: 'Изменить' }))

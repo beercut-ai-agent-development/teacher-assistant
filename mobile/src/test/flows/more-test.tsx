@@ -3,6 +3,7 @@
 import { focusManager } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
 import * as Sharing from 'expo-sharing'
 
@@ -300,5 +301,15 @@ describe('the stand', () => {
     expect(await screen.findByText('Войти в демо-роль')).toBeOnTheScreen()
     expect(requests.filter(r => r.path === '/api/demo/reset')).toHaveLength(1)
     expect(secureStoreMock.__peek(TOKEN_KEY)).toBeNull()
+  })
+
+  it('two lines that fail together are both told to VoiceOver, the second after the first', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+    stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/demo/flags': SERVER_DOWN, 'GET /api/model/usage': SERVER_DOWN })
+    await open('/more/stand', 'Не удалось прочитать переключатели')
+    expect(await screen.findByText('Квота не загрузилась')).toBeOnTheScreen()
+    expect(announce.mock.calls).toContainEqual(['Не удалось прочитать переключатели. Внутренняя ошибка сервера.', { queue: true }])
+    expect(announce.mock.calls).toContainEqual(['Квота не загрузилась. Внутренняя ошибка сервера.', { queue: true }])
+    expect(announce.mock.calls.every(([, options]) => options?.queue === true)).toBe(true)
   })
 })

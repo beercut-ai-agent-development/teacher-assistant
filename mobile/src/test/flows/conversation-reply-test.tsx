@@ -172,7 +172,7 @@ describe('citations', () => {
   })
 
   it('a fragment that fails again by «Повторить», in the same words, is told to VoiceOver again', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const down = 'Материалы курса сейчас недоступны.'
     const { requests, user } = await turn(REPLY_S2_ANSWER, { 'GET /api/sources': apiError(503, 'source_unavailable', down) })
     await user.press(screen.getByRole('button', { name: `[1] ${REPLY_S2_ANSWER.sources[0].title}` }))
@@ -368,7 +368,7 @@ describe('the preview card', () => {
   })
 
   it('a read that fails again by «Повторить», in the same words, is told to VoiceOver again', async () => {
-    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
     const toldCheck = () => announce.mock.calls.filter(([message]) => String(message).startsWith('Не удалось проверить предпросмотр'))
     const { requests, user } = await turn(REPLY_S5, routes(apiError(500, 'internal', 'Сервер не ответил.')))
     expect(await screen.findByText('Не удалось проверить предпросмотр')).toBeOnTheScreen()

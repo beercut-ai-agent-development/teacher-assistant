@@ -1,13 +1,15 @@
 // How a line that appears on its own (an error, a result) reaches a screen reader: one channel per
 // platform. On iOS VoiceOver ignores live regions and reads the alert role only once the line has
 // the focus, so the line is announced. On Android TalkBack reads the line's live region, so it is
-// not announced as well: it would be said twice.
+// not announced as well: it would be said twice. Announcements wait their turn: two lines that
+// appear together (the stand's switches and its quota failing at once) are both heard, where a
+// second announcement would cut the first off.
 import { useEffect, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
-/** Tells VoiceOver `message` now. Nothing on Android: the live region of the line tells TalkBack. */
+/** Tells VoiceOver `message`, after what it is saying. Nothing on Android: the line's live region tells TalkBack. */
 export function announce(message: string) {
-  if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message)
+  if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true })
 }
 
 /**
