@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 from app.clock import Clock
+from app.db.connection import write_transaction
 from app.sources.materials import MaterialsStore
 
 DATA_DIR = Path(__file__).with_name("data")
@@ -36,7 +37,7 @@ _TABLES_TO_WIPE = (
 
 def reset_demo(conn: sqlite3.Connection, clock: Clock) -> None:
     data = json.loads((DATA_DIR / "base.json").read_text(encoding="utf-8"))
-    with conn:
+    with write_transaction(conn):
         for table in _TABLES_TO_WIPE:
             conn.execute(f"DELETE FROM {table}")
         conn.executemany("INSERT INTO teachers (id, name) VALUES (:id, :name)", data["teachers"])
@@ -82,7 +83,7 @@ PDF_CONFLICT = {
 def set_pdf_conflict(conn: sqlite3.Connection, clock: Clock, enabled: bool) -> None:
     """Add the conflicting document to course `db`, or remove it with its sections."""
     store = MaterialsStore(conn, clock)
-    with conn:
+    with write_transaction(conn):
         if enabled:
             store.upsert_document(
                 course_id=PDF_CONFLICT["course_id"],

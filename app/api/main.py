@@ -21,7 +21,7 @@ from app.sources.materials import MaterialsStore
 
 
 def _prepare_database(settings: Settings, app: FastAPI) -> None:
-    conn = connect(settings.db_path)
+    conn = connect(settings.db_path, settings.db_busy_timeout_ms)
     try:
         init_schema(conn)
         if conn.execute("SELECT COUNT(*) FROM teachers").fetchone()[0] == 0:
