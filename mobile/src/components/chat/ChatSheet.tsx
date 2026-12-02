@@ -36,6 +36,7 @@ function SourceFragment({ anchor, onOpenDocument }: { anchor: string; onOpenDocu
     return (
       <Notice
         tone={isUnavailable ? 'pending' : 'error'}
+        isAnnounced
         title={isUnavailable ? errorMessage(source.error) : 'Фрагмент не загрузился'}
         description={isUnavailable ? undefined : errorMessage(source.error)}>
         <Button label="Повторить" variant="secondary" isLoading={source.isFetching} onPress={() => void source.refetch()} />

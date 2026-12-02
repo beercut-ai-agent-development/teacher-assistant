@@ -9,7 +9,7 @@
 import * as Haptics from 'expo-haptics'
 import { router } from 'expo-router'
 import { useRef, useState } from 'react'
-import { AccessibilityInfo, StyleSheet, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 
 import { ApiError } from '@/api/errors'
 import { useCancelPreview, useConfirmPreview, usePreparePreview } from '@/api/queries'
@@ -17,7 +17,7 @@ import type { Preview, Publication } from '@/api/types'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Button, Facts, Notice, PaperSheet } from '@/ui'
+import { announce, AppText, Button, Facts, Notice, PaperSheet, useAnnouncement } from '@/ui'
 import { PlainText } from './PlainText'
 import { PublicationSteps, type PublicationStage } from './PublicationSteps'
 import { Stamp } from './Stamp'
@@ -153,6 +153,8 @@ function PublishedResult({ outcome, isFresh }: { outcome: Extract<PreviewOutcome
 
 function PrepareAgain({ draftId, onPrepared }: { draftId: string; onPrepared: (preview: Preview) => void }) {
   const prepare = usePreparePreview(draftId)
+  const failure = prepare.error ? `Предпросмотр не подготовлен. ${prepare.error.message}` : null
+  useAnnouncement(failure)
   return (
     <>
       <Button
@@ -164,9 +166,9 @@ function PrepareAgain({ draftId, onPrepared }: { draftId: string; onPrepared: (p
           if (!prepare.isPending) prepare.mutate(undefined, { onSuccess: onPrepared })
         }}
       />
-      {prepare.error ? (
-        <AppText tone="redPen" accessibilityRole="alert" style={{ width: '100%' }}>
-          {`Предпросмотр не подготовлен. ${prepare.error.message}`}
+      {failure ? (
+        <AppText tone="redPen" accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ width: '100%' }}>
+          {failure}
         </AppText>
       ) : null}
     </>
@@ -198,13 +200,13 @@ export function PreviewCard({
   const settle = (next: PreviewOutcome) => {
     setSettled(next)
     setFailure(null)
-    AccessibilityInfo.announceForAccessibility(announcement(next))
+    announce(announcement(next))
     onOutcome?.(next)
   }
 
   const fail = (title: string, description: string) => {
     setFailure({ title, description })
-    AccessibilityInfo.announceForAccessibility(`${title}. ${description}`)
+    announce(`${title}. ${description}`)
   }
 
   const handleError = (error: unknown, action: 'confirm' | 'cancel') => {
@@ -260,6 +262,8 @@ export function PreviewCard({
     else router.navigate({ pathname: '/drafts/[id]', params: { id: draftId } })
   }
 
+  // The outcome is told when the teacher's action ends (`settle`, `fail`), not when its notice appears:
+  // a card opened on an outcome the server already knew is not read out.
   let result = null
   if (outcome?.kind === 'published' || outcome?.kind === 'confirmed-earlier') {
     result = <PublishedResult outcome={outcome} isFresh={isFresh} />
@@ -267,6 +271,7 @@ export function PreviewCard({
     result = (
       <Notice
         tone="error"
+        isAnnounced={false}
         title="Версия устарела: текст меняли или публикацию отменили"
         description={
           outcome.currentVersion !== null
@@ -278,7 +283,7 @@ export function PreviewCard({
       </Notice>
     )
   } else if (outcome?.kind === 'forbidden') {
-    result = <Notice tone="error" title="Нет права публиковать" description={`${outcome.message} Ничего не опубликовано.`} />
+    result = <Notice tone="error" isAnnounced={false} title="Нет права публиковать" description={`${outcome.message} Ничего не опубликовано.`} />
   } else if (outcome?.kind === 'cancelled') {
     result = (
       <Notice
@@ -289,7 +294,7 @@ export function PreviewCard({
       </Notice>
     )
   } else if (failure) {
-    result = <Notice tone="error" title={failure.title} description={failure.description} />
+    result = <Notice tone="error" isAnnounced={false} title={failure.title} description={failure.description} />
   }
 
   const isBusy = confirm.isPending || cancel.isPending

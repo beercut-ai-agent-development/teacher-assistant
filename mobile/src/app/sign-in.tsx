@@ -11,7 +11,7 @@ import { useHealth } from '@/api/queries'
 import { formatStandTime } from '@/lib/format'
 import { DEMO_ROLES, useSession, type DemoRole } from '@/session'
 import { useTheme } from '@/theme'
-import { AppText, Button } from '@/ui'
+import { AppText, Button, spoken, useAnnouncement } from '@/ui'
 
 const PRODUCT_NAME = 'Помощник преподавателя'
 
@@ -102,6 +102,8 @@ export default function SignInScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [codeError, setCodeError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  useAnnouncement(codeError && `Код доступа: ${codeError}`)
+  useAnnouncement(formError && spoken('Войти не удалось', formError))
 
   const submit = async () => {
     if (isSubmitting) return
@@ -221,6 +223,7 @@ export default function SignInScreen() {
         {formError ? (
           <View
             accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
             style={[
               styles.banner,
               {

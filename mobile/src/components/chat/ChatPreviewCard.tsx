@@ -68,6 +68,7 @@ export function ChatPreviewCard({ preview: replied, conversationId, turnKey }: {
       {isUnchecked ? (
         <Notice
           tone="pending"
+          isAnnounced
           title="Не удалось проверить предпросмотр"
           description={`Текст ниже ещё не опубликован. Кнопки появятся, когда сервер подтвердит состояние. ${errorMessage(live.error ?? draft.error)}`}>
           <Button label="Повторить" variant="secondary" isLoading={live.isFetching || draft.isFetching} onPress={retry} />

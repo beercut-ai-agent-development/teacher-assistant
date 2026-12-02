@@ -5,7 +5,7 @@
 import { focusManager, QueryClient } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 import * as Reanimated from 'react-native-reanimated'
 
 import { chatKeys, refreshAfterTurn } from '@/api/queries'
@@ -253,7 +253,8 @@ describe('the attached work', () => {
     expect(announce.mock.calls.filter(([message]) => message === 'Работа недоступна')).toHaveLength(1)
   })
 
-  it('a work that cannot be read stays «недоступна» while the app reads it again on return', async () => {
+  it('a work that cannot be read stays «недоступна» while the app reads it again on return, and is told once', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
     let reads = 0
     let standMinute = 0
     const reread = held()
@@ -282,7 +283,21 @@ describe('the attached work', () => {
     await screen.findByText(/08:02/)
     expect(reads).toBe(3)
     expect(screen.getByText('Работа недоступна')).toBeOnTheScreen()
+    expect(announce.mock.calls.filter(([message]) => message === 'Работа недоступна')).toHaveLength(1)
     focusManager.setFocused(undefined)
+  })
+
+  it('on Android a work that cannot be read is told by the line\'s live region alone, not a second time', async () => {
+    const os = jest.replaceProperty(Platform, 'OS', 'android')
+    try {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      chatServer({ [`GET /api/submissions/${WORK.id}`]: apiError(404, 'submission_not_found', 'Работа не найдена.') })
+      await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
+      expect((await screen.findByText('Работа недоступна')).props.accessibilityLiveRegion).toBe('polite')
+      expect(announce).not.toHaveBeenCalled()
+    } finally {
+      os.restore()
+    }
   })
 })
 
@@ -338,6 +353,20 @@ describe('the composer\'s text', () => {
     expect(composerValue()).toBe('Что у меня сегодня?')
     await act(async () => undefined)
     expect(chatBodies(requests)).toHaveLength(1)
+  })
+
+  it('a failed send is told to VoiceOver once, when its line appears; typing on does not tell it again', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    chatServer({ 'POST /api/chat': apiError(503, 'database_busy', BUSY) })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await type('Что у меня сегодня?')
+    await pressSend()
+    const failure = `Ответ не получен. ${BUSY} Текст сообщения остался в поле ввода.`
+    expect(await screen.findByText(failure)).toBeOnTheScreen()
+    expect(announce.mock.calls.filter(([message]) => message === failure)).toHaveLength(1)
+    await type('Что у меня завтра?')
+    expect(composerValue()).toBe('Что у меня завтра?')
+    expect(announce.mock.calls.filter(([message]) => message === failure)).toHaveLength(1)
   })
 
   it('a failed quick reply says it can be chosen again', async () => {

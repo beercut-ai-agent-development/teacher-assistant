@@ -1,9 +1,11 @@
 // A read that failed with nothing to show stays failed while it is read again: on the return to
 // the app, by «Повторить», after a turn. TanStack Query 5 puts such a read back to «loading» for
 // every new attempt, so the error, and its line for VoiceOver, would vanish and come back each time.
+// It is told to VoiceOver once, when it appears; on Android its live region tells it, and only that.
 import { focusManager } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import { TOKEN_KEY } from '@/session'
 import { secureStoreMock } from '../secure-store'
@@ -12,6 +14,7 @@ import { apiError, LESSONS_TODAY, SIGNED_IN_ROUTES, stubServer, type StubRespons
 const TITLE = 'Не удалось загрузить расписание'
 const SENTENCE = 'Внутренняя ошибка сервера. Повторите запрос позже.'
 const FAILED = apiError(500, 'internal_error', SENTENCE)
+const SPOKEN = `${TITLE}. ${SENTENCE}`
 
 beforeEach(() => {
   secureStoreMock.__seed(TOKEN_KEY, 'token-demo-1')
@@ -53,6 +56,15 @@ function scheduleServer(answers: (() => StubResponse)[]) {
 
 const retry = () => screen.getByRole('button', { name: 'Повторить' })
 
+const told = (announce: jest.SpyInstance) => announce.mock.calls.map(([message]) => message as string)
+
+async function comeBackToTheApp() {
+  await act(async () => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+}
+
 /** The read in flight is on the screen («Повторить» busy), and the error still stands beside it. */
 async function expectTheErrorWhileItIsReadAgain() {
   await waitFor(() => expect(retry()).toBeBusy())
@@ -67,10 +79,7 @@ describe('a failed read', () => {
     await renderRouter('./src/app', { initialUrl: '/schedule' })
     expect(await screen.findByText(TITLE)).toBeOnTheScreen()
 
-    await act(async () => {
-      focusManager.setFocused(false)
-      focusManager.setFocused(true)
-    })
+    await comeBackToTheApp()
     await waitFor(() => expect(server.reads()).toBe(2))
     await expectTheErrorWhileItIsReadAgain()
 
@@ -92,5 +101,36 @@ describe('a failed read', () => {
     await server.release()
     expect(await screen.findByTestId('lesson-lesson-1')).toBeOnTheScreen()
     expect(screen.queryByText(TITLE)).toBeNull()
+  })
+})
+
+describe('a failed read is told to VoiceOver', () => {
+  it('once, when it appears: not again while it is read again, nor when that read fails in the same words', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const server = scheduleServer([() => FAILED])
+    await renderRouter('./src/app', { initialUrl: '/schedule' })
+    expect(await screen.findByText(TITLE)).toBeOnTheScreen()
+    expect(told(announce)).toEqual([SPOKEN])
+
+    await comeBackToTheApp()
+    await waitFor(() => expect(server.reads()).toBe(2))
+    await expectTheErrorWhileItIsReadAgain()
+    await server.release()
+    await waitFor(() => expect(retry()).not.toBeBusy())
+    expect(told(announce)).toEqual([SPOKEN])
+  })
+
+  it('on Android by the live region of the error alone, not a second time by an announcement', async () => {
+    const os = jest.replaceProperty(Platform, 'OS', 'android')
+    try {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      scheduleServer([() => FAILED])
+      await renderRouter('./src/app', { initialUrl: '/schedule' })
+      expect(await screen.findByText(TITLE)).toBeOnTheScreen()
+      expect(screen.getByTestId('schedule-error').props.accessibilityLiveRegion).toBe('assertive')
+      expect(announce).not.toHaveBeenCalled()
+    } finally {
+      os.restore()
+    }
   })
 })

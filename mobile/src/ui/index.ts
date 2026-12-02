@@ -1,4 +1,5 @@
 // UI primitives of the app. Screens compose these; colours and sizes come from the theme only.
+export { announce, spoken, useAnnouncement } from './announce'
 export { AppText, type AppTextProps, type TextTone } from './AppText'
 export { Button, type ButtonProps, type ButtonVariant } from './Button'
 export { Chip, type ChipProps } from './Chip'

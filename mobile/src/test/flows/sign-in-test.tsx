@@ -1,5 +1,6 @@
 import { userEvent } from '@testing-library/react-native'
 import { renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 
 import { TOKEN_KEY } from '@/session'
 import { secureStoreMock } from '../secure-store'
@@ -44,6 +45,37 @@ describe('sign-in', () => {
     expect(await screen.findByText('Неверный преподаватель или код доступа.')).toBeOnTheScreen()
     expect(screen.getByText('Войти в демо-роль')).toBeOnTheScreen()
     expect(secureStoreMock.__peek(TOKEN_KEY)).toBeNull()
+  })
+
+  it('tells VoiceOver why signing in failed, once, when the line appears', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    stubServer({
+      'GET /api/health': { body: HEALTH },
+      'POST /api/auth/demo-login': apiError(401, 'invalid_credentials', 'Неверный преподаватель или код доступа.'),
+    })
+    const user = userEvent.setup()
+    await renderRouter('./src/app', { initialUrl: '/' })
+
+    await user.type(await screen.findByLabelText('Код доступа'), 'wrong')
+    await user.press(screen.getByRole('button', { name: 'Войти' }))
+
+    expect(await screen.findByText('Неверный преподаватель или код доступа.')).toBeOnTheScreen()
+    expect(announce.mock.calls).toEqual([['Код доступа: Неверный преподаватель или код доступа.']])
+  })
+
+  it('tells VoiceOver a failure that is not about the code, with what failed', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    stubServer({
+      'GET /api/health': { body: HEALTH },
+      'POST /api/auth/demo-login': apiError(500, 'internal_error', 'Внутренняя ошибка сервера. Повторите запрос позже.'),
+    })
+    const user = userEvent.setup()
+    await renderRouter('./src/app', { initialUrl: '/' })
+
+    await user.press(await screen.findByRole('button', { name: 'Войти' }))
+
+    expect(await screen.findByText('Войти не удалось')).toBeOnTheScreen()
+    expect(announce.mock.calls).toEqual([['Войти не удалось. Внутренняя ошибка сервера. Повторите запрос позже.']])
   })
 
   it('shows the stand time above the form', async () => {

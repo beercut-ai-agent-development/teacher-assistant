@@ -3,14 +3,14 @@
 // and scrolls to it.
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useRef, useState, type ComponentRef } from 'react'
-import { AccessibilityInfo, ScrollView, View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 
 import { ApiError, isSourceUnavailable } from '@/api/errors'
 import { useMaterial, useMe } from '@/api/queries'
 import { courseTitle, DocumentEditor, MarkdownText } from '@/components'
 import { documentKindLabel } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, PaperSheet } from '@/ui'
+import { announce, AppText, Button, EmptyView, ErrorView, LoadingView, PaperSheet } from '@/ui'
 
 export default function DocumentScreen() {
   const { courseId, slug, section } = useLocalSearchParams<{ courseId: string; slug: string; section?: string }>()
@@ -75,7 +75,7 @@ export default function DocumentScreen() {
           onSaved={() => {
             setIsSaved(true)
             setMode('read')
-            AccessibilityInfo.announceForAccessibility('Сохранено')
+            announce('Сохранено')
           }}
         />
       </>

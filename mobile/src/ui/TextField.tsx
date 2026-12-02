@@ -4,6 +4,7 @@ import { forwardRef, useId, type ComponentRef } from 'react'
 import { StyleSheet, TextInput, View, type TextInputProps } from 'react-native'
 
 import { useTheme } from '@/theme'
+import { useAnnouncement } from './announce'
 import { AppText } from './AppText'
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'onChange'> {
@@ -27,6 +28,7 @@ export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldPro
 ) {
   const theme = useTheme()
   const id = useId()
+  useAnnouncement(error ? `${label}: ${error}` : null)
   return (
     <View style={{ gap: theme.space.xs }}>
       <AppText variant="label" nativeID={`${id}-label`}>
@@ -64,7 +66,7 @@ export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldPro
         ]}
       />
       {error ? (
-        <AppText variant="caption" tone="redPen" accessibilityRole="alert">
+        <AppText variant="caption" tone="redPen" accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
         </AppText>
       ) : hint ? (

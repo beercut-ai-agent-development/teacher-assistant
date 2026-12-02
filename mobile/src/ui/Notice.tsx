@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { StyleSheet, View } from 'react-native'
 
 import { useTheme } from '@/theme'
+import { spoken, useAnnouncement } from './announce'
 import { AppText } from './AppText'
 
 export type NoticeTone = 'error' | 'success' | 'pending' | 'info'
@@ -14,11 +15,17 @@ export interface NoticeProps {
   description?: string
   /** Buttons or links under the text. */
   children?: ReactNode
+  /**
+   * VoiceOver is told the notice when it appears (TalkBack reads its live region): on by default for
+   * errors. Off where the screen tells the outcome itself, at the moment the teacher's action ends.
+   */
+  isAnnounced?: boolean
   testID?: string
 }
 
-export function Notice({ tone, title, description, children, testID }: NoticeProps) {
+export function Notice({ tone, title, description, children, isAnnounced = tone === 'error', testID }: NoticeProps) {
   const theme = useTheme()
+  useAnnouncement(isAnnounced && spoken(title, description))
   const { colors } = theme
   const look = {
     error: { fill: colors.redPenWash, rule: colors.redPen, title: 'redPen' as const },

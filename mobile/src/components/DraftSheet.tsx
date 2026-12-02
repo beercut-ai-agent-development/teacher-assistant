@@ -4,7 +4,7 @@
 // screen (drafts/[id]) and a card in the conversation alike.
 import { router } from 'expo-router'
 import { useState } from 'react'
-import { AccessibilityInfo, View } from 'react-native'
+import { View } from 'react-native'
 
 import { ApiError } from '@/api/errors'
 import { useDraft, useDraftVersions, useHealth, useMe } from '@/api/queries'
@@ -12,7 +12,7 @@ import type { CourseInfo, DraftVersion, Preview } from '@/api/types'
 import { formatDayTime, isoOffset } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, PaperSheet, Row } from '@/ui'
+import { announce, AppText, Button, EmptyView, ErrorView, LoadingView, Notice, PaperSheet, Row } from '@/ui'
 import { DraftEditor } from './draft/DraftEditor'
 import { DraftPublication } from './draft/DraftPublication'
 import { Versions } from './draft/Versions'
@@ -145,7 +145,7 @@ export function DraftSheet({ draftId, onOpenPreview, onOpenSource = openSource, 
             onSaved={saved => {
               setSavedVersion(saved.current.version)
               setMode('read')
-              AccessibilityInfo.announceForAccessibility(
+              announce(
                 saved.current.version !== current.version ? `Сохранено, версия ${saved.current.version}` : 'Сохранено',
               )
             }}

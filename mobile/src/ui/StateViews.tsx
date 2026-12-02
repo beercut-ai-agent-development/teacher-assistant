@@ -6,6 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 
 import { errorMessage } from '@/api/errors'
 import { useTheme } from '@/theme'
+import { spoken, useAnnouncement } from './announce'
 import { AppText } from './AppText'
 import { Button } from './Button'
 
@@ -85,11 +86,13 @@ export interface ErrorViewProps {
 
 export function ErrorView({ title, error, onRetry, isRetrying, testID }: ErrorViewProps) {
   const theme = useTheme()
+  useAnnouncement(spoken(title, errorMessage(error)))
   return (
     <Frame>
       <View
         testID={testID}
         accessibilityRole="alert"
+        accessibilityLiveRegion="assertive"
         style={[
           styles.banner,
           {

@@ -49,7 +49,7 @@ import { formatDayTime, plural } from '@/lib/format'
 import type { PresentationTemplate } from '@/lib/replyParts'
 import { useSession } from '@/session'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Row } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Row, useAnnouncement } from '@/ui'
 
 const prompts = [
   { text: 'Что у меня сегодня?', icon: 'calendar-outline' },
@@ -203,6 +203,9 @@ export default function ChatScreen() {
   const isEmpty = !id && !pending && !liveTurns.length
   const isLoadingView = Boolean(id) && history.isPending && !liveTurns.length
   const isErrorView = Boolean(history.error) && !hasContent
+  // A refresh failed but the conversation is here: it stays, and the failure is said quietly.
+  const refreshFailure = !isEmpty && !isLoadingView && !isErrorView && history.error ? `Разговор не обновился: ${errorMessage(history.error)}` : null
+  useAnnouncement(refreshFailure)
   const text = draft.text
 
   let transcript
@@ -241,11 +244,10 @@ export default function ChatScreen() {
     const lastLive = liveTurns.length - 1
     transcript = (
       <>
-        {history.error ? (
-          // A refresh failed but the conversation is here: it stays, and the failure is said quietly.
+        {refreshFailure ? (
           <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.sm }}>
             <AppText variant="caption" tone="graphite" style={{ flex: 1 }}>
-              {`Разговор не обновился: ${errorMessage(history.error)}`}
+              {refreshFailure}
             </AppText>
             <Button label="Повторить" variant="ghost" isLoading={history.isFetching} onPress={() => void history.refetch()} />
           </View>

@@ -144,6 +144,7 @@ export function Composing() {
   useEffect(() => {
     if (isAnnounced.current) return
     isAnnounced.current = true
+    // Not `announce` from '@/ui': the line has no live region, so on Android too this is its one channel.
     AccessibilityInfo.announceForAccessibility(THINKING)
   }, [])
   return (

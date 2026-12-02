@@ -1,12 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { router } from 'expo-router'
-import { useEffect, useState, type ComponentProps } from 'react'
-import { AccessibilityInfo, ActivityIndicator, Pressable, TextInput, View } from 'react-native'
+import { useState, type ComponentProps } from 'react'
+import { ActivityIndicator, Pressable, TextInput, View } from 'react-native'
 
 import type { CourseInfo } from '@/api/types'
 import { TEMPLATE_LABELS, type PresentationTemplate } from '@/lib/replyParts'
 import { useTheme } from '@/theme'
-import { AppText, Button, Chip } from '@/ui'
+import { AppText, Button, Chip, useAnnouncement } from '@/ui'
 
 const WORK_UNAVAILABLE = 'Работа недоступна'
 
@@ -67,16 +67,13 @@ export function ChatComposer({
   const theme = useTheme()
   const [showActions, setShowActions] = useState(false)
   const isWorkUnavailable = !!attachment?.isUnavailable && !attachment.name
-  // The line appears after a read fails, not after the teacher's own action, so VoiceOver is told:
-  // iOS has no live regions, and the alert role is read only once the line has the focus.
-  useEffect(() => {
-    if (isWorkUnavailable) AccessibilityInfo.announceForAccessibility(WORK_UNAVAILABLE)
-  }, [isWorkUnavailable])
+  useAnnouncement(error)
+  useAnnouncement(isWorkUnavailable && WORK_UNAVAILABLE)
   const course = courses.find(item => item.id === courseId) ?? null
   const choices = [course ? `Курс: ${course.title}` : null, template !== 'sage' ? `Шаблон слайдов: ${TEMPLATE_LABELS[template]}` : null].filter(Boolean)
   return (
     <View style={{ gap: theme.space.sm, padding: theme.space.md }}>
-      {error ? <AppText accessibilityRole="alert" tone="redPen">{error}</AppText> : null}
+      {error ? <AppText accessibilityRole="alert" accessibilityLiveRegion="polite" tone="redPen">{error}</AppText> : null}
       {attachment && (
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.colors.surface }}>
           <Ionicons name="attach-outline" size={18} color={theme.colors.graphite} accessibilityElementsHidden />

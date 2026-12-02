@@ -11,7 +11,7 @@ import type { Draft, DraftPatch } from '@/api/types'
 import { fromDeadlineField, toDeadlineField } from '@/lib/deadline'
 import { forgetEdit, recallEdit, rememberEdit } from '@/lib/unsavedEdits'
 import { useTheme } from '@/theme'
-import { AppText, Button, Chip, DiscardEditNotice, Notice, TextField, useHeaderAction } from '@/ui'
+import { AppText, Button, Chip, DiscardEditNotice, Notice, TextField, useAnnouncement, useHeaderAction } from '@/ui'
 
 const FIELDS = ['title', 'body', 'group_id', 'deadline'] as const
 type Field = (typeof FIELDS)[number]
@@ -73,6 +73,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   const [wasRestored] = useState(Boolean(restored))
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  useAnnouncement(fieldErrors.group_id && `Группа: ${fieldErrors.group_id}`)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const patch = usePatchDraft(draft.id)
   // Leaving while the save is in flight («Назад» or the swipe back, to the chat or the list) waits for
@@ -190,7 +191,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
           ))}
         </View>
         {fieldErrors.group_id ? (
-          <AppText variant="caption" tone="redPen" accessibilityRole="alert">
+          <AppText variant="caption" tone="redPen" accessibilityRole="alert" accessibilityLiveRegion="polite">
             {fieldErrors.group_id}
           </AppText>
         ) : null}
