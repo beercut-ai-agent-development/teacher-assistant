@@ -263,7 +263,7 @@ restore_database() {
 release() {
     local dir=$1 network=$2
     local image=teacher-assistant-app wait=120 existing count superseded old_image="" new_image
-    local stamp copied="" ok=1 db_note held=0 lost=0
+    local stamp copied="" ok=1 db_note held=0 lost=0 asked
     local compose=(env "PROXY_NETWORK=$network" docker compose -p teacher-assistant
         --project-directory "$dir" -f "$dir/deploy/compose.server.yml")
     # Stopped and restarting containers count too: such a stand is not a first rollout.
@@ -276,7 +276,7 @@ release() {
     superseded=$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null || true)
     if [ -n "$existing" ]; then
         old_image=$(docker inspect --format '{{.Image}}' "$existing")
-        if docker image inspect --format '{{.Id}}' "$old_image" >/dev/null 2>&1; then
+        if asked=$(docker image inspect --format '{{.Id}}' "$old_image" 2>&1); then
             # The containerd image store deletes an image the moment it loses its last tag,
             # and the build moves :latest off this one: hold it with a tag of its own first.
             if ! run docker image tag "$old_image" "$image:rollback-pending"; then
@@ -285,11 +285,23 @@ release() {
             fi
             held=1
         else
-            # Already gone (a store that dropped it, or :latest retagged by hand): the
-            # container runs from its snapshot, but there is no image to go back to.
-            lost=1
-            old_image=""
-            printf 'the stand'"'"'s container runs an image that is no longer in the image store: if the new container does not become healthy, there will be no previous image to go back to\n' >&2
+            case $asked in
+                *"No such image"*)
+                    # Already gone (the containerd store dropped it with its last tag, e.g.
+                    # after an interrupted run): the container runs from its snapshot, but
+                    # there is no image to go back to.
+                    lost=1
+                    old_image=""
+                    printf 'the stand'"'"'s container runs an image that is no longer in the image store: if the new container does not become healthy, there will be no previous image to go back to\n' >&2
+                    ;;
+                *)
+                    # Only "No such image" means the image left the store; a daemon that
+                    # does not answer must not turn into a rollout without a way back.
+                    printf '%s\n' "$asked" >&2
+                    printf 'could not ask Docker about the stand'"'"'s image: nothing was changed\n' >&2
+                    return 1
+                    ;;
+            esac
         fi
     fi
 
