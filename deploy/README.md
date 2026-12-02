@@ -25,27 +25,27 @@ deploy/rollout.sh --dry-run root@стенд                       # только
 deploy/rollout.sh --public-url https://адрес-стенда root@стенд # выложить
 ```
 
-Второй аргумент — каталог на сервере, по умолчанию `/opt/teacher-assistant`. Нужны npm, rsync и ssh с входом по ключу (скрипт не ждёт пароля); на сервере — вход под root (скрипт отдаёт каталог `data` пользователю контейнера), bash, `flock`, Docker Engine 25+ с Compose.
+Второй аргумент — каталог на сервере, по умолчанию `/opt/teacher-assistant`. Скрипт запускают из git-клона с чистым деревом: незакоммиченные изменения в `app/`, `web/`, `deploy/`, `pyproject.toml`, `uv.lock` или `.python-version` он отказывается выкладывать (rsync копирует рабочее дерево, а не коммит); `--allow-dirty` выкладывает дерево как есть. Вне git-клона скрипт не запускается. В начале скрипт печатает коммит, который выкладывает; `--dry-run` работает и на изменённом дереве, только перечисляя изменения. Нужны npm, rsync и ssh с входом по ключу (скрипт не ждёт пароля); на сервере — вход под root (скрипт отдаёт каталог `data` пользователю контейнера), bash, `flock`, Docker Engine 25+ с Compose.
 
 `--public-url` принимает только адрес `https://…` и применяется лишь при первой выкладке, когда создаётся файл настроек; позже он ничего не меняет — `PUBLIC_BASE_URL` правится в `/opt/teacher-assistant/.env` вручную.
 
 ## Что делает скрипт
 
-1. Собирает веб-клиент локально (`npm ci`, `npm run build` в `web/`): на небольшом сервере Node не запускается.
-2. На сервере проверяет сеть прокси и каталог выкладки `DIR`: он должен отсутствовать, быть пустым или содержать файл-метку `DIR/.teacher-assistant`. Непустой каталог без метки отвергается до любого копирования, чтобы rsync с `--delete` не прошёлся по чужому каталогу. При первой выкладке каталог и метка создаются первым же шагом, раньше всего остального. Каталог нынешнего стенда появился раньше метки, и её один раз создают вручную: `ssh root@стенд touch /opt/teacher-assistant/.teacher-assistant`. Затем создаются подкаталоги, а `data/` отдаётся пользователю контейнера (uid 10001; ссылки внутри не разыменовываются).
+1. Проверяет рабочее дерево (см. выше) и, только читая, каталог выкладки `DIR` на сервере: он должен отсутствовать, быть пустым или содержать файл-метку `DIR/.teacher-assistant` — обычный файл, не каталог и не ссылку. Непустой каталог без метки отвергается до сборки и до любого копирования, чтобы rsync с `--delete` не прошёлся по чужому каталогу; скрипт печатает точную команду, которой метку создают вручную (`ssh root@стенд touch /opt/teacher-assistant/.teacher-assistant`). Сам скрипт метку в непустом каталоге не создаёт никогда.
+2. Собирает веб-клиент локально (`npm ci`, `npm run build` в `web/`): на небольшом сервере Node не запускается. Затем на сервере проверяет сеть прокси и ещё раз `DIR`; при первой выкладке каталог и метка создаются первым же шагом, раньше всего остального. Затем создаются подкаталоги, а `data/` отдаётся пользователю контейнера (uid 10001; ссылки внутри не разыменовываются).
 3. Берёт блокировку `flock` на `DIR/.rollout.lock` и держит её отдельной ssh-сессией до конца выкладки: две выкладки одновременно не идут.
 4. Копирует rsync'ом (без владельца и группы локальной машины) только `app/`, `web/dist/`, `deploy/`, `pyproject.toml`, `uv.lock`, `.python-version`. Локальный `.env`, `.git`, `data/`, тесты и `node_modules` не копируются никогда.
 5. При первой выкладке создаёт на сервере `.env` (права 600) из `deploy/server.env.example`: генерирует `DEMO_ACCESS_CODE` и записывает его в файл, не показывая; `GIGACHAT_API_KEY` остаётся пустым — до тех пор отвечает офлайн-замена. Существующий `.env` не перезаписывается и не выводится.
-6. Помечает образ контейнера стенда (работающего, остановленного или перезапускающегося) как `teacher-assistant-app:previous` и собирает новый по `deploy/Dockerfile.prebuilt` с пониженным приоритетом (`nice -n 19`). Если сборка не удалась, стенд не трогается.
-7. Если файл базы есть, снимает её копию средствами SQLite в `data/backup/<время>/app.db` одноразовым контейнером образа стенда (без сети, от пользователя приложения) — так копия не зависит от состояния контейнера стенда. Каталог `data/backup` закрыт (права 700). Хранятся три последние копии; удаляются только каталоги, чьё имя — ровно метка времени, которую пишет скрипт, всё прочее в `data/backup` остаётся на месте. Если копия не удалась, выводится сообщение Docker, и выкладка останавливается до замены контейнера.
+6. Собирает новый образ по `deploy/Dockerfile.prebuilt`. `nice -n 19` понижает приоритет только клиента `docker compose`; сама сборка идёт в демоне Docker (BuildKit) с обычным приоритетом. Если сборка не удалась, стенд не трогается, и прежний `:previous` остаётся на месте. Только после удачной сборки образ контейнера стенда (работающего, остановленного или перезапускающегося) помечается как `teacher-assistant-app:previous`.
+7. Если файл базы есть, снимает её копию средствами SQLite в `data/backup/<время>/app.db` одноразовым контейнером образа стенда (без сети, от пользователя приложения, `--memory 256m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges`) — так копия не зависит от состояния контейнера стенда. Каталог `data/backup` закрыт (права 700); скрипт создаёт его сам и не проходит через подложенную на его место ссылку. Хранятся три последние копии; удаляются только каталоги, чьё имя — ровно метка времени, которую пишет скрипт, всё прочее в `data/backup` остаётся на месте; только что снятая копия не удаляется никогда, даже если подложенные имена «новее» её, и после чистки скрипт проверяет, что она на месте. Если копия не удалась или пропала, выводится причина, и выкладка останавливается до замены контейнера.
 8. Заменяет контейнер и ждёт проверки здоровья (`/api/health`, до 120 секунд).
-9. Если новый контейнер не стал здоровым, скрипт останавливает его, возвращает копию базы (символические ссылки на месте базы или копии отвергаются, запись через них невозможна), снова запускает предыдущий образ, удаляет неудачный образ по id и завершается с ошибкой. Последняя строка говорит правду: «ROLLED BACK» — только если предыдущий образ здоров и база восстановлена (или не тронута, когда копии не было); иначе «ROLLBACK FAILED». На это время стенд не отвечает — до двух минут ожидания плюс перезапуск. После удачной выкладки удаляется (по id, без `prune`) образ, который был `:previous` до неё.
+9. Если новый контейнер не стал здоровым, скрипт останавливает его, возвращает копию базы (символические ссылки на месте базы или копии отвергаются, запись через них невозможна; копия пишется во временный файл `data/app.db.restore` и лишь последним шагом переносится на место `data/app.db`, так что сбой по дороге оставляет прежний файл), снова запускает предыдущий образ, удаляет неудачный образ по id и завершается с ошибкой. Последняя строка говорит правду: «ROLLED BACK» — только если предыдущий образ здоров и база восстановлена (или не тронута, когда копии не было); иначе «ROLLBACK FAILED». На это время стенд не отвечает — до двух минут ожидания плюс перезапуск. После удачной выкладки удаляется (по id, без `prune`) образ, который был `:previous` до неё. При первой выкладке возвращаться не к чему: нездоровый новый контейнер останавливается (`compose stop app`), чтобы не перезапускаться в общей сети прокси, и скрипт об этом пишет.
 
-Если связь оборвалась посреди шага 8–9, замена могла не завершиться (команда на сервере не продолжает работу отдельно). Тогда на сервере проверяют: `docker compose -p teacher-assistant --project-directory DIR -f DIR/deploy/compose.server.yml ps -a` (контейнер есть и `healthy`?), `docker image ls teacher-assistant-app` (какие образы `latest` и `previous`) и `ls DIR/data/backup`; при сомнении просто запускают выкладку ещё раз.
+Если связь оборвалась посреди шага 8–9, замена могла не завершиться (команда на сервере не продолжает работу отдельно). Тогда на сервере проверяют: `docker compose -p teacher-assistant --project-directory DIR -f DIR/deploy/compose.server.yml ps -a` (контейнер есть и `healthy`?), `docker image ls teacher-assistant-app` (какие образы `latest` и `previous`) и `ls -lab DIR/data/backup`. Выкладку запускают заново, только если `ps -a` показывает ровно один контейнер и он `healthy`; иначе действуют как при «ROLLBACK FAILED» (шаг 7 порядка ниже): повторная выкладка пометила бы `:previous` нездоровый новый образ и сняла бы копию базы в неизвестном состоянии.
 
 ### Зависшая блокировка
 
-Блокировку держит не сам файл `DIR/.rollout.lock`, а процесс на сервере, который его открыл (оболочка с `cat` из ssh-сессии выкладки). Обычно она снимается сама: при выходе скрипта, по сигналу или при обрыве связи (ssh проверяет связь каждые 15 секунд и сдаётся через минуту). Если выкладка всё же сообщает, что блокировка занята, а другой выкладки нет:
+Блокировку держит не сам файл `DIR/.rollout.lock`, а процесс на сервере, который его открыл (оболочка с `cat` из ssh-сессии выкладки). Обычно она снимается сама: при выходе скрипта или по сигналу. При обрыве связи локальный ssh замечает его за минуту (проверка каждые 15 секунд), но сервер узнаёт об этом только по своим проверкам соединения (`ClientAliveInterval` sshd или keepalive TCP) — до тех пор процесс на сервере жив и блокировка остаётся занятой, иногда надолго. Если выкладка сообщает, что блокировка занята, а другой выкладки нет:
 
 ```bash
 fuser -v DIR/.rollout.lock          # кто держит (или: lsof DIR/.rollout.lock)
@@ -54,6 +54,96 @@ kill PID                            # блокировка освобождае�
 ```
 
 Файл `DIR/.rollout.lock` удалять не нужно: удаление занятого файла не снимает блокировку, а дало бы двум выкладкам разные файлы.
+
+## Выкладка на нынешний стенд: порядок для оператора
+
+Каталог нынешнего стенда появился раньше метки, а контейнер `teacher-assistant-app-1` собран прежней версией скрипта. Перед первой выкладкой этой версией — по шагам; `HOST` — адрес сервера.
+
+1. Только посмотреть. Каталоги `app`, `deploy`, `web/dist` синхронизируются с `--delete`: всё, что в них сделано руками, пропадёт.
+
+   ```bash
+   ssh root@HOST 'ls -lab /opt/teacher-assistant /opt/teacher-assistant/data /opt/teacher-assistant/data/backup'   # -b: имена из data/ печатаются экранированными
+   ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a'
+   ssh root@HOST 'docker image ls teacher-assistant-app; docker ps --format "{{.Names}}  {{.Status}}"'
+   ssh root@HOST 'df -h / /var/lib/docker; free -m'
+   ssh root@HOST 'stat -c "%F %U:%G %a %n" /opt/teacher-assistant/data/app.db'      # ожидается: regular file 10001:10001
+   npm --prefix web ci && npm --prefix web run build
+   for d in app deploy web/dist; do rsync -n -ai --delete --exclude '.env*' --exclude __pycache__ --exclude .DS_Store "$d/" "root@HOST:/opt/teacher-assistant/$d/"; done | grep '^\*deleting'   # что будет удалено; пусто или только старые файлы релиза
+   ```
+
+   Вывод `docker ps` сохраните: по нему в шаге 6 сверяют, что другие сайты не перезапускались.
+
+2. Образ работающего контейнера должен совпадать с `teacher-assistant-app:latest`. Откат от этого не зависит (`:previous` скрипт берёт из id образа контейнера), но расхождение значит, что `:latest` уже пересобран или перемечен руками мимо скрипта, — тогда сначала выясняют, что это за образ и что сейчас работает:
+
+   ```bash
+   ssh root@HOST 'docker inspect --format "{{.Image}}" teacher-assistant-app-1; docker image inspect --format "{{.Id}}" teacher-assistant-app:latest'   # две одинаковые строки
+   ```
+
+3. Своя копия базы вне `DIR` (онлайн-копия SQLite через `docker exec`):
+
+   ```bash
+   ssh root@HOST bash -s <<'EOF'
+   set -eu
+   mkdir -p -m 700 /root/ta-backup
+   docker exec teacher-assistant-app-1 python -c 'import sqlite3; d = sqlite3.connect("/app/data/manual-copy.db"); sqlite3.connect("/app/data/app.db").backup(d); d.close()'
+   f=/opt/teacher-assistant/data/manual-copy.db
+   [ -f "$f" ] && [ ! -L "$f" ] || { echo "manual-copy.db is not a regular file" >&2; exit 1; }
+   mv -- "$f" "/root/ta-backup/app-$(date -u +%Y%m%dT%H%M%SZ).db"
+   ls -l /root/ta-backup
+   EOF
+   ```
+
+4. Метка, один раз:
+
+   ```bash
+   ssh root@HOST touch /opt/teacher-assistant/.teacher-assistant
+   ```
+
+5. Сначала показать шаги, затем выложить в тихое время (стенд может не отвечать до двух минут, если что-то пойдёт не так):
+
+   ```bash
+   deploy/rollout.sh --dry-run root@HOST
+   deploy/rollout.sh root@HOST
+   ```
+
+   Ожидаемые строки: `rolling out commit <hash>`, `settings file exists, left unchanged: /opt/teacher-assistant/.env`, `database copied to /opt/teacher-assistant/data/backup/<время>/app.db`, `the new container is healthy`, в конце `==> Done: …`. `--public-url` не нужен: `.env` уже есть.
+
+6. Проверить:
+
+   ```bash
+   ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a'   # один контейнер, healthy
+   ssh root@HOST 'docker image ls teacher-assistant-app'                         # latest — новый, previous — тот, что был в шаге 2
+   ssh root@HOST 'ls -lab /opt/teacher-assistant/data/backup'                     # новая копия с меткой этой выкладки
+   ssh root@HOST 'docker ps --format "{{.Names}}  {{.Status}}"'                  # у других сайтов время работы не сбросилось
+   ```
+
+   Если выкладка меняет основы слов для поиска или демо-данные, сбросьте демо-набор на экране «Стенд».
+
+7. Если вывод кончается строкой «ROLLBACK FAILED»: выкладку НЕ запускать заново — следующая выкладка пометит `:previous` уже другой образ и снимет копию с базы в неизвестном состоянии. Сначала посмотреть:
+
+   ```bash
+   ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a; docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml logs --no-color --tail 100 app'
+   ssh root@HOST 'docker image ls teacher-assistant-app; ls -lab /opt/teacher-assistant/data /opt/teacher-assistant/data/backup'
+   ```
+
+   Копии базы: снятая этой выкладкой — `data/backup/<время>/app.db` (путь есть в выводе скрипта), своя — в `/root/ta-backup/`. Строка «ROLLBACK FAILED» говорит, что именно не вышло (контейнер не остановился, база не восстановлена или прежний образ не стал здоровым). Вернуть стенд руками — остановить контейнер, положить копию так же, как скрипт (через временный файл), вернуть прежний образ и запустить:
+
+   ```bash
+   ssh root@HOST bash -s <<'EOF'
+   set -eu
+   D=/opt/teacher-assistant
+   C="docker compose -p teacher-assistant --project-directory $D -f $D/deploy/compose.server.yml"
+   SRC=$D/data/backup/ВРЕМЯ/app.db                  # или /root/ta-backup/app-….db
+   [ -f "$SRC" ] && [ ! -L "$SRC" ] && [ ! -L "$D/data/app.db" ] || { echo "bad SRC or app.db" >&2; exit 1; }
+   $C stop app
+   rm -f -- "$D/data/app.db.restore"
+   install -m 644 -o 10001 -g 10001 "$SRC" "$D/data/app.db.restore"
+   rm -f -- "$D/data/app.db-wal" "$D/data/app.db-shm"
+   mv -f -- "$D/data/app.db.restore" "$D/data/app.db"
+   docker image tag teacher-assistant-app:previous teacher-assistant-app:latest
+   $C up -d --no-build --wait --wait-timeout 120 app
+   EOF
+   ```
 
 База SQLite лежит в `/opt/teacher-assistant/data` и переживает любую выкладку. Контейнер ограничен 512 МБ памяти (использует около 80 МБ).
 
@@ -80,7 +170,7 @@ kill PID                            # блокировка освобождае�
 
   или перезапуском контейнера прокси — это несколько секунд простоя для всех сайтов на нём.
 
-- Код доступа владелец смотрит сам:
+- Код доступа владелец смотрит сам. Команда печатает код в терминал: не запускайте её в общем терминале, при демонстрации экрана или в записываемой сессии.
 
   ```bash
   ssh root@HOST 'grep DEMO_ACCESS_CODE /opt/teacher-assistant/.env'
