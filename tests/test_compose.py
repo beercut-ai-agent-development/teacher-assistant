@@ -22,6 +22,7 @@ from app.agent.compose import (
     answer,
     cited_numbers,
     lesson_plan_fields,
+    renumber_citations,
     revision,
     slides_points,
     small_talk,
@@ -374,6 +375,16 @@ def test_truncated_text_reply_is_a_failure():
 def test_cited_numbers():
     assert cited_numbers("Сдать CSV [2]. Критерии [1][2], см. [7] и [0].", 3) == [2, 1]
     assert cited_numbers("Без ссылок.", 3) == []
+
+
+def test_renumber_citations():
+    text = "Шкала [3][1]. Формат [03], см. [7] и [0][9]. Снова [1].\n[3] Строка."
+    cited = cited_numbers(text, 3)
+    assert cited == [3, 1]
+    assert renumber_citations(text, cited) == (
+        "Шкала [1][2]. Формат [1], см. и. Снова [2].\n[1] Строка."
+    )
+    assert renumber_citations("Без ссылок [5].", []) == "Без ссылок."
 
 
 def test_ungrounded_dates():

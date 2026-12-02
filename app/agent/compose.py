@@ -121,6 +121,8 @@ SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
 _HISTORY_LIMIT = 6
 _HISTORY_CHARS = 500
 _CITATION = re.compile(r"\[(\d+)\]")
+# A run of adjacent citations, «[2]» or «[2][3]», with the spaces before it.
+_CITATION_RUN = re.compile(rf"([ \t]*)((?:{_CITATION.pattern})+)")
 # A list mark the model put before a point: «- », «• », «1. », «1) ».
 _LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
@@ -370,6 +372,21 @@ def cited_numbers(text: str, count: int) -> list[int]:
     """Section numbers cited as [n], in order of first appearance, within 1..count."""
     numbers = (int(match) for match in _CITATION.findall(text))
     return list(dict.fromkeys(n for n in numbers if 1 <= n <= count))
+
+
+def renumber_citations(text: str, cited: Sequence[int]) -> str:
+    """The text with section `cited[k - 1]` cited as [k] wherever the text cites it.
+
+    Any other number cites no section of the reply and is dropped; a run of citations left
+    with none is dropped with the spaces before it.
+    """
+    numbers = {n: k for k, n in enumerate(cited, start=1)}
+
+    def renumbered(run: re.Match[str]) -> str:
+        kept = [numbers[n] for n in map(int, _CITATION.findall(run[2])) if n in numbers]
+        return run[1] + "".join(f"[{k}]" for k in kept) if kept else ""
+
+    return _CITATION_RUN.sub(renumbered, text)
 
 
 def ungrounded_dates(
