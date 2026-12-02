@@ -221,6 +221,32 @@ def test_put_material_answers_503_when_the_lock_outlasts_the_busy_timeout(api, c
     assert not any("locked" in m for m in messages), messages
 
 
+def test_a_busy_error_while_opening_the_connection_answers_503(api, monkeypatch):
+    client, _ = api(db_busy_timeout_ms=SHORT_TIMEOUT_MS)
+    headers = login(client)
+    db_path = client.app.state.settings.db_path
+    holder = connect(db_path)
+    holder.execute("BEGIN IMMEDIATE")
+
+    def busy_connect(path, busy_timeout_ms):
+        conn = connect(path, busy_timeout_ms)
+        try:
+            conn.execute("PRAGMA busy_timeout = 0")
+            conn.execute("BEGIN IMMEDIATE")  # a real SQLITE_BUSY, raised by SQLite itself
+        finally:
+            conn.close()
+        raise AssertionError("the write lock was expected to be held")
+
+    monkeypatch.setattr("app.api.deps.connect", busy_connect)
+    try:
+        response = _put_over_http(client, headers)
+    finally:
+        holder.rollback()
+        holder.close()
+    assert response.status_code == 503, response.text
+    assert response.json()["error"]["code"] == "database_busy"
+
+
 def _assert_logged_as_unhandled_operational_error(caplog):
     messages = [record.getMessage() for record in caplog.records]
     assert any(m.startswith("unhandled OperationalError request_id=") for m in messages), messages
@@ -395,8 +421,38 @@ def test_another_connection_can_write_during_every_model_call_of_the_full_cycle(
 # --- what the stores rely on stays: atomic alone, nested inside a caller's transaction ------
 
 
-def test_a_failed_upsert_changes_nothing_and_leaves_no_transaction(conn, clock, monkeypatch):
-    before = _markdown(conn)
+def _materials_state(conn):
+    """The document, its sections and its search-index rows, as stored."""
+    sections = conn.execute(
+        "SELECT anchor, position, title, text FROM sections"
+        " WHERE course_id = 'db' AND document_slug = 'metodichka' ORDER BY anchor"
+    ).fetchall()
+    index = conn.execute(
+        "SELECT anchor, title_stems, body_stems FROM sections_fts"
+        " WHERE anchor LIKE 'db/metodichka#%' ORDER BY anchor"
+    ).fetchall()
+    return _markdown(conn), [tuple(r) for r in sections], [tuple(r) for r in index]
+
+
+class _BrokenClock:
+    def now(self):
+        raise RuntimeError("clock failed")
+
+
+def test_a_failure_inside_the_upsert_transaction_rolls_everything_back(conn):
+    before = _materials_state(conn)
+    assert before[1] and before[2]  # the document has sections and index rows to lose
+    # `now()` is called after the deletes of sections and index rows have run.
+    with pytest.raises(RuntimeError, match="clock failed"):
+        _put(conn, _BrokenClock())
+    assert not conn.in_transaction
+    assert _materials_state(conn) == before
+
+
+def test_a_failure_before_the_upsert_transaction_changes_and_opens_nothing(
+    conn, clock, monkeypatch
+):
+    before = _materials_state(conn)
 
     def fail(_text):
         raise RuntimeError("stemmer failed")
@@ -405,7 +461,7 @@ def test_a_failed_upsert_changes_nothing_and_leaves_no_transaction(conn, clock, 
     with pytest.raises(RuntimeError):
         _put(conn, clock)
     assert not conn.in_transaction
-    assert _markdown(conn) == before
+    assert _materials_state(conn) == before
 
 
 def test_a_nested_write_is_undone_alone_and_the_caller_commits(conn, clock):
