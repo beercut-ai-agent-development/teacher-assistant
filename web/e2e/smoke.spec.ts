@@ -286,6 +286,8 @@ test('сфера вращается в новом разговоре и учит
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(orb.locator('canvas')).toHaveCount(0)
   await expect(orb).not.toHaveAttribute('data-live')
+  // The switch replays the greeting's entrance as the short reduced-motion fade; then nothing moves.
+  await welcome.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)))
   const still = await orb.screenshot()
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   expect(still.equals(await orb.screenshot())).toBe(true)

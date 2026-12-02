@@ -38,6 +38,7 @@
   --reload-marker: light-dark(#d3f1e6, #1d4740);
   --reload-on-marker: light-dark(#13463d, #c2f5e6);
   --reload-rail: light-dark(#8adfc9, #3fa58e);
+  --reload-on-rail: light-dark(#161b1c, #0b0f10);
   --reload-done: light-dark(#1b7f63, #5fd3b0);
 
   /* The assistant's mark: the orb at rest (a CSS disc where no WebGL runs) */
@@ -326,7 +327,7 @@
 
 .reload-citation:hover {
   background: var(--reload-rail);
-  color: var(--reload-ink);
+  color: var(--reload-on-rail);
 }
 
 /* The line of the turn: what the server did, as a ledger strip under the text. */
@@ -502,14 +503,12 @@
   }
   .reload-composer-frame, .reload-login-card { animation-delay: .07s; }
   .reload-actions { animation-delay: .14s; }
-  .reload-action-light, .reload-prompt, .reload-nav a, .reload-chat-header button,
+  /* Hover never moves a control: a box that shifts under the pointer can leave it, fall back and
+     shift again (a hover jitter that also kept the smoke test from finding a stable link). Hover
+     changes colour and shadow only; a press scales while the button is held. */
+  .reload-action-light, .reload-prompt, .reload-chat-header button,
   .reload-composer button, .reload-login button, .reload-card {
-    transition: translate .16s ease, scale .16s ease, border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
-  }
-  .reload-action-light:hover, .reload-action-light:focus-within, .reload-prompt:hover,
-  .reload-chat-header button:not(:disabled):hover, .reload-composer button:not(:disabled):hover,
-  .reload-login button:not(:disabled):hover {
-    translate: 0 -.12rem;
+    transition: scale .16s ease, border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
   }
   .reload-action-light:hover, .reload-action-light:focus-within, .reload-prompt:hover {
     box-shadow: 0 .45rem 1.3rem var(--reload-halo);
