@@ -183,7 +183,7 @@ export function SubmissionsPage() {
     <ScreenFrame
       title="Работы"
       description="Работы студентов для проверки по критериям курса"
-      contentWidth={1040}>
+      contentWidth={1200}>
       <VStack gap={8}>
         <UploadForm onCheck={check} />
         <VStack gap={2}>

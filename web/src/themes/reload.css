@@ -457,10 +457,29 @@
 
 /* ---------- Working screens ---------- */
 
+/* The same sheet as the chat: paper inset from the desk, a hairline edge, light on the top edge. */
+.reload-screen-frame {
+  padding: var(--spacing-2);
+}
+
+.reload-screen {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--reload-edge);
+  border-radius: 1.15rem;
+  background: var(--reload-paper);
+  box-shadow: 0 1px 2px var(--reload-shadow);
+}
+
 .reload-screen-header {
   background:
-    radial-gradient(ellipse 45% 140% at 85% 0, var(--reload-mint), transparent) 0 0 / 100% 100% no-repeat,
-    var(--reload-canvas);
+    radial-gradient(ellipse 50% 160% at 82% 0, var(--reload-mint), transparent) 0 0 / 100% 100% no-repeat,
+    radial-gradient(ellipse 40% 140% at 20% 0, var(--reload-sky), transparent) 0 0 / 100% 100% no-repeat,
+    var(--reload-paper);
+}
+
+.reload-shell .reload-screen .astryx-table tbody tr:hover {
+  background: var(--reload-tint);
 }
 
 .reload-shell .astryx-table thead th {
@@ -527,4 +546,5 @@
   .reload-greeting { margin-bottom: var(--spacing-3); }
   .reload-greeting p { max-width: 19rem; }
   .reload-turn { padding: var(--spacing-2) var(--spacing-3); }
+  .reload-screen-frame { padding: var(--spacing-1); }
 }
