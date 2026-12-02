@@ -68,7 +68,7 @@ kill PID                            # блокировка освобождае�
    ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a'
    ssh root@HOST 'docker image ls teacher-assistant-app; docker ps --format "{{.Names}}  {{.Status}}"'
    ssh root@HOST 'df -h / /var/lib/docker; free -m'
-   ssh root@HOST 'stat -c "%F %U:%G %a %n" /opt/teacher-assistant/data/app.db'      # ожидается: regular file 10001:10001
+   ssh root@HOST 'stat -c "%F %u:%g %a %n" /opt/teacher-assistant/data/app.db'      # ожидается: regular file 10001:10001 (номера, не имена: пользователя 10001 на сервере нет)
    ssh root@HOST "docker inspect -f '{{index .Config.Labels \"com.docker.compose.project\"}}' teacher-assistant-app-1"   # ожидается: teacher-assistant
    npm --prefix web ci && npm --prefix web run build
    for d in app deploy web/dist; do rsync -n -ai --delete --exclude '.env*' --exclude __pycache__ --exclude .DS_Store "$d/" "root@HOST:/opt/teacher-assistant/$d/"; done | grep '^\*deleting'   # что будет удалено; пусто или только старые файлы релиза
