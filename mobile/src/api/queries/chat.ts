@@ -17,6 +17,8 @@ export const chatKeys = {
   messages: (id: string) => ['chat', 'messages', id] as const,
   /** Replies of this session, kept whole (the stored history has their text only). */
   live: (id: string) => ['chat', 'live', id] as const,
+  /** Every conversation's `live`. */
+  lives: ['chat', 'live'] as const,
   source: (anchor: string) => ['sources', anchor] as const,
   send: ['chat', 'send'] as const,
 }

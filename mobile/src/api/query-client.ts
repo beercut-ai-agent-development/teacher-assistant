@@ -5,9 +5,10 @@ import * as Network from 'expo-network'
 import { AppState, Platform, type AppStateStatus } from 'react-native'
 
 import { ApiError } from './errors'
+import { chatKeys } from './queries/chat'
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
         // An answer the server explained with a code (503 source_unavailable included) is shown
@@ -17,6 +18,12 @@ export function createQueryClient(): QueryClient {
       mutations: { retry: false },
     },
   })
+  // The replies of this session exist only here: a turn writes them, nothing can read them again
+  // (the stored history has their text only). A reply that lands after the teacher left its
+  // conversation has no observer, so the default 5 minutes would drop its cards; they are kept
+  // until sign-out removes them.
+  queryClient.setQueryDefaults(chatKeys.lives, { gcTime: Infinity, staleTime: Infinity })
+  return queryClient
 }
 
 let wired = false
