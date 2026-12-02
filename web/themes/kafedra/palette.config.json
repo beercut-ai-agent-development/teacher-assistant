@@ -1,0 +1,109 @@
+{
+  "recipe": "astryx-oklch-v2",
+  "modeStrategy": "light-and-dark",
+  "families": [
+    {
+      "id": "accent",
+      "name": "Accent",
+      "seed": "#2a3fc0",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 35,
+          "color": "#2a3fc0",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "neutral",
+      "name": "Neutral",
+      "seed": "#586079",
+      "kind": "neutral",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 40,
+          "color": "#586079",
+          "policy": "exact"
+        },
+        {
+          "mode": "dark",
+          "stop": 40,
+          "color": "#586079",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "success",
+      "name": "Success",
+      "seed": "#1b8457",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 45,
+          "color": "#1b8457",
+          "policy": "exact"
+        },
+        {
+          "mode": "dark",
+          "stop": 45,
+          "color": "#1b8457",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "warning",
+      "name": "Warning",
+      "seed": "#ffe14d",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 85,
+          "color": "#ffe14d",
+          "policy": "exact"
+        },
+        {
+          "mode": "dark",
+          "stop": 85,
+          "color": "#ffe14d",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "danger",
+      "name": "Danger",
+      "seed": "#cc2f45",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 50,
+          "color": "#cc2f45",
+          "policy": "exact"
+        },
+        {
+          "mode": "dark",
+          "stop": 50,
+          "color": "#cc2f45",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "info",
+      "name": "Info",
+      "seed": "#2a3fc0",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 35,
+          "color": "#2a3fc0",
+          "policy": "exact"
+        }
+      ]
+    }
+  ]
+}

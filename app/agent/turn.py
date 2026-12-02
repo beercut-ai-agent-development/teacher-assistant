@@ -142,6 +142,7 @@ class TurnRunner:
         started: float,
         presentation_template: TemplateName = "sage",
         submission_id: str | None = None,
+        course_id: str | None = None,
     ) -> str | None:
         """Fill `reply` and return the id of the preview the turn prepared, if any.
 
@@ -161,7 +162,7 @@ class TurnRunner:
             submission_id,
         )
         try:
-            turn.execute(text)
+            turn.execute(text, course_id=course_id)
         except _TimeLimit:
             reply.status = "time_limit"
             reply.sources = []
@@ -219,7 +220,7 @@ class Turn:
 
     # --- 4.1 the plan -------------------------------------------------------------------------
 
-    def execute(self, text: str) -> None:
+    def execute(self, text: str, *, course_id: str | None = None) -> None:
         state = self.deps.conversations.get_state(self.cid)
         pending = state.get("pending_plan")
         if self.submission_id is not None:
@@ -247,6 +248,9 @@ class Turn:
         if not resumed:
             # After the deadline rule: an echoed deadline it drops does not clear `make`.
             plan = self._only_what_was_asked(plan, text)
+        chosen_course = self.course_by_id(course_id) if course_id is not None else None
+        if chosen_course is not None:
+            plan = plan.model_copy(update={"course": chosen_course["title"]})
         self.plan = plan
         self.ctx = ToolContext(
             deps=self.deps,

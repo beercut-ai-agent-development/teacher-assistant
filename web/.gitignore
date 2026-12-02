@@ -1,0 +1,21 @@
+node_modules
+dist
+dist-ssr
+.tmp
+*.local
+*.log
+
+# Playwright
+test-results
+playwright-report
+blob-report
+playwright/.cache
+
+# Theme editor pictures and pages (rebuilt by `astryx experimental theme editor show`)
+themes/*/*.png
+themes/*/*.html
+
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
