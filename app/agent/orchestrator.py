@@ -86,6 +86,7 @@ class Agent:
         request_id: str,
         presentation_template: TemplateName = "sage",
         submission_id: str | None = None,
+        course_id: str | None = None,
     ) -> AgentReply:
         """One turn; `submission_id` attaches a work to review.
 
@@ -140,6 +141,7 @@ class Agent:
                 started=started,
                 presentation_template=presentation_template,
                 submission_id=submission_id,
+                course_id=course_id,
             )
             llm_calls = runner.llm_calls
             self._finish_turn(deps, teacher_id, reply, new_preview_id)

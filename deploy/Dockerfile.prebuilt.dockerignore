@@ -1,0 +1,7 @@
+# Build context of deploy/Dockerfile.prebuilt on the stand: never the settings or the database.
+.env
+.env.*
+data
+**/__pycache__
+.git
+web/node_modules
