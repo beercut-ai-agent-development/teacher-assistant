@@ -248,9 +248,10 @@ class Turn:
         if not resumed:
             # After the deadline rule: an echoed deadline it drops does not clear `make`.
             plan = self._only_what_was_asked(plan, text)
-        chosen_course = self.course_by_id(course_id) if course_id is not None else None
-        if chosen_course is not None:
-            plan = plan.model_copy(update={"course": chosen_course["title"]})
+        chosen = self._selected_course(plan, course_id, resumed=resumed)
+        if chosen is not None:
+            plan = plan.model_copy(update={"course": chosen["title"]})
+            self.parts.insert(0, render.course_selected(chosen["title"]))
         self.plan = plan
         self.ctx = ToolContext(
             deps=self.deps,
@@ -344,6 +345,26 @@ class Turn:
         return bool(
             plan.make or plan.edit or plan.deadline or plan.publish or plan.schedule != "none"
         )
+
+    def _selected_course(
+        self, plan: TurnPlan, course_id: str | None, *, resumed: bool
+    ) -> dict[str, str] | None:
+        """The course chosen in the client, if it answers «какой курс?» for this turn.
+
+        The teacher's words win: a course named in the message or in the answer to a
+        clarification, or a group of another course, keeps the selection out. A turn that needs
+        no course (an edit of the current draft, small talk) does not take it either.
+        """
+        chosen = None if course_id is None or resumed else self.course_by_id(course_id)
+        if chosen is None or plan.course:
+            return None
+        editing = not plan.make and (plan.edit or plan.deadline or plan.publish)
+        if editing or not (plan.make or plan.schedule != "none" or plan.search):
+            return None
+        groups = self.groups[chosen["id"]]
+        if plan.group and plan.group.casefold() not in (g.casefold() for g in groups):
+            return None
+        return chosen
 
     def _resumed(self, pending: dict[str, Any], text: str) -> TurnPlan | None:
         if "conflict" in pending:
