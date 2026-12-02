@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -135,7 +136,8 @@ esac
 
 
 def _docker_calls(tmp_path: Path) -> list[str]:
-    return (tmp_path / "docker.log").read_text().splitlines()
+    log = tmp_path / "docker.log"
+    return log.read_text().splitlines() if log.exists() else []
 
 
 def _release(tmp_path: Path, srv: Path, **stub):
@@ -176,8 +178,8 @@ def test_unhealthy_release_restores_the_previous_image_and_database(tmp_path, li
     assert len(ups) == 2
     assert all("--wait" in c and "--no-build" in c and "-p teacher-assistant" in c for c in ups)
     order = [
-        _first(calls, lambda c: c == tags[0]),
         _first(calls, lambda c: c.endswith(" build app")),
+        _first(calls, lambda c: c == tags[0]),
         _first(calls, lambda c: c.startswith("run --rm --network none")),
         _first(calls, lambda c: " up " in c),
         _first(calls, lambda c: c.endswith(" stop app")),
@@ -186,6 +188,14 @@ def test_unhealthy_release_restores_the_previous_image_and_database(tmp_path, li
     assert order == sorted(order)
     copy = calls[order[2]]
     assert "sha256:old" in copy and f"-v {live}/data:/app/data" in copy
+    for flag in (
+        "--network none",
+        "--memory 256m",
+        "--pids-limit 64",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+    ):
+        assert flag in copy
     assert (live / "data" / "app.db").read_text() == "backup\n"
     assert not (live / "data" / "app.db-wal").exists()
     # The failed new image is removed by its id, the superseded :previous is kept.
@@ -197,7 +207,7 @@ def test_failed_build_leaves_the_stand_alone(tmp_path, live):
     assert r.returncode == 1
     assert "the stand is unchanged" in r.stderr
     calls = _docker_calls(tmp_path)
-    assert not [c for c in calls if " up " in c or c.startswith(("run", "rmi"))]
+    assert not [c for c in calls if " up " in c or c.startswith(("run", "rmi", "image tag"))]
 
 
 def test_healthy_release_keeps_three_copies_and_removes_the_superseded_image(tmp_path, live):
@@ -223,9 +233,13 @@ def test_first_rollout_that_fails_its_health_check_has_nothing_to_restore(tmp_pa
     assert r.returncode == 1
     assert "no database file yet" in r.stdout
     assert "first rollout" in r.stderr
+    assert "the new container was stopped" in r.stderr
     calls = _docker_calls(tmp_path)
-    assert not [c for c in calls if c.startswith(("image tag", "run", "rmi")) or "stop" in c]
+    assert not [c for c in calls if c.startswith(("image tag", "run", "rmi"))]
     assert len([c for c in calls if " up " in c]) == 1
+    stops = [c for c in calls if "stop" in c]
+    assert len(stops) == 1 and stops[0].endswith(" stop app")
+    assert _first(calls, lambda c: " up " in c) < _first(calls, lambda c: c.endswith(" stop app"))
 
 
 @pytest.mark.parametrize("state", ["stopped", "restarting"])
@@ -336,8 +350,17 @@ def test_prune_removes_only_true_stamps_and_never_follows_names(tmp_path):
     ]
 
 
-def _function(name: str, *args: str):
-    return _bash(AS_ME + f'{name} "$@"', *args)
+def _function(name: str, *args: str, env: dict[str, str] | None = None):
+    return _bash(AS_ME + f'{name} "$@"', *args, env=env)
+
+
+def _no_docker(tmp_path: Path) -> dict[str, str]:
+    """A PATH on which docker and ssh only fail: a test never reaches the real ones."""
+    bin_dir = tmp_path / "nodocker"
+    bin_dir.mkdir()
+    for name in ("docker", "ssh"):
+        _tool(bin_dir, name, f'echo "{name} $*" >> "{tmp_path / "docker.log"}"; exit 1\n')
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
 def test_restore_over_a_planted_link_is_refused(tmp_path):
@@ -383,7 +406,9 @@ def test_a_linked_database_is_never_copied(tmp_path):
     target = tmp_path / "target"
     target.write_text("x")
     (srv / "data" / "app.db").symlink_to(target)
-    r = _function("backup_database", str(srv), "20261101T000000Z", "sha256:img")
+    r = _function(
+        "backup_database", str(srv), "20261101T000000Z", "sha256:img", env=_no_docker(tmp_path)
+    )
     assert r.returncode == 1 and "not a regular file" in r.stderr
     assert "+ docker" not in r.stdout
 
@@ -557,3 +582,329 @@ def test_prune_stays_inside_the_open_backup_directory_after_a_rename(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (backup_dir / "20261101T000000Z").is_dir()
     assert not (srv / "data" / "moved" / "20261101T000000Z").exists()
+
+
+# ---- The safety review's hostile cases: the container's uid controls every name under data/ ----
+
+
+def test_a_backup_directory_swapped_for_a_link_is_never_chmodded(tmp_path, live):
+    # R1: the container replaces data/backup with a link in the moment after the checks.
+    canary = tmp_path / "canary"
+    canary.mkdir()
+    canary.chmod(0o755)
+    before = canary.stat()
+    env = _stub_path(tmp_path, live, up_results=[0])
+    r = _bash(
+        AS_ME
+        + """
+        run() {
+            [ -e "$STAND/data/backup" ] || [ -L "$STAND/data/backup" ] ||
+                ln -s "$CANARY" "$STAND/data/backup"
+            printf '+'; printf ' %q' "$@"; printf '\\n'
+            "$@"
+        }
+        STAND=$1 CANARY=$2
+        backup_database "$STAND" 20261101T000000Z sha256:img
+        """,
+        str(live),
+        str(canary),
+        env=env,
+    )
+    after = canary.stat()
+    assert stat.S_IMODE(after.st_mode) == stat.S_IMODE(before.st_mode) == 0o755
+    assert r.returncode == 1
+    assert (after.st_uid, after.st_gid) == (before.st_uid, before.st_gid)
+    assert not [c for c in _docker_calls(tmp_path) if c.startswith("run")]
+
+
+def test_planted_future_stamps_never_cost_the_new_copy(tmp_path, live):
+    # R2: stamps sort by name; future-dated ones made the new copy the «oldest».
+    for year in (2997, 2998, 2999):
+        planted = live / "data" / "backup" / f"{year}0101T000000Z"
+        planted.mkdir(parents=True)
+        (planted / "app.db").write_text("planted")
+    r = _release(tmp_path, live, up_results=[1, 0])
+    assert r.returncode == 1
+    assert "ROLLED BACK" in r.stderr and "restored from" in r.stderr, r.stderr
+    assert (live / "data" / "app.db").read_text() == "backup\n"
+    copies = sorted(p.name for p in (live / "data" / "backup").iterdir())
+    assert len(copies) == 3 and copies[1:] == ["29980101T000000Z", "29990101T000000Z"]
+    assert (live / "data" / "backup" / copies[0] / "app.db").read_text() == "backup\n"
+
+
+def test_a_copy_gone_after_the_prune_stops_the_release_before_the_swap(tmp_path, live):
+    env = _stub_path(tmp_path, live, up_results=[0])
+    r = _bash(
+        AS_ME
+        + """
+        prune_backups() { rm -rf -- "$1"/data/backup/*; }
+        remote release "$1" proxy-net
+        """,
+        str(live),
+        env=env,
+    )
+    assert r.returncode == 1
+    assert "nothing was swapped" in r.stderr
+    assert not [c for c in _docker_calls(tmp_path) if " up " in c]
+
+
+def test_a_restore_that_cannot_clear_the_wal_keeps_the_live_database(tmp_path):
+    # R3: a directory named app.db-wal made the restore fail after app.db was removed.
+    srv = _stand(tmp_path)
+    (srv / "data" / "app.db-wal").unlink()
+    (srv / "data" / "app.db-wal").mkdir()
+    copy = srv / "data" / "backup" / "20261101T000000Z"
+    copy.mkdir(parents=True)
+    (copy / "app.db").write_text("copy")
+    r = _function("restore_database", str(srv), "20261101T000000Z")
+    assert r.returncode != 0
+    assert (srv / "data" / "app.db").read_text() == "migrated by the new image"
+
+
+# ---- The stand's directory is checked, read-only, before anything is built ----
+
+
+def _main_env(tmp_path: Path, git_status: str = "") -> dict[str, str]:
+    """ssh runs the payload here; npm, rsync and git only record (git: a fixed state)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    _tool(bin_dir, "ssh", f'echo "ssh $*" >> "{log}"\n' + SSH_STUB)
+    for name in ("npm", "rsync", "docker"):
+        _tool(bin_dir, name, f'echo "{name} $*" >> "{log}"; exit 1\n')
+    (tmp_path / "git-status").write_text(git_status)
+    _tool(
+        bin_dir,
+        "git",
+        f"""case "$1" in
+  rev-parse) echo 0123456789abcdef0123456789abcdef01234567 ;;
+  status) cat "{tmp_path / "git-status"}" ;;
+  *) exit 1 ;;
+esac
+""",
+    )
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+def _main(env: dict[str, str], *args: str):
+    return subprocess.run([str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=30)
+
+
+def _calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "calls.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_an_unmarked_stand_is_refused_before_the_build_with_the_command_to_run(tmp_path):
+    srv = tmp_path / "srv"
+    (srv / "data").mkdir(parents=True)
+    (srv / "data" / "app.db").write_text("live")
+    r = _main(_main_env(tmp_path), "root@stand", str(srv))
+    assert r.returncode != 0
+    assert f"ssh root@stand touch {srv}/.teacher-assistant" in r.stderr
+    calls = _calls(tmp_path)
+    assert calls and all(c.startswith("ssh ") for c in calls), "no npm, rsync or docker"
+    assert sorted(p.name for p in srv.iterdir()) == ["data"]
+
+
+def test_a_directory_as_the_marker_is_refused(tmp_path):
+    srv = tmp_path / "srv"
+    (srv / ".teacher-assistant").mkdir(parents=True)
+    (srv / "index.php").write_text("someone else's site")
+    r = _prepare(tmp_path, srv)
+    assert r.returncode == 1 and "refusing" in r.stderr
+    assert "touch" not in r.stdout
+    assert sorted(p.name for p in srv.iterdir()) == [".teacher-assistant", "index.php"]
+    assert not [c for c in _docker_calls(tmp_path) if not c.startswith("network inspect")]
+
+
+@pytest.mark.parametrize("kind", ["symlink", "file"])
+def test_prepare_refuses_a_dir_that_is_not_a_real_directory(tmp_path, kind):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / ".teacher-assistant").write_text("")
+    srv = tmp_path / "srv"
+    if kind == "symlink":
+        srv.symlink_to(real, target_is_directory=True)
+    else:
+        srv.write_text("a file")
+    r = _prepare(tmp_path, srv)
+    assert r.returncode == 1 and "not a directory" in r.stderr
+    assert sorted(p.name for p in real.iterdir()) == [".teacher-assistant"]
+    assert "+ mkdir" not in r.stdout and "+ chown" not in r.stdout
+
+
+# ---- What is rolled out: the commit, and never an uncommitted tree by accident ----
+
+
+def test_a_dirty_tree_is_refused_without_allow_dirty(tmp_path):
+    srv = tmp_path / "srv"
+    r = _main(_main_env(tmp_path, " M app/main.py\n"), "root@stand", str(srv))
+    assert r.returncode != 0
+    assert "app/main.py" in r.stdout + r.stderr and "--allow-dirty" in r.stderr
+    assert not _calls(tmp_path), "refused before anything is contacted"
+
+
+def test_allow_dirty_rolls_the_tree_out_and_names_the_commit(tmp_path):
+    srv = tmp_path / "srv"
+    r = _main(_main_env(tmp_path, " M app/main.py\n"), "--allow-dirty", "root@stand", str(srv))
+    # The stub npm fails the build: far enough to see the check passed.
+    assert "rolling out commit 0123456789abcdef0123456789abcdef01234567" in r.stdout
+    assert any(c.startswith("npm ") for c in _calls(tmp_path))
+    assert not srv.exists(), "the read-only check creates nothing"
+
+
+def test_dry_run_works_on_a_dirty_tree(tmp_path):
+    r = _main(_main_env(tmp_path, " M deploy/rollout.sh\n"), "--dry-run", "root@example.invalid")
+    assert r.returncode == 0, r.stderr
+    assert "deploy/rollout.sh" in r.stdout and "rolling out commit" in r.stdout
+    assert not _calls(tmp_path)
+
+
+# ---- More hostile names under data/ (written by the container's uid) ----
+
+
+def test_prune_leaves_dash_and_newline_names_alone(tmp_path):
+    srv = tmp_path / "srv"
+    backups = srv / "data" / "backup"
+    for day in range(1, 6):
+        (backups / f"202611{day:02d}T000000Z").mkdir(parents=True)
+    hostile = ["-rf", "-rf --no-preserve-root", "20261101T000000Z\n", "a\nb", "\n20261101T000000Z"]
+    for name in hostile:
+        (backups / name).mkdir()
+    canary = tmp_path / "canary"
+    canary.mkdir()
+    r = _function("prune_backups", str(srv))
+    assert r.returncode == 0, r.stderr
+    left = {p.name for p in backups.iterdir()}
+    assert set(hostile) <= left
+    assert left - set(hostile) == {f"202611{day:02d}T000000Z" for day in (3, 4, 5)}
+    assert [line for line in r.stdout.splitlines() if line.startswith("+ ")] == [
+        "+ rm -rf -- ./20261101T000000Z",
+        "+ rm -rf -- ./20261102T000000Z",
+    ]
+    assert canary.is_dir()
+
+
+def _linked_data(tmp_path: Path) -> tuple[Path, Path]:
+    srv, outside = tmp_path / "srv", tmp_path / "outside"
+    srv.mkdir()
+    (outside / "backup").mkdir(parents=True)
+    for day in range(1, 6):
+        (outside / "backup" / f"202611{day:02d}T000000Z").mkdir()
+        (outside / "backup" / f"202611{day:02d}T000000Z" / "app.db").write_text("x")
+    (outside / "app.db").write_text("outside")
+    (srv / "data").symlink_to(outside, target_is_directory=True)
+    return srv, outside
+
+
+def _tree(path: Path) -> list[tuple[str, int]]:
+    return sorted(
+        (str(p.relative_to(path)), stat.S_IMODE(p.lstat().st_mode)) for p in path.rglob("*")
+    )
+
+
+@pytest.mark.parametrize("step", ["prepare", "prune", "backup", "backup-fresh", "restore"])
+def test_data_as_a_link_is_refused_everywhere(tmp_path, step):
+    srv, outside = _linked_data(tmp_path)
+    if step == "backup-fresh":
+        shutil.rmtree(outside / "backup")
+    before = _tree(outside)
+    if step == "prepare":
+        (srv / ".teacher-assistant").write_text("")
+        r = _prepare(tmp_path, srv)
+    elif step == "prune":
+        r = _function("prune_backups", str(srv), env=_no_docker(tmp_path))
+    elif step.startswith("backup"):
+        r = _function(
+            "backup_database", str(srv), "20261201T000000Z", "sha256:img", env=_no_docker(tmp_path)
+        )
+    else:
+        r = _function("restore_database", str(srv), "20261101T000000Z", env=_no_docker(tmp_path))
+    assert r.returncode == 1 and "refusing" in r.stderr
+    assert _tree(outside) == before
+    assert not [
+        line
+        for line in r.stdout.splitlines()
+        if line.startswith("+ ") and "ssh" not in line[:6] and "network inspect" not in line
+    ]
+
+
+@pytest.mark.parametrize("step", ["backup", "restore"])
+def test_a_linked_backup_directory_is_refused(tmp_path, step):
+    srv = _stand(tmp_path)
+    outside = tmp_path / "outside"
+    (outside / "20261101T000000Z").mkdir(parents=True)
+    (outside / "20261101T000000Z" / "app.db").write_text("planted")
+    outside.chmod(0o755)
+    (srv / "data" / "backup").symlink_to(outside, target_is_directory=True)
+    before = _tree(outside)
+    if step == "backup":
+        r = _function(
+            "backup_database", str(srv), "20261201T000000Z", "sha256:img", env=_no_docker(tmp_path)
+        )
+    else:
+        r = _function("restore_database", str(srv), "20261101T000000Z", env=_no_docker(tmp_path))
+    assert r.returncode == 1 and "refusing" in r.stderr
+    assert _tree(outside) == before and stat.S_IMODE(outside.stat().st_mode) == 0o755
+    assert (srv / "data" / "app.db").read_text() == "migrated by the new image"
+    assert "+ " not in r.stdout
+
+
+def test_a_stamp_directory_the_container_made_a_link_is_not_taken_as_the_copy(tmp_path, live):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "app.db").write_text("planted")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # The copy container makes backup/STAMP a link to a directory with an app.db.
+    _tool(
+        bin_dir,
+        "docker",
+        f'for out; do :; done\nln -s "{outside}" "{live}/data${{out#/app/data}}"\n',
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    r = _bash(AS_ME + 'backup_database "$1" 20261201T000000Z sha256:img', str(live), env=env)
+    assert r.returncode == 1 and "database copy missing" in r.stderr
+    assert (outside / "app.db").read_text() == "planted"
+
+
+def test_a_restore_from_a_linked_stamp_directory_is_refused(tmp_path):
+    srv = _stand(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "app.db").write_text("planted")
+    (srv / "data" / "backup").mkdir()
+    (srv / "data" / "backup" / "20261101T000000Z").symlink_to(outside, target_is_directory=True)
+    r = _function("restore_database", str(srv), "20261101T000000Z")
+    assert r.returncode == 1 and "refusing" in r.stderr
+    assert (srv / "data" / "app.db").read_text() == "migrated by the new image"
+    assert (srv / "data" / "app.db-wal").read_text() == "wal"
+
+
+def test_the_settings_file_is_never_read(tmp_path, live):
+    # Mode 000: any read of .env by the script (run as an ordinary user here) fails.
+    (live / ".teacher-assistant").write_text("")
+    (live / "deploy").mkdir()
+    (live / "deploy" / "server.env.example").write_text(TEMPLATE.read_text())
+    env_file = live / ".env"
+    env_file.write_text("DEMO_ACCESS_CODE=never-shown\n")
+    env_file.chmod(0o000)
+    try:
+        env = _stub_path(tmp_path, live, up_results=[0])
+        r = _bash(
+            AS_ME
+            + """
+            remote check_target "$1" && remote prepare_server "$1" proxy-net &&
+                remote create_settings "$1" "" && remote release "$1" proxy-net
+            """,
+            str(live),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "settings file exists, left unchanged" in r.stdout
+        assert "never-shown" not in r.stdout + r.stderr
+        assert stat.S_IMODE(env_file.lstat().st_mode) == 0
+    finally:
+        env_file.chmod(0o600)
+    assert env_file.read_text() == "DEMO_ACCESS_CODE=never-shown\n"
