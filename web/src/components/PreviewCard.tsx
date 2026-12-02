@@ -63,6 +63,8 @@ export interface PreviewCardProps {
   settled?: PreviewOutcome | null
   /** False while the caller is still reading the preview's state: no buttons are offered yet. */
   isActionable?: boolean
+  /** The read of the state failed: the text stays in view, without buttons and without «Проверяю…». */
+  isUnchecked?: boolean
 }
 
 /** What a screen reader hears when the server settled the preview. */
@@ -166,6 +168,7 @@ export function PreviewCard({
   headingLevel = 3,
   settled = null,
   isActionable = true,
+  isUnchecked = false,
 }: PreviewCardProps) {
   const navigate = useNavigate()
   const { appearance } = useThemeMode()
@@ -323,7 +326,7 @@ export function PreviewCard({
             {result}
           </VStack>
         )}
-        {!shown && !isActionable && (
+        {!shown && !isActionable && !isUnchecked && (
           <Text type="supporting" color="secondary" role="status">
             Проверяю, можно ли ещё опубликовать этот предпросмотр…
           </Text>

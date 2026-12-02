@@ -62,11 +62,25 @@ const DESK_DEFAULT = 460
 const DESK_MAX = 760
 const COLUMN_WIDTH = 280
 
+/**
+ * Where the chat is shown now, null while the teacher is elsewhere. Module-wide, not per page: a
+ * teacher who leaves the chat and comes back gets a new page, and the reply sent from the first
+ * one must still find the teacher there.
+ */
+let shownChatPath: string | null = null
+
+/** The course chosen on the landing goes with the conversation it started; nothing else carries over. */
+const startedWithCourse = new Map<string, string>()
+const courseOf = (conversationId: string | null) => (conversationId ? (startedWithCourse.get(conversationId) ?? null) : null)
+
 function unsentMessage(error: Error, fromComposer: boolean): string {
   const reason = error instanceof ApiError ? error.message : 'Запрос не выполнен.'
+  const course = isCourseRefused(error) ? ' Выбор курса сброшен.' : ''
   const next = fromComposer ? 'Текст сообщения вернулся в поле ввода.' : 'Можно выбрать ответ ещё раз.'
-  return `Ответ не получен. ${reason} ${next}`
+  return `Ответ не получен. ${reason}${course} ${next}`
 }
+
+const isCourseRefused = (error: Error) => error instanceof ApiError && error.code === 'course_forbidden'
 
 export function ChatPage() {
   const { id: routeId } = useParams()
@@ -81,19 +95,19 @@ export function ChatPage() {
   const history = useConversationMessages(conversationId)
   const live = useLiveConversation(conversationId)
   const announce = useAnnounce()
-  const [courseId, setCourseId] = useState<string | null>(null)
+  const [courseId, setCourseId] = useState<string | null>(() => courseOf(conversationId))
   const [template, setTemplate] = useState<PresentationTemplate>('sage')
   const [sendError, setSendError] = useState<{ path: string; text: string } | null>(null)
   const inputRef = useRef<ChatComposerInputHandle>(null)
 
-  const chatPath = useRef<string | null>(null)
   const focusComposerNext = useRef(false)
 
   // Where the teacher is now, read by a reply that arrives later (null once they left the chat).
   useEffect(() => {
-    chatPath.current = location.pathname
+    const path = location.pathname
+    shownChatPath = path
     return () => {
-      chatPath.current = null
+      if (shownChatPath === path) shownChatPath = null
     }
   }, [location.pathname])
 
@@ -103,8 +117,9 @@ export function ChatPage() {
       if (message.isFromComposer) restoreUnsent(message.teacherId, message.text, message.submission)
     },
     onReply: (reply, message) => {
+      if (message.conversationId === null && message.courseId) startedWithCourse.set(reply.conversation_id, message.courseId)
       // A new conversation opens only if the teacher is still where they sent the message from.
-      if (message.conversationId === null && chatPath.current === message.fromPath)
+      if (message.conversationId === null && shownChatPath === message.fromPath)
         void navigate(`/c/${encodeURIComponent(reply.conversation_id)}`, { state: { focusComposer: message.isFromComposer } })
     },
     isCurrent: message => signedInTeacherId() === message.teacherId,
@@ -165,6 +180,8 @@ export function ChatPage() {
     shownConversation.current = conversationId
     setDesk(null)
     setIsDeskDirty(false)
+    // The course belongs to a conversation: another one (or a new one) starts from its own.
+    setCourseId(courseOf(conversationId))
   }, [conversationId])
 
   // A work attached from «Работы» («Проверить») arrives in router state; it goes into the
@@ -202,7 +219,8 @@ export function ChatPage() {
       )
     } catch (error) {
       if (conversationId === null) focusComposerNext.current = false
-      if (chatPath.current === path && error instanceof Error && !(error instanceof ApiError && error.status === 401))
+      if (error instanceof Error && isCourseRefused(error)) setCourseId(null)
+      if (shownChatPath === path && error instanceof Error && !(error instanceof ApiError && error.status === 401))
         setSendError({ path, text: unsentMessage(error, isFromComposer) })
     } finally {
       inFlight.current.delete(conversationId)
@@ -348,7 +366,7 @@ export function ChatPage() {
                   data-thinking={isBusy ? '' : undefined}
                   height="100%">
                   <ChatHeader
-                    title={title}
+                    title={isEmpty ? null : title}
                     courses={courses}
                     courseId={courseId}
                     onCourse={setCourseId}
