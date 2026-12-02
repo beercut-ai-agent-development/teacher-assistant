@@ -2,7 +2,6 @@
 // so the first screen of the app follows it without a flash, in light mode and in dark.
 import { palettes } from './tokens'
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const appJson = require('../../app.json') as { expo: { plugins: (string | [string, Record<string, unknown>])[] } }
 
 function splashOptions() {
