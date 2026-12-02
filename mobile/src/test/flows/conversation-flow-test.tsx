@@ -23,7 +23,7 @@ import {
   SUBMISSION_UPLOADED,
 } from '../chat-fixtures'
 import { secureStoreMock } from '../secure-store'
-import { apiError, HEALTH, LOGIN, SIGNED_IN_ROUTES, stubServer } from '../server'
+import { apiError, HEALTH, LOGIN, MODEL_OFFLINE, SIGNED_IN_ROUTES, stubServer } from '../server'
 
 type Routes = Parameters<typeof stubServer>[0]
 
@@ -72,12 +72,31 @@ async function comeBackToTheApp() {
   })
 }
 
-/** Lets an answer already on its way reach the screen (TanStack notifies on a timer; timers are fake here). */
-async function settle() {
-  for (let round = 0; round < 5; round += 1) {
-    await act(async () => {
-      jest.advanceTimersByTime(0)
-    })
+/**
+ * The model's quota in the header, read again with the conversation's messages (on a return to the
+ * app, after a turn): a mark on the screen that those messages' answer is on it too. Each read after
+ * the first waits until `answeredAfter` lets it go, which the test does once the messages were
+ * answered: the quota's answer comes after theirs, and TanStack tells the screen in that order, so
+ * its new number on the screen means the messages' answer is there already.
+ */
+function quotaMark() {
+  let reads = 0
+  let next = held()
+  const remaining = () => 100 - reads
+  return {
+    route: {
+      'GET /api/model/usage': async () => {
+        reads += 1
+        if (reads > 1) await next.promise
+        return { body: { ...MODEL_OFFLINE, configured: true, offline: false, remaining: remaining() } }
+      },
+    },
+    answeredAfter: async () => {
+      const answer = next
+      next = held()
+      await act(async () => answer.release())
+      expect(await screen.findByText(new RegExp(`осталось: ${remaining()}$`))).toBeOnTheScreen()
+    },
   }
 }
 
@@ -525,8 +544,10 @@ describe('after a turn', () => {
     let stored = before
     let reads = 0
     const reply = held()
+    const quota = quotaMark()
     showThread(REPLY_S2_CLARIFY.conversation_id)
     chatServer({
+      ...quota.route,
       [`GET /api/conversations/${REPLY_S2_CLARIFY.conversation_id}/messages`]: () => {
         reads += 1
         return { body: { messages: stored } }
@@ -551,12 +572,12 @@ describe('after a turn', () => {
       focusManager.setFocused(true)
     })
     await waitFor(() => expect(reads).toBeGreaterThan(readsBefore))
-    await settle()
+    await quota.answeredAfter()
     expect(screen.getAllByText(QUESTION)).toHaveLength(1)
     await act(async () => reply.release())
     await waitFor(() => expect(screen.getAllByText('Ответ.')).toHaveLength(1))
     await waitFor(() => expect(reads).toBeGreaterThan(readsBefore + 1))
-    await settle()
+    await quota.answeredAfter()
     expect(screen.getAllByText(QUESTION)).toHaveLength(1)
     expect(screen.getAllByText('Ответ.')).toHaveLength(1)
     focusManager.setFocused(undefined)

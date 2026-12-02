@@ -29,14 +29,8 @@ function held() {
   return { promise, release }
 }
 
-/** Lets whatever is already on its way happen (a navigation, an answer); timers are fake here. */
-async function settle() {
-  for (let round = 0; round < 5; round += 1) {
-    await act(async () => {
-      jest.advanceTimersByTime(0)
-    })
-  }
-}
+/** «Сохранить» is busy while the screen shows the save in flight. */
+const saveButton = () => screen.getAllByRole('button', { name: 'Сохранить' })[0]
 
 type Answer = () => { status?: number; body: unknown }
 const busy: Answer = () => apiError(503, 'database_busy', BUSY) as { status: number; body: unknown }
@@ -84,9 +78,10 @@ describe('the draft editor: «Сохранить», then «Назад» at once'
     await user.press(await screen.findByRole('button', { name: 'Изменить' }))
     await user.type(screen.getByLabelText('Заголовок'), ' — к среде')
     await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+    await waitFor(() => expect(saveButton()).toBeBusy())
     await user.press(screen.getByRole('button', { name: 'Назад' }))
-    await settle()
-    // The step back waits for the save in flight, and nothing asks about leaving.
+    // The step back waits for the save in flight, and nothing asks about leaving. The press is over
+    // when `press` returns: the navigation handles it at once, so a step back not held is gone by now.
     expect(screen.getByTestId('draft-editor')).toBeOnTheScreen()
     expect(screen.queryByText(/Уйти без сохранения/)).toBeNull()
     await act(async () => patch.release())
@@ -104,11 +99,17 @@ describe('the draft editor: «Сохранить», then «Назад» at once'
   })
 
   it('stays on the editor with the error and the typed text when the save fails', async () => {
-    await saveAndLeave(busy)
+    let saves = 0
+    const user = await saveAndLeave(() => (++saves === 1 ? busy() : { body: SAVED }))
     expect(await screen.findByText(BUSY)).toBeOnTheScreen()
-    await settle()
     expect(screen.getByTestId('draft-editor')).toBeOnTheScreen()
     expect(screen.getByLabelText('Заголовок').props.value).toBe(`${DRAFT_ASSIGNMENT.current.title} — к среде`)
+    // The step back went with the failed save, neither taken later nor kept for the next save:
+    // once that save is over, saving again leaves the teacher on the draft, saved.
+    await waitFor(() => expect(saveButton()).not.toBeBusy())
+    await user.press(saveButton())
+    expect(await screen.findByText(/^Сохранено/)).toBeOnTheScreen()
+    expect(screen).toHavePathname(`/drafts/${DRAFT_ID}`)
   })
 })
 
@@ -131,8 +132,8 @@ describe('the material editor: «Сохранить», then «Назад» at on
     await user.press(screen.getAllByRole('button', { name: 'Изменить' })[0])
     await user.type(screen.getByLabelText('Текст документа'), ADDED)
     await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+    await waitFor(() => expect(saveButton()).toBeBusy())
     await user.press(screen.getByRole('button', { name: 'Назад' }))
-    await settle()
     expect(screen.getByLabelText('Текст документа')).toBeOnTheScreen()
     expect(screen.queryByText(/Уйти без сохранения/)).toBeNull()
     await act(async () => put.release())
@@ -145,9 +146,14 @@ describe('the material editor: «Сохранить», then «Назад» at on
   })
 
   it('stays on the editor with the error and the typed text when the save fails', async () => {
-    await saveAndLeave(busy)
+    let saves = 0
+    await saveAndLeave(() => (++saves === 1 ? busy() : { body: { anchors: ['db/praktika-4#intro'] } }))
     expect(await screen.findByText(BUSY)).toBeOnTheScreen()
-    await settle()
     expect(screen.getByLabelText('Текст документа').props.value).toBe(`${MATERIAL.markdown}${ADDED}`)
+    // The step back went with the failed save: saving again leaves the teacher on the document, saved.
+    await waitFor(() => expect(saveButton()).not.toBeBusy())
+    await userEvent.setup().press(saveButton())
+    expect(await screen.findByText('Сохранено')).toBeOnTheScreen()
+    expect(screen).toHavePathname('/more/materials/db/praktika-4')
   })
 })
