@@ -399,6 +399,12 @@ def listed(sources):
         ),
         pytest.param("Срок — в методичке [9].", "Срок — в методичке.", [1], id="only-out-of-range"),
         pytest.param("Один файл .sql.", "Один файл .sql.", [1], id="no-citations"),
+        pytest.param(
+            "Выберите `tags[3]` и `row[0]` [2].",
+            "Выберите `tags[3]` и `row[0]` [1].",
+            [2],
+            id="number-in-code",
+        ),
     ],
 )
 def test_each_citation_opens_the_section_the_model_meant(deps, written, shown, meant):
