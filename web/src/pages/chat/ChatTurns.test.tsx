@@ -342,6 +342,31 @@ describe('the course select', () => {
     await waitFor(() => expect(courseSelect()).toHaveTextContent('Курс: по сообщению'))
   })
 
+  it('keeps the course through the page’s own clearing of a work sent from «Работы»', async () => {
+    const user = userEvent.setup()
+    const work = deferred()
+    const { router } = renderSignedIn('/', {
+      ...conversationsStub,
+      'GET /api/submissions/sub_1': () => work.promise,
+    })
+    await screen.findByRole('heading', { name: 'Чем помочь сегодня?' })
+    await act(async () => {
+      await router.navigate('/', { state: { submissionId: 'sub_1' } })
+    })
+    await chooseCourse(user, 'Базы данных')
+    const key = router.state.location.key
+    await act(async () => {
+      work.resolve(json(200, { id: 'sub_1', name: 'practice4.sql', size: 10, created_at: '2026-12-02T08:00:00+09:00', text: 'SELECT 1;' }))
+      await work.promise
+    })
+    // The work is attached and the state cleared (a replace, a new key) — not a new visit.
+    expect(await screen.findByText('practice4.sql')).toBeInTheDocument()
+    await waitFor(() => expect(router.state.location.key).not.toBe(key))
+    // Let the page render the replace (RouterProvider applies it in a transition).
+    await act(async () => {})
+    expect(courseSelect()).toHaveTextContent('Курс: Базы данных')
+  })
+
   it('returns to no course and says so when the server refuses the course', async () => {
     const user = userEvent.setup()
     const { fetchMock } = renderSignedIn('/', {

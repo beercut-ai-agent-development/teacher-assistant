@@ -4,6 +4,7 @@
 // width; a drawer otherwise). An empty conversation is the `ai-chat-landing` template.
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
+import { isClearedState, useClearRouterState } from '../../app/clearRouterState'
 import { useMutationState } from '@tanstack/react-query'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -87,6 +88,7 @@ export function ChatPage() {
   const conversationId = routeId ?? null
   const navigate = useNavigate()
   const location = useLocation()
+  const clearState = useClearRouterState()
   const { teacher } = useSession()
   const teacherId = teacher?.id ?? null
   const me = useMe()
@@ -188,9 +190,10 @@ export function ChatPage() {
   // location key): it starts again with no course, as a new conversation does anywhere else.
   // Adjusted while rendering (React's pattern for state that follows a prop), not in an effect.
   const [shownVisit, setShownVisit] = useState(location.key)
+  // The page's own state-clearing replace is not a visit: a course chosen just before it stays.
   if (shownVisit !== location.key) {
     setShownVisit(location.key)
-    if (conversationId === null) setCourseId(null)
+    if (conversationId === null && !isClearedState(location.state)) setCourseId(null)
   }
 
   // A work attached from «Работы» («Проверить») arrives in router state; it goes into the
@@ -201,8 +204,8 @@ export function ChatPage() {
     if (!attachedId || !attached.data || !teacherId) return
     const work: AttachedWork = { id: attached.data.id, name: attached.data.name, size: attached.data.size }
     writeDraft(teacherId, { ...readDraft(teacherId), attachment: work })
-    void navigate(location.pathname, { replace: true, state: null })
-  }, [attachedId, attached.data, teacherId, navigate, location.pathname])
+    clearState(location)
+  }, [attachedId, attached.data, teacherId, clearState, location])
 
   // The message in flight for this conversation, sent by this teacher (a new one has no id yet).
   const pendingVariables = useMutationState({
@@ -268,8 +271,8 @@ export function ChatPage() {
     if (!isTranscriptShown || (!focusComposerNext.current && !fromNavigation)) return
     inputRef.current?.focus()
     focusComposerNext.current = false
-    if (fromNavigation) void navigate(location.pathname, { replace: true, state: null })
-  }, [isTranscriptShown, location.pathname, location.state, navigate])
+    if (fromNavigation) clearState(location)
+  }, [isTranscriptShown, location, clearState])
 
   const composer = (isLanding: boolean) => (
     <Composer
