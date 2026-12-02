@@ -908,3 +908,76 @@ def test_the_settings_file_is_never_read(tmp_path, live):
     finally:
         env_file.chmod(0o600)
     assert env_file.read_text() == "DEMO_ACCESS_CODE=never-shown\n"
+
+
+def test_the_copied_top_level_files_count_as_uncommitted_changes(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    _tool(bin_dir, "ssh", f'echo "ssh $*" >> "{log}"; exit 1\n')
+    _tool(
+        bin_dir,
+        "git",
+        f"""echo "git $*" >> "{tmp_path / "git.log"}"
+case "$1" in
+  rev-parse) echo 0123456789abcdef0123456789abcdef01234567 ;;
+  status) case " $* " in *" uv.lock "*) echo " M uv.lock" ;; esac ;;
+  *) exit 1 ;;
+esac
+""",
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    r = _main(env, "root@stand", str(tmp_path / "srv"))
+    assert r.returncode != 0 and "uv.lock" in r.stdout and "--allow-dirty" in r.stderr
+    status = [c for c in (tmp_path / "git.log").read_text().splitlines() if " status " in c]
+    assert status == [
+        "git status --porcelain -- app web deploy pyproject.toml uv.lock .python-version"
+    ]
+    assert not _calls(tmp_path)
+
+
+# A `cd` that leaves the process in DECOY while $PWD reads as the real data/backup: the
+# guards must ask the kernel (pwd -P), not trust the string bash computed.
+_LYING_CD = """
+cd() {
+    builtin cd "$@" || return
+    case "$*" in
+        *data/backup) builtin cd -P -- "$DECOY" && PWD=$STAND/data/backup ;;
+    esac
+}
+"""
+
+
+def test_prune_asks_the_kernel_where_it_is(tmp_path):
+    srv, decoy = tmp_path / "srv", tmp_path / "decoy"
+    (srv / "data" / "backup").mkdir(parents=True)
+    for day in range(1, 6):
+        (decoy / f"202611{day:02d}T000000Z").mkdir(parents=True)
+    r = _bash(
+        AS_ME + _LYING_CD + 'STAND=$1 DECOY=$2; prune_backups "$STAND"',
+        str(srv.resolve()),
+        str(decoy.resolve()),
+        env=_no_docker(tmp_path),
+    )
+    assert r.returncode == 1 and "refusing to prune" in r.stderr
+    assert len(list(decoy.iterdir())) == 5
+    assert "+ rm" not in r.stdout
+
+
+def test_backup_closes_only_the_directory_the_kernel_is_in(tmp_path, live):
+    (live / "data" / "backup").mkdir()
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    decoy.chmod(0o755)
+    r = _bash(
+        AS_ME
+        + _LYING_CD
+        + 'STAND=$1 DECOY=$2; backup_database "$STAND" 20261201T000000Z sha256:img',
+        str(live.resolve()),
+        str(decoy.resolve()),
+        env=_no_docker(tmp_path),
+    )
+    assert r.returncode == 1 and "refusing" in r.stderr
+    assert stat.S_IMODE(decoy.stat().st_mode) == 0o755
+    assert "+ chmod" not in r.stdout
+    assert not _docker_calls(tmp_path)

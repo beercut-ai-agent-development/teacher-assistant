@@ -25,7 +25,7 @@ deploy/rollout.sh --dry-run root@стенд                       # только
 deploy/rollout.sh --public-url https://адрес-стенда root@стенд # выложить
 ```
 
-Второй аргумент — каталог на сервере, по умолчанию `/opt/teacher-assistant`. Незакоммиченные изменения в `app/`, `web/` или `deploy/` скрипт отказывается выкладывать (rsync копирует рабочее дерево, а не коммит); `--allow-dirty` выкладывает дерево как есть. В начале скрипт печатает коммит, который выкладывает; `--dry-run` работает и на изменённом дереве, только перечисляя изменения. Нужны npm, rsync и ssh с входом по ключу (скрипт не ждёт пароля); на сервере — вход под root (скрипт отдаёт каталог `data` пользователю контейнера), bash, `flock`, Docker Engine 25+ с Compose.
+Второй аргумент — каталог на сервере, по умолчанию `/opt/teacher-assistant`. Скрипт запускают из git-клона с чистым деревом: незакоммиченные изменения в `app/`, `web/`, `deploy/`, `pyproject.toml`, `uv.lock` или `.python-version` он отказывается выкладывать (rsync копирует рабочее дерево, а не коммит); `--allow-dirty` выкладывает дерево как есть. Вне git-клона скрипт не запускается. В начале скрипт печатает коммит, который выкладывает; `--dry-run` работает и на изменённом дереве, только перечисляя изменения. Нужны npm, rsync и ssh с входом по ключу (скрипт не ждёт пароля); на сервере — вход под root (скрипт отдаёт каталог `data` пользователю контейнера), bash, `flock`, Docker Engine 25+ с Compose.
 
 `--public-url` принимает только адрес `https://…` и применяется лишь при первой выкладке, когда создаётся файл настроек; позже он ничего не меняет — `PUBLIC_BASE_URL` правится в `/opt/teacher-assistant/.env` вручную.
 
@@ -41,7 +41,7 @@ deploy/rollout.sh --public-url https://адрес-стенда root@стенд #
 8. Заменяет контейнер и ждёт проверки здоровья (`/api/health`, до 120 секунд).
 9. Если новый контейнер не стал здоровым, скрипт останавливает его, возвращает копию базы (символические ссылки на месте базы или копии отвергаются, запись через них невозможна; копия пишется во временный файл `data/app.db.restore` и лишь последним шагом переносится на место `data/app.db`, так что сбой по дороге оставляет прежний файл), снова запускает предыдущий образ, удаляет неудачный образ по id и завершается с ошибкой. Последняя строка говорит правду: «ROLLED BACK» — только если предыдущий образ здоров и база восстановлена (или не тронута, когда копии не было); иначе «ROLLBACK FAILED». На это время стенд не отвечает — до двух минут ожидания плюс перезапуск. После удачной выкладки удаляется (по id, без `prune`) образ, который был `:previous` до неё. При первой выкладке возвращаться не к чему: нездоровый новый контейнер останавливается (`compose stop app`), чтобы не перезапускаться в общей сети прокси, и скрипт об этом пишет.
 
-Если связь оборвалась посреди шага 8–9, замена могла не завершиться (команда на сервере не продолжает работу отдельно). Тогда на сервере проверяют: `docker compose -p teacher-assistant --project-directory DIR -f DIR/deploy/compose.server.yml ps -a` (контейнер есть и `healthy`?), `docker image ls teacher-assistant-app` (какие образы `latest` и `previous`) и `ls DIR/data/backup`; при сомнении просто запускают выкладку ещё раз.
+Если связь оборвалась посреди шага 8–9, замена могла не завершиться (команда на сервере не продолжает работу отдельно). Тогда на сервере проверяют: `docker compose -p teacher-assistant --project-directory DIR -f DIR/deploy/compose.server.yml ps -a` (контейнер есть и `healthy`?), `docker image ls teacher-assistant-app` (какие образы `latest` и `previous`) и `ls -lab DIR/data/backup`. Выкладку запускают заново, только если `ps -a` показывает ровно один контейнер и он `healthy`; иначе действуют как при «ROLLBACK FAILED» (шаг 7 порядка ниже): повторная выкладка пометила бы `:previous` нездоровый новый образ и сняла бы копию базы в неизвестном состоянии.
 
 ### Зависшая блокировка
 
@@ -62,7 +62,7 @@ kill PID                            # блокировка освобождае�
 1. Только посмотреть. Каталоги `app`, `deploy`, `web/dist` синхронизируются с `--delete`: всё, что в них сделано руками, пропадёт.
 
    ```bash
-   ssh root@HOST 'ls -la /opt/teacher-assistant /opt/teacher-assistant/data /opt/teacher-assistant/data/backup'
+   ssh root@HOST 'ls -lab /opt/teacher-assistant /opt/teacher-assistant/data /opt/teacher-assistant/data/backup'   # -b: имена из data/ печатаются экранированными
    ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a'
    ssh root@HOST 'docker image ls teacher-assistant-app; docker ps --format "{{.Names}}  {{.Status}}"'
    ssh root@HOST 'df -h / /var/lib/docker; free -m'
@@ -73,7 +73,7 @@ kill PID                            # блокировка освобождае�
 
    Вывод `docker ps` сохраните: по нему в шаге 6 сверяют, что другие сайты не перезапускались.
 
-2. Образ работающего контейнера должен совпадать с `teacher-assistant-app:latest` — откат опирается на это:
+2. Образ работающего контейнера должен совпадать с `teacher-assistant-app:latest`. Откат от этого не зависит (`:previous` скрипт берёт из id образа контейнера), но расхождение значит, что `:latest` уже пересобран или перемечен руками мимо скрипта, — тогда сначала выясняют, что это за образ и что сейчас работает:
 
    ```bash
    ssh root@HOST 'docker inspect --format "{{.Image}}" teacher-assistant-app-1; docker image inspect --format "{{.Id}}" teacher-assistant-app:latest'   # две одинаковые строки
@@ -87,7 +87,7 @@ kill PID                            # блокировка освобождае�
    mkdir -p -m 700 /root/ta-backup
    docker exec teacher-assistant-app-1 python -c 'import sqlite3; d = sqlite3.connect("/app/data/manual-copy.db"); sqlite3.connect("/app/data/app.db").backup(d); d.close()'
    f=/opt/teacher-assistant/data/manual-copy.db
-   test -f "$f" && test ! -L "$f"
+   [ -f "$f" ] && [ ! -L "$f" ] || { echo "manual-copy.db is not a regular file" >&2; exit 1; }
    mv -- "$f" "/root/ta-backup/app-$(date -u +%Y%m%dT%H%M%SZ).db"
    ls -l /root/ta-backup
    EOF
@@ -113,7 +113,7 @@ kill PID                            # блокировка освобождае�
    ```bash
    ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a'   # один контейнер, healthy
    ssh root@HOST 'docker image ls teacher-assistant-app'                         # latest — новый, previous — тот, что был в шаге 2
-   ssh root@HOST 'ls -l /opt/teacher-assistant/data/backup'                       # новая копия с меткой этой выкладки
+   ssh root@HOST 'ls -lab /opt/teacher-assistant/data/backup'                     # новая копия с меткой этой выкладки
    ssh root@HOST 'docker ps --format "{{.Names}}  {{.Status}}"'                  # у других сайтов время работы не сбросилось
    ```
 
@@ -123,7 +123,7 @@ kill PID                            # блокировка освобождае�
 
    ```bash
    ssh root@HOST 'docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml ps -a; docker compose -p teacher-assistant --project-directory /opt/teacher-assistant -f /opt/teacher-assistant/deploy/compose.server.yml logs --no-color --tail 100 app'
-   ssh root@HOST 'docker image ls teacher-assistant-app; ls -la /opt/teacher-assistant/data /opt/teacher-assistant/data/backup'
+   ssh root@HOST 'docker image ls teacher-assistant-app; ls -lab /opt/teacher-assistant/data /opt/teacher-assistant/data/backup'
    ```
 
    Копии базы: снятая этой выкладкой — `data/backup/<время>/app.db` (путь есть в выводе скрипта), своя — в `/root/ta-backup/`. Строка «ROLLBACK FAILED» говорит, что именно не вышло (контейнер не остановился, база не восстановлена или прежний образ не стал здоровым). Вернуть стенд руками — остановить контейнер, положить копию так же, как скрипт (через временный файл), вернуть прежний образ и запустить:
@@ -134,8 +134,8 @@ kill PID                            # блокировка освобождае�
    D=/opt/teacher-assistant
    C="docker compose -p teacher-assistant --project-directory $D -f $D/deploy/compose.server.yml"
    SRC=$D/data/backup/ВРЕМЯ/app.db                  # или /root/ta-backup/app-….db
+   [ -f "$SRC" ] && [ ! -L "$SRC" ] && [ ! -L "$D/data/app.db" ] || { echo "bad SRC or app.db" >&2; exit 1; }
    $C stop app
-   test -f "$SRC" && test ! -L "$SRC" && test ! -L "$D/data/app.db"
    rm -f -- "$D/data/app.db.restore"
    install -m 644 -o 10001 -g 10001 "$SRC" "$D/data/app.db.restore"
    rm -f -- "$D/data/app.db-wal" "$D/data/app.db-shm"
@@ -170,7 +170,7 @@ kill PID                            # блокировка освобождае�
 
   или перезапуском контейнера прокси — это несколько секунд простоя для всех сайтов на нём.
 
-- Код доступа владелец смотрит сам:
+- Код доступа владелец смотрит сам. Команда печатает код в терминал: не запускайте её в общем терминале, при демонстрации экрана или в записываемой сессии.
 
   ```bash
   ssh root@HOST 'grep DEMO_ACCESS_CODE /opt/teacher-assistant/.env'
