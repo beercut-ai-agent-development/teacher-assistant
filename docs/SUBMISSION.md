@@ -6,6 +6,7 @@
 | Репозиторий | https://github.com/beercut-ai-agent-development/teacher-assistant |
 | Стенд | https://teacher.94-228-173-231.sslip.io/ |
 | Инструкция для жюри | [Сценарии веб-демо](JURY.md) |
+| Демо-видео | [Веб на живом GigaChat, 2:17, реальное время](demo/demo-web-gigachat.mp4) ([что в кадре](demo/README.md)) |
 | Проверки и примеры | [Протокол S1–S10 и E1–E3](protocol/protocol.md), [трасса S3](protocol/s3-trace.json), [презентация S9](protocol/s9-slides.pptx), [отзыв S10](protocol/s10-review.md) |
 
 ## Архитектура и данные
