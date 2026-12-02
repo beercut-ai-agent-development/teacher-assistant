@@ -101,9 +101,6 @@ export function refreshAfterTurn(queryClient: QueryClient, conversationId: strin
 
 export const SEND_MESSAGE_KEY = ['chat', 'send'] as const
 
-// Hold a very fast reply just long enough for the pending indicator to be readable.
-const MIN_THINKING_MS = 850
-
 let turnCounter = 0
 
 /** `POST /api/chat`. The whole reply is kept for the session; the stored history is re-read. */
@@ -112,16 +109,11 @@ export function useSendMessage({ onUnsent, onReply, isCurrent = () => true }: Se
   return useMutation({
     mutationKey: SEND_MESSAGE_KEY,
     mutationFn: async ({ conversationId, text, template, submission, courseId }: SendMessage) => {
-      const started = performance.now()
       const body: ChatRequest = { conversation_id: conversationId, text, presentation_template: template }
       if (courseId) body.course_id = courseId
       if (submission) body.submission_id = submission.id
-      const reply = await api.post<AgentReply>('/api/chat', body)
-      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const remaining = MIN_THINKING_MS - (performance.now() - started)
-        if (remaining > 0) await new Promise(resolve => window.setTimeout(resolve, remaining))
-      }
-      return reply
+      // The reply is never held back for the indicator: the orb settles beside it instead.
+      return api.post<AgentReply>('/api/chat', body)
     },
     onSuccess: (reply, message) => {
       // Signed out (or another teacher signed in) while the turn ran: the reply is not theirs.

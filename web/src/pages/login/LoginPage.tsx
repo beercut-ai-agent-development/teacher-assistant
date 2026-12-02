@@ -1,6 +1,7 @@
 // «Вход»: the choice of a demo role, the access code and «Войти». Built from the Astryx
 // `login-card` page template (a centred column with the form in a card) over the React Bits
-// Aurora background, which is not mounted at all when the user prefers reduced motion.
+// Aurora background in the palette's mint and sky, which is not mounted at all when the user
+// prefers reduced motion. A light follows the pointer over the two roles (React Bits SpotlightCard).
 import { useState, type CSSProperties } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { Center } from '@astryxdesign/core/Center'
@@ -23,6 +24,7 @@ import { auroraStops } from '../../motion/palette'
 import { usePrefersReducedMotion } from '../../motion/useMediaPreference'
 import Aurora from '../../reactbits/Aurora/Aurora'
 import BlurText from '../../reactbits/BlurText/BlurText'
+import SpotlightCard from '../../reactbits/SpotlightCard/SpotlightCard'
 import { DEMO_ROLES } from './roles'
 
 const PRODUCT_NAME = 'Помощник преподавателя'
@@ -33,6 +35,13 @@ const pageStyle: CSSProperties = {
   backgroundColor: 'var(--color-background-body)',
   isolation: 'isolate',
 }
+
+/** The spotlight's own surface and border, from the palette (React Bits takes them inline). */
+const spotlightFrame = {
+  '--rb-spotlight-card-surface': 'transparent',
+  '--rb-spotlight-card-border': 'transparent',
+  '--rb-spotlight-card-shadow': 'none',
+} as CSSProperties
 
 function StandStatus() {
   const health = useHealth()
@@ -130,8 +139,9 @@ export function LoginPage() {
               </VStack>
               <Grid columns={{ minWidth: 220, repeat: 'fit' }} gap={3} align="stretch">
                 {DEMO_ROLES.map(role => (
+                  <SpotlightCard key={role.id} className="reload-role-light" theme={appearance}
+                    spotlightColor="var(--reload-focus)" intensity={0.45} borderGlow={0.7} spotlightSize={200} style={spotlightFrame}>
                   <SelectableCard
-                    key={role.id}
                     label={role.title}
                     isSelected={roleId === role.id}
                     onChange={isSelected => {
@@ -156,6 +166,7 @@ export function LoginPage() {
                       </HStack>
                     </VStack>
                   </SelectableCard>
+                  </SpotlightCard>
                 ))}
               </Grid>
             </VStack>

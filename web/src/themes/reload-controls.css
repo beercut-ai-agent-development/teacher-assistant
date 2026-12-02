@@ -17,13 +17,28 @@
   .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
 ) {
   border-radius: var(--reload-control-radius);
+}
+
+/* An enabled control takes the look's surface and border; a disabled one keeps Astryx's own
+   disabled state, so it still reads as disabled. */
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
+):not(:has([aria-disabled="true"], :disabled)) {
   background-color: var(--reload-control);
 }
 
 [data-astryx-theme="kafedra"] :is(
   .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
-):not(:has([aria-invalid="true"])) {
+):not(:has([aria-invalid="true"], [aria-disabled="true"], :disabled)) {
   border-color: var(--reload-control-border);
+}
+
+/* The send button with nothing to send: a tinted disc with a muted arrow (above 3:1), not a
+   washed-out primary. */
+[data-astryx-theme="kafedra"] .astryx-chat-send-button:is(:disabled, [aria-disabled="true"]) {
+  background-color: var(--reload-tint);
+  color: var(--reload-muted);
+  opacity: 1;
 }
 
 [data-astryx-theme="kafedra"] :is(

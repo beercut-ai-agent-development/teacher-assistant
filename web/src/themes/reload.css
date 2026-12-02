@@ -138,6 +138,22 @@
   min-height: var(--spacing-12);
 }
 
+/* In a conversation the header is divided from the text that scrolls below it. */
+.reload-chat-surface[data-view="transcript"] .reload-chat-header-frame {
+  border-bottom: 1px solid var(--reload-edge);
+}
+
+.reload-toolbar-select.reload-course-select {
+  max-width: min(17rem, 100%);
+}
+
+/* «Новые сообщения»: a pill on paper, so it reads as a control over the text, not part of it. */
+.reload-chat .astryx-chat-layout-scroll-button .astryx-button {
+  background: var(--reload-paper);
+  border: 1px solid var(--reload-edge);
+  box-shadow: 0 .3rem 1rem var(--reload-shadow);
+}
+
 .reload-clock {
   white-space: nowrap;
   border: 1px solid var(--reload-edge);
@@ -172,6 +188,11 @@
   max-width: 28rem;
 }
 
+/* BlurText lays its words out in a wrapping flex row: centred like the text around it. */
+:is(.reload-greeting, .reload-login-heading) h1 > span {
+  justify-content: center;
+}
+
 .reload-composer-frame {
   background: var(--reload-glass);
   border: 1px solid var(--reload-edge);
@@ -180,16 +201,17 @@
   padding: var(--spacing-2);
 }
 
-.reload-chat .reload-actions {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .reload-chat .reload-prompt {
   border-radius: var(--spacing-12);
 }
 
+/* The three things to prepare: as many columns as the column's own width holds, up to three. */
+.reload-chat .reload-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
 /* An action card: the React Bits spotlight frame around Astryx's clickable card. */
-.reload-action-light {
+.rb-spotlight-card.reload-action-light {
   height: 100%;
   padding: 0;
   border-radius: 1rem;
@@ -214,7 +236,7 @@
 /* ---------- Composer ---------- */
 
 .reload-composer {
-  background: var(--reload-glass);
+  background: var(--reload-paper);
   border: 1px solid var(--reload-edge);
   border-radius: 1rem;
 }
@@ -227,6 +249,22 @@
 .reload-composer:focus-within {
   border-color: var(--reload-focus);
   box-shadow: 0 0 0 .2rem var(--reload-focus-soft);
+}
+
+/* On the landing the frame is the one border: the composer inside is an inset field. */
+.reload-composer-frame .reload-composer {
+  border-color: transparent;
+  background: var(--reload-paper);
+}
+
+.reload-composer-frame:focus-within {
+  border-color: var(--reload-focus);
+  box-shadow: 0 0 0 .2rem var(--reload-focus-soft), 0 0 2.7rem var(--reload-halo);
+}
+
+.reload-composer-frame .reload-composer:focus-within {
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .reload-composer > * {
@@ -258,6 +296,11 @@
   background: var(--reload-tint);
   border: 1px solid var(--reload-edge);
   border-radius: 1.1rem 1.1rem .35rem 1.1rem;
+}
+
+/* The assistant's text starts under its mark, not indented by a bubble it does not have. */
+.reload-chat .astryx-chat-message-bubble[data-variant="ghost"] {
+  padding-inline: 0;
 }
 
 .reload-speaker {
@@ -359,11 +402,11 @@
 }
 
 .reload-thinking .reload-orb {
-  --reload-orb-size: var(--spacing-12);
+  --reload-orb-size: calc(var(--spacing-11) - var(--spacing-0-5));
 }
 
 .reload-mark {
-  --reload-orb-size: var(--spacing-7);
+  --reload-orb-size: var(--spacing-5);
 }
 
 .reload-thinking {
@@ -402,7 +445,7 @@
   backdrop-filter: blur(.8rem);
 }
 
-.reload-role-light {
+.rb-spotlight-card.reload-role-light {
   height: 100%;
   padding: 0;
   border-radius: var(--radius-container);
@@ -483,6 +526,5 @@
   .reload-landing { padding-top: var(--spacing-5); }
   .reload-greeting { margin-bottom: var(--spacing-3); }
   .reload-greeting p { max-width: 19rem; }
-  .reload-chat .reload-actions { grid-template-columns: minmax(0, 1fr); }
   .reload-turn { padding: var(--spacing-2) var(--spacing-3); }
 }
