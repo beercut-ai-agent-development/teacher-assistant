@@ -1,7 +1,7 @@
 // Parts of a reply the conversation shows apart from its text, and how they read. Ported from the
 // web client (`web/src/pages/chat/replyParts.ts`, `citations.ts`, `review.ts`, `turnSteps.ts`,
 // `templates.ts`): the same rules and the same words.
-import type { AgentReply, ChatRequest, ReplyDraft, ReviewCriterion } from '@/api/types'
+import type { AgentReply, ChatRequest, ReplyDraft, ReviewCriterion, SourceRef } from '@/api/types'
 import { toolStatusLabel } from './labels'
 
 /**
@@ -32,7 +32,23 @@ export function withoutPreviewBody(text: string, body: string): string {
   return [before.join('\n'), after.join('\n')].filter(Boolean).join('\n\n')
 }
 
-export type CitationPart = { kind: 'text'; text: string } | { kind: 'citation'; index: number; raw: string }
+/**
+ * The reply's text without its «Источники:» block when the block lists exactly the reply's sources,
+ * in order and numbered from 1: the phone shows them as rows under the reply, each opening its
+ * fragment, and the list is shown once. The paragraphs after the block (the server's sentence about
+ * the model) stay. A block that lists anything else stays as the server wrote it. The web has no
+ * rows and keeps the block in the text.
+ */
+export function withoutSourcesBlock(text: string, sources: readonly Pick<SourceRef, 'title'>[]): string {
+  if (!sources.length) return text
+  const block = ['Источники:', ...sources.map((source, index) => `[${index + 1}] ${source.title}`)].join('\n')
+  const paragraphs = text.split('\n\n')
+  const at = paragraphs.lastIndexOf(block)
+  if (at === -1) return text
+  return paragraphs.filter((_, index) => index !== at).join('\n\n')
+}
+
+export type CitationPart ={ kind: 'text'; text: string } | { kind: 'citation'; index: number; raw: string }
 
 const CITATION = /\[(\d{1,3})\]/g
 

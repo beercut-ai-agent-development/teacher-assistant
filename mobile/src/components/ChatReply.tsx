@@ -2,11 +2,11 @@
 // notice when the turn was cut short, the line of the turn (with the chip «Без модели» when the
 // server answered without the model), the cards (drafts, files, review, preview, publication), and
 // quick replies for a question the server asked. A stored reply has its text only (`StoredReply`).
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 
 import type { AgentReply, CourseInfo } from '@/api/types'
 import { quickReplies, type ReplyForQuickReplies } from '@/lib/quickReplies'
-import { replyDrafts, withoutPreviewBody } from '@/lib/replyParts'
+import { replyDrafts, withoutPreviewBody, withoutSourcesBlock } from '@/lib/replyParts'
 import { toolLabel } from '@/lib/labels'
 import { useTheme } from '@/theme'
 import { AppText, Button, Notice } from '@/ui'
@@ -94,7 +94,8 @@ export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy,
   const drafts = replyDrafts(reply).filter(entry => entry.id !== review?.draft_id)
   const fallbackDraftId = !drafts.length && reply.draft_id && reply.draft_id !== review?.draft_id ? reply.draft_id : null
   // The preview card shows the text to be published; the reply does not repeat it above.
-  const text = reply.preview ? withoutPreviewBody(reply.text, reply.preview.body) : reply.text
+  // The rows below list the sources; the text's own «Источники:» block would repeat them.
+  const text = withoutSourcesBlock(reply.preview ? withoutPreviewBody(reply.text, reply.preview.body) : reply.text, reply.sources)
   const openSources = (index: number) =>
     onOpen({ kind: 'sources', title: 'Источники ответа', sources: reply.sources, selected: reply.sources[index].anchor })
 
@@ -102,16 +103,31 @@ export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy,
     <View style={{ gap: theme.space.md }}>
       <ReplyText text={text} sources={reply.sources} onOpenSource={openSources} />
       {reply.sources.length ? (
-        <View accessibilityLabel="Источники ответа" style={{ alignItems: 'flex-start' }}>
-          {reply.sources.map((source, index) => (
-            <Button
-              key={source.anchor}
-              label={`[${index + 1}] ${source.title}`}
-              variant="ghost"
-              accessibilityHint="Открывает фрагмент источника"
-              onPress={() => openSources(index)}
-            />
-          ))}
+        <View style={{ gap: theme.space.xxs }}>
+          <AppText variant="caption" tone="graphite" accessibilityRole="header">
+            Источники
+          </AppText>
+          <View accessibilityLabel="Источники ответа" accessibilityRole="list">
+            {reply.sources.map((source, index) => (
+              <Pressable
+                key={source.anchor}
+                accessibilityRole="button"
+                accessibilityLabel={`[${index + 1}] ${source.title}`}
+                accessibilityHint="Открывает фрагмент источника"
+                onPress={() => openSources(index)}
+                style={({ pressed }) => ({
+                  minHeight: theme.touchTarget,
+                  justifyContent: 'center',
+                  paddingVertical: theme.space.xs,
+                  paddingHorizontal: theme.space.sm,
+                  marginHorizontal: -theme.space.sm,
+                  borderRadius: theme.radius.control,
+                  backgroundColor: pressed ? theme.colors.surfacePressed : undefined,
+                })}>
+                <AppText variant="label" tone="blue">{`[${index + 1}] ${source.title}`}</AppText>
+              </Pressable>
+            ))}
+          </View>
         </View>
       ) : null}
       {notice ? <Notice tone="pending" title={notice.title} description={notice.description} testID="status-notice" /> : null}

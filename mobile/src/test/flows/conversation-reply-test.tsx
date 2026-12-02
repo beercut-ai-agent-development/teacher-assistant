@@ -124,6 +124,44 @@ describe('citations', () => {
     expect(await screen.findByText(SOURCE_DA_TEMA4.section_title)).toBeOnTheScreen()
   })
 
+  it('lists the sources once, as rows under the reply, in place of the text\'s «Источники:» block; a row opens the sheet at its source', async () => {
+    const sources = REPLY_S2_ANSWER.trace[0].sources
+    const block = ['Источники:', ...sources.map((source, index) => `[${index + 1}] ${source.title}`)].join('\n')
+    const text = `Сдайте CSV-файл [1]; темы [2] и [3] — для повторения.\n\n${block}`
+    const { requests, user } = await turn({ ...REPLY_S2_ANSWER, text, sources }, { 'GET /api/sources': { body: SOURCE_DA_TEMA4 } })
+    const replyText = screen.getByTestId('reply-text')
+    expect(replyText).toHaveTextContent('Сдайте CSV-файл [1]; темы [2] и [3] — для повторения.')
+    expect(screen.getAllByRole('link')).toHaveLength(3)
+    const list = screen.getByLabelText('Источники ответа')
+    for (const [index, source] of sources.entries()) {
+      expect(replyText).not.toHaveTextContent(source.title, { exact: false })
+      expect(within(list).getByRole('button', { name: `[${index + 1}] ${source.title}` })).toHaveProp(
+        'accessibilityHint',
+        'Открывает фрагмент источника',
+      )
+    }
+    await user.press(within(list).getByRole('button', { name: `[2] ${sources[1].title}` }))
+    expect(await screen.findByRole('button', { name: `[2] ${sources[1].title}`, selected: true })).toBeOnTheScreen()
+    expect(requests.filter(r => r.path.startsWith('/api/sources')).map(r => r.path)).toEqual([
+      `/api/sources?anchor=${encodeURIComponent(sources[1].anchor)}`,
+    ])
+  })
+
+  it('S3: the nine sources are rows under the reply; the server\'s sentence after its block stays', async () => {
+    await turn(REPLY_S3)
+    const list = screen.getByLabelText('Источники ответа')
+    for (const [index, source] of REPLY_S3.sources.entries()) {
+      expect(within(list).getByRole('button', { name: `[${index + 1}] ${source.title}` })).toBeOnTheScreen()
+    }
+    expect(screen.getByTestId('reply-text')).not.toHaveTextContent('Источники:', { exact: false })
+    expect(screen.getByTestId('reply-text')).toHaveTextContent(OFFLINE_SENTENCE, { exact: false })
+  })
+
+  it('keeps an «Источники:» block that lists other sources than the reply has, as the server wrote it', async () => {
+    await turn({ ...REPLY_S2_ANSWER, text: 'Ответ [1].\n\nИсточники:\n[1] Другой документ' })
+    expect(screen.getByTestId('reply-text')).toHaveTextContent('[1] Другой документ', { exact: false })
+  })
+
   it('says so in the fragment\'s place when the materials are switched off', async () => {
     const down = 'Материалы курса сейчас недоступны.'
     const { user } = await turn(REPLY_S2_ANSWER, { 'GET /api/sources': apiError(503, 'source_unavailable', down) })
