@@ -1,9 +1,9 @@
 {
-  "conversation_id": "cnv_3e862e7e8987",
-  "request_id": "req_28bc2eb90d26",
-  "trace_id": "trc_a06b39241046",
+  "conversation_id": "cnv_d1a5275c53d3",
+  "request_id": "req_97c28364df71",
+  "trace_id": "trc_e169b7d970d6",
   "status": "ok",
-  "draft_id": "drf_a88e3c43d02b",
+  "draft_id": "drf_efa595730bb5",
   "trace": [
     {
       "tool": "get_schedule",
