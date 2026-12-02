@@ -75,6 +75,16 @@ conversation), `more-test.tsx` («Проверить»).
 The thinking orb is drawn with React Native's own radial gradients and Reanimated (no new native module);
 with Reduce Motion it stands still.
 
+Two departures from the plan's Design section (`docs/superpowers/plans/2026-11-28-mobile-app.md`, «The line
+of the turn»), both deliberate:
+- The line runs down, one step per row (`chat/TurnLine.tsx`), not as a horizontal rail that wraps. Each
+  node carries the tool's name and its status in words («Материалы: нужно уточнение», «Черновик: нужна
+  модель»); at the largest text size a row of such nodes would fit one or two to a line and wrap
+  unpredictably, while a column keeps every step a full-width 44-point touch target in the order the
+  server took them, with the rail between the marks.
+- A node opens a sheet only when it has something the node does not already say: sources or a detail
+  code. A step with neither is plain text (no button, no hint), since its sheet would repeat the node.
+
 ### The walk (iOS simulator «iPhone 18 Pro Max», offline backend on :8010)
 
 S1 today's lessons; S2 the course question with quick replies, the CSV answer and a source's fragment; S3

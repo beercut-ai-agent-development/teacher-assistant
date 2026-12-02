@@ -54,8 +54,12 @@ one commit `fix(mobile): …` with explicit paths, before your final checks.
 15. `claimEdits()` does not mutate module state during render.
 16. Route files hold screens only (move `DocumentEditor` and the stand's sections out of `src/app`).
 17. Tests: the third stand switch (`pdf_conflict`); the 64 KiB rule through pasted text; the `FormData`
-    parts — the picked `name` and the file at its `uri` (an expo-file-system `File`, see «State»); a second
-    file refused while one is downloading.
+    part's `uri`, `name` and `type`; a second file refused while one is downloading.
+    - *Note (implementation, not part of the rule):* the part the phone can send is an expo-file-system
+      `File` (see «State»), so the test checks what Expo's fetch actually encodes: the `name` field carries
+      the picked name, the `file` part its file name in the cache and its bytes
+      (`working-screens-fix-test.tsx`). The `type` is not checked: `File.type` is empty for a `.sql` on
+      iOS and the server ignores the part's type.
 18. The drafts filter row: chips are buttons, so the row is not a `tablist` (or make them real tabs with
     `accessibilityState`).
 19. No double bottom inset inside tab screens.
@@ -78,7 +82,7 @@ is the wip commit that carried most of them. Tests are in `mobile/src/test/flows
 | 3 | done in 7ccd9fb | «Проверяю версию…» and a retry: `preview-states-test` «the confirmation waits for the draft version» (two tests) |
 | 4 | screen: 7ccd9fb; chat card: 50021aa | `PreviewCard` and `chat/ChatPreviewCard`; `preview-states-test`, `conversation-reply-test` ««Подготовить заново» on an outdated card…» |
 | 5 | done in 7ccd9fb | «Сохранить» in the header of both editors: `draft-editor-test` «keeps «Сохранить» in the header…», `working-screens-fix-test` «materials»; screenshots with the keyboard open: `.handoff/mobile-finish/shots/keyboard-draft-editor.png`, `keyboard-material-editor.png` |
-| 6 | picker `*/*` in 7ccd9fb; upload fixed in da9fcd5 | On the simulator the sample `.sql` was pickable (not greyed out), but every picked file failed with «Нет связи с сервером»: Expo's fetch, the global fetch since SDK 58, refuses React Native's `{uri, name, type}` part. It now goes as an expo-file-system `File` with the picked name as the `name` field (which the server prefers); the upload answered 201. `working-screens-fix-test` «the picker offers any file…» |
+| 6 | picker `*/*` in 7ccd9fb; upload fixed in da9fcd5 | On the simulator the sample `.sql` was pickable (not greyed out), but every picked file failed with «Нет связи с сервером»: Expo's fetch, the global fetch since SDK 58, refuses React Native's `{uri, name, type}` part. It now goes as an expo-file-system `File` with the picked name as the `name` field (which the server prefers); the upload answered 201. `working-screens-fix-test` «the picker offers any file…» encodes the captured form with Expo's own encoder (5cbea36). A picked file over 64 KiB is refused before it is read, with the server's sentence (96362ab, `more-test` «a picked file over 64 KiB…») |
 | 7 | done in 7ccd9fb | `draft-editor-test` «does not save over a draft that changed elsewhere…» |
 | 8 | done in 7ccd9fb | `DraftSheet` uses `variant="heading"`; `ui/ui-test` «never lets a heading outgrow the screen title…» |
 | 9 | done in 7ccd9fb | `PlainText` is one selectable `AppText`; a work is one selectable mono text with its line numbers joined (`more-test` «shows the text of a work with line numbers») |
@@ -89,7 +93,7 @@ is the wip commit that carried most of them. Tests are in `mobile/src/test/flows
 | 14 | done in 7ccd9fb | the comment of `usePutMaterial` now says the answer is not needed and why |
 | 15 | done in 7ccd9fb | `claimEdits()` is called in the session's restore and sign-in, not in a render |
 | 16 | done in 7ccd9fb | `components/DocumentEditor.tsx`, `components/stand/StandSections.tsx` |
-| 17 | done in 7ccd9fb; the `FormData` test rewritten in da9fcd5 | `working-screens-fix-test` (pdf_conflict, 64 KiB pasted, the parts, the second download) |
+| 17 | done in 7ccd9fb; the `FormData` test rewritten in da9fcd5 and made to encode what is sent in 5cbea36 (see the note under item 17) | `working-screens-fix-test` (pdf_conflict, 64 KiB pasted, the parts, the second download) |
 | 18 | done in 7ccd9fb | the drafts filter row is plain `Chip` buttons, no `tablist` |
 | 19 | done in 7ccd9fb | no safe-area insets in tab screens (the header and the modal sheet only) |
 | 20 | done in 7ccd9fb | `ui/DiscardEditNotice.tsx`, used by `DocumentEditor` and `DraftEditor` |
