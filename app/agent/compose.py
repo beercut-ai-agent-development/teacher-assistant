@@ -121,6 +121,17 @@ SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
 _HISTORY_LIMIT = 6
 _HISTORY_CHARS = 500
 _CITATION = re.compile(r"\[(\d+)\]")
+# A run of adjacent citations, «[2]» or «[2][3]», with the spaces around it (those after it
+# stop before another citation) and a full stop after it.
+_CITATION_RUN = re.compile(
+    rf"(?P<lead>[ \t]*)(?P<run>(?:{_CITATION.pattern})+)"
+    rf"(?P<trail>[ \t]*)(?!{_CITATION.pattern})(?P<stop>\.(?!\.))?"
+)
+# Line breaks as both clients read them; `split` keeps them.
+_LINE_BREAK = re.compile(r"(\r\n?|\n)")
+# Marks that follow a word with no space: a dropped citation before one leaves no space.
+_ATTACHED = frozenset(".,;:!?…)]}»")
+_SENTENCE_END = (".", "!", "?", "…")
 # A list mark the model put before a point: «- », «• », «1. », «1) ».
 _LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
@@ -366,10 +377,55 @@ def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage]) -> str:
     return _text(llm, messages, 300)
 
 
+def _line_parts(line: str) -> list[str]:
+    """The line cut at its backticks as both clients cut it: the parts at even places are plain
+    text, those at odd places are code. A line with an odd number of backticks is plain."""
+    parts = line.split("`")
+    return parts if len(parts) % 2 else [line]
+
+
 def cited_numbers(text: str, count: int) -> list[int]:
-    """Section numbers cited as [n], in order of first appearance, within 1..count."""
-    numbers = (int(match) for match in _CITATION.findall(text))
+    """Section numbers cited as [n] outside code, in order of first appearance, within 1..count.
+
+    Code is what both clients show as code and never link: text between backticks on a line.
+    """
+    plain = (part for line in _LINE_BREAK.split(text)[::2] for part in _line_parts(line)[::2])
+    numbers = (int(n) for part in plain for n in _CITATION.findall(part))
     return list(dict.fromkeys(n for n in numbers if 1 <= n <= count))
+
+
+def _renumber_part(part: str, numbers: dict[int, int], *, first: bool, last: bool) -> str:
+    """One plain part of a line renumbered; `first` and `last` say if it starts or ends the line."""
+
+    def renumbered(match: re.Match[str]) -> str:
+        kept = [numbers[n] for n in map(int, _CITATION.findall(match["run"])) if n in numbers]
+        stop = match["stop"] or ""
+        if kept:
+            return match["lead"] + "".join(f"[{k}]" for k in kept) + match["trail"] + stop
+        before = part[: match.start()].rstrip()
+        if stop:  # «Текст [9].» keeps its full stop; «См. [9].» has one already
+            return "" if before.endswith(_SENTENCE_END) else stop
+        # One space stays between the words (or code) on both sides of the dropped run.
+        after = part[match.end() : match.end() + 1]
+        joined = after not in _ATTACHED and not after.isspace() if after else not last
+        return " " if (before or not first) and joined else ""
+
+    return _CITATION_RUN.sub(renumbered, part)
+
+
+def renumber_citations(text: str, cited: Sequence[int]) -> str:
+    """The text with section `cited[k - 1]` cited as [k] wherever the text cites it outside code.
+
+    Any other number cites no section of the reply and is dropped with the spaces around it.
+    """
+    numbers = {n: k for k, n in enumerate(cited, start=1)}
+    pieces = _LINE_BREAK.split(text)  # lines at even places, line breaks at odd ones
+    for i in range(0, len(pieces), 2):
+        parts = _line_parts(pieces[i])
+        for j in range(0, len(parts), 2):
+            parts[j] = _renumber_part(parts[j], numbers, first=j == 0, last=j == len(parts) - 1)
+        pieces[i] = "`".join(parts)
+    return "".join(pieces)
 
 
 def ungrounded_dates(

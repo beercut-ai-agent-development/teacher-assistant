@@ -346,6 +346,99 @@ def test_answer_without_citations_names_the_first_section(deps):
     assert [s.anchor for s in reply.sources] == ["da/praktikum#tema-4-sql-join"]
 
 
+def cited_answer(deps, written):
+    """The reply to an answer the model wrote as `written`, and the anchor of each section the
+    prompt numbered: what the model meant by [n]. The search finds five sections of the course."""
+    agent, llm = make_agent([plan(search="JOIN", group="ИС-21"), said(written)])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Что сдавать по JOIN для ИС-21?")
+    found = [s.anchor for s in reply.trace[0].sources]
+    prompt = llm.calls[1][0][1].content
+    for n, anchor in enumerate(found, start=1):
+        section = deps.materials.get_section(anchor)
+        assert f"[{n}] {section.document_title} — {section.section_title}\n" in prompt
+    return reply, dict(enumerate(found, start=1))
+
+
+def listed(sources):
+    """The «Источники:» block both clients expect: sources[n - 1] as [n], from 1, in order."""
+    return "\n".join(["Источники:", *(f"[{n}] {s.title}" for n, s in enumerate(sources, start=1))])
+
+
+@pytest.mark.parametrize(
+    ("written", "shown", "meant"),
+    [
+        pytest.param(
+            "Сдать один файл .sql [2]. Шкала — в критериях [1].",
+            "Сдать один файл .sql [1]. Шкала — в критериях [2].",
+            [2, 1],
+            id="out-of-order",
+        ),
+        pytest.param(
+            "Два запроса [1]. Шкала 6 + 4 [3][4]. INNER JOIN разобран в лекции [4].",
+            "Два запроса [1]. Шкала 6 + 4 [2][3]. INNER JOIN разобран в лекции [3].",
+            [1, 3, 4],
+            id="gap-and-adjacent",
+        ),
+        pytest.param(
+            "Шкала 6 + 4 [3]. Максимум 10 баллов [3]. Это практика 4 [1].",
+            "Шкала 6 + 4 [1]. Максимум 10 баллов [1]. Это практика 4 [2].",
+            [3, 1],
+            id="repeated",
+        ),
+        pytest.param(
+            "Один файл .sql [2]. Срок — в методичке [9].",
+            "Один файл .sql [1]. Срок — в методичке.",
+            [2],
+            id="out-of-range",
+        ),
+        pytest.param(
+            "Один файл .sql [0][2]. Цели — в практике [5][9].",
+            "Один файл .sql [1]. Цели — в практике [2].",
+            [2, 5],
+            id="out-of-range-next-to-a-citation",
+        ),
+        pytest.param("Срок — в методичке [9].", "Срок — в методичке.", [1], id="only-out-of-range"),
+        pytest.param("Один файл .sql.", "Один файл .sql.", [1], id="no-citations"),
+        pytest.param(
+            "Выберите `tags[3]` и `row[0]` [2].",
+            "Выберите `tags[3]` и `row[0]` [1].",
+            [2],
+            id="number-in-code",
+        ),
+    ],
+)
+def test_each_citation_opens_the_section_the_model_meant(deps, written, shown, meant):
+    """Both clients open the text's [n] as `reply.sources[n - 1]`, so the reply numbers the cited
+    sections 1..k in order of first citation, in the text and in the block alike. A number the
+    prompt did not give cites nothing and is dropped; with no citation left the first section is
+    the source, as before."""
+    reply, numbered = cited_answer(deps, written)
+    assert reply.status == "ok"
+    assert [s.anchor for s in reply.sources] == [numbered[n] for n in meant]
+    assert reply.text == f"{shown}\n\n{listed(reply.sources)}"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param("Сдать до 27.12.2026 [3].", id="date-then-citation"),
+        pytest.param("Сдать до 27.12[3].", id="citation-next-to-a-date"),
+        pytest.param("Сдать [3]27.12.2026.", id="date-next-to-a-citation"),
+        pytest.param("Сдать до 27 [9] декабря [2].", id="dropped-number-inside-a-date"),
+    ],
+)
+def test_the_date_guard_reads_the_answer_as_it_is_shown(deps, written):
+    """Renumbering does not change the guard's verdict, and a dropped number does not let a date
+    through: «27 [9] декабря» would be shown as «27 декабря». The sections shown instead are the
+    first three, each [n] opening `reply.sources[n - 1]`."""
+    reply, numbered = cited_answer(deps, written)
+    assert reply.text.startswith(render.DATE_GUARD_NOTE)
+    assert "27.12" not in reply.text and "27 декабря" not in reply.text
+    assert [s.anchor for s in reply.sources] == [numbered[n] for n in (1, 2, 3)]
+    for n, source in enumerate(reply.sources, start=1):
+        assert f"\n\n[{n}] {source.title}\n" in reply.text
+
+
 def test_nothing_found_in_materials(deps):
     agent, llm = make_agent([plan(search="квантовая хромодинамика", group="ИС-21")])
     reply = ask(
@@ -2265,7 +2358,8 @@ SQL_TEXT = "Один SQL-файл"
 def test_a_stored_choice_precedes_a_later_answer(deps, pdf_conflict):  # E3
     agent, llm, cid, _ = chosen_assignment(deps, "второе", [format_plan(), said(PDF_ANSWER)])
     reply = ask(agent, deps, cid, "В каком формате сдавать практику 4 по базам данных?")
-    assert reply.text.startswith(f"{CHOSEN_PDF}\n\n{PDF_ANSWER}")
+    # The only section the answer cites is the reply's first source, shown as [1].
+    assert reply.text.startswith(f"{CHOSEN_PDF}\n\n{PDF_ANSWER.replace('[2]', '[1]')}")
     assert "В материалах курса два разных требования" not in reply.text
     # The rejected section reaches neither the model nor the sources.
     _, user = llm.calls[-1][0]
