@@ -1,7 +1,8 @@
 // The editor of a course document: the whole Markdown text, replaced with `PUT`. What is typed
 // is kept outside the screen (lib/unsavedEdits) so a 401 does not lose it; «Сохранить» stands in
 // the header while editing, where the keyboard cannot cover it.
-import { useEffect, useState } from 'react'
+import { usePreventRemove } from 'expo-router'
+import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 
@@ -17,6 +18,13 @@ export function DocumentEditor({ document, onSaved, onClose }: { document: Docum
   const [markdown, setMarkdown] = useState(() => recallEdit<string>(key) ?? document.markdown)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const put = usePutMaterial()
+  // Leaving while the save is in flight («Назад», the swipe back, the tab pressed again) waits for
+  // it: the step back goes on once the save lands and is dropped when it fails, so the editor stays
+  // with the error and the typed text. Nothing asks about changes that are being saved.
+  const leaveAfterSave = useRef<(() => void) | null>(null)
+  usePreventRemove(put.isPending, ({ repeat }) => {
+    leaveAfterSave.current = repeat
+  })
   const isDirty = markdown !== document.markdown
 
   useEffect(() => {
@@ -36,6 +44,12 @@ export function DocumentEditor({ document, onSaved, onClose }: { document: Docum
         onSuccess: () => {
           forgetEdit(key)
           onSaved()
+          const leave = leaveAfterSave.current
+          leaveAfterSave.current = null
+          leave?.()
+        },
+        onError: () => {
+          leaveAfterSave.current = null
         },
       },
     )

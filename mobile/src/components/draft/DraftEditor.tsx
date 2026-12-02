@@ -1,7 +1,8 @@
 // The editor of a draft: title, text, group and deadline. Only changed fields are sent; a server
 // message about one field is shown at that field. What is typed is kept outside the screen
 // (lib/unsavedEdits), so a 401 or a step back does not lose it; reopening the editor restores it.
-import { useEffect, useState } from 'react'
+import { usePreventRemove } from 'expo-router'
+import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 
 import { ApiError } from '@/api/errors'
@@ -74,6 +75,13 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   const [formError, setFormError] = useState<string | null>(null)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const patch = usePatchDraft(draft.id)
+  // Leaving while the save is in flight («Назад», the swipe back, the tab pressed again) waits for
+  // it: the step back goes on once the save lands and is dropped when it fails, so the editor stays
+  // with the error and the typed text. Nothing asks about changes that are being saved.
+  const leaveAfterSave = useRef<(() => void) | null>(null)
+  usePreventRemove(patch.isPending, ({ repeat }) => {
+    leaveAfterSave.current = repeat
+  })
 
   const deadline = fromDeadlineField(form.deadline, offset)
   const changes: DraftPatch = {}
@@ -115,8 +123,12 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
       onSuccess: saved => {
         forgetEdit(key)
         onSaved(saved)
+        const leave = leaveAfterSave.current
+        leaveAfterSave.current = null
+        leave?.()
       },
       onError: error => {
+        leaveAfterSave.current = null
         const field = fieldOf(error)
         const message = error instanceof Error ? error.message : 'Запрос не выполнен.'
         if (field) setFieldErrors({ [field]: message })

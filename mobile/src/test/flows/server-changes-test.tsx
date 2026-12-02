@@ -1,13 +1,13 @@
 // What the server changed after the working screens were built: a busy database answers 503
-// `database_busy` with a sentence of its own, and a save the teacher leaves while it is in flight
-// is carried out if it lands and kept for the next opening if it fails (the web's #24). The phone
-// never asks «Уйти без сохранения?»: the typed text lives outside the screen.
+// `database_busy` with a sentence of its own; and the web's #24: leaving an editor while its save is
+// in flight waits for the save, goes on once it lands and is dropped when it fails, so the teacher
+// stays with the error and the typed text. Nothing asks «Уйти без сохранения?» about a save.
 import { userEvent } from '@testing-library/react-native'
 import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 
 import { forgetAllEdits } from '@/lib/unsavedEdits'
 import { TOKEN_KEY } from '@/session'
-import { DRAFT_ASSIGNMENT, DRAFT_VERSIONS } from '../fixtures'
+import { DRAFT_ASSIGNMENT, DRAFT_VERSIONS, MATERIAL } from '../fixtures'
 import { secureStoreMock } from '../secure-store'
 import { apiError, SIGNED_IN_ROUTES, stubServer } from '../server'
 
@@ -28,6 +28,18 @@ function held() {
   })
   return { promise, release }
 }
+
+/** Lets whatever is already on its way happen (a navigation, an answer); timers are fake here. */
+async function settle() {
+  for (let round = 0; round < 5; round += 1) {
+    await act(async () => {
+      jest.advanceTimersByTime(0)
+    })
+  }
+}
+
+type Answer = () => { status?: number; body: unknown }
+const busy: Answer = () => apiError(503, 'database_busy', BUSY) as { status: number; body: unknown }
 
 describe('a busy database', () => {
   it('leaves a draft save unsaved with the server sentence, and does not try again by itself', async () => {
@@ -51,8 +63,8 @@ describe('a busy database', () => {
   })
 })
 
-describe('«Сохранить», then leaving at once', () => {
-  async function saveAndLeave(answer: () => { status?: number; body: unknown }) {
+describe('the draft editor: «Сохранить», then «Назад» at once', () => {
+  async function saveAndLeave(answer: Answer) {
     const patch = held()
     let draft: typeof DRAFT_ASSIGNMENT = DRAFT_ASSIGNMENT
     stubServer({
@@ -72,16 +84,18 @@ describe('«Сохранить», then leaving at once', () => {
     await user.press(await screen.findByRole('button', { name: 'Изменить' }))
     await user.type(screen.getByLabelText('Заголовок'), ' — к среде')
     await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
-    // No question about leaving: the screen goes back at once while the save is in flight.
     await user.press(screen.getByRole('button', { name: 'Назад' }))
-    await screen.findByText(/черновик/)
+    await settle()
+    // The step back waits for the save in flight, and nothing asks about leaving.
+    expect(screen.getByTestId('draft-editor')).toBeOnTheScreen()
     expect(screen.queryByText(/Уйти без сохранения/)).toBeNull()
     await act(async () => patch.release())
     return user
   }
 
-  it('a save that lands is carried out: the draft opens at its new version with nothing to restore', async () => {
+  it('goes back once the save lands; the draft opens at its new version with nothing to restore', async () => {
     const user = await saveAndLeave(() => ({ body: SAVED }))
+    await waitFor(() => expect(screen.queryByTestId('draft-editor')).toBeNull())
     await user.press(await screen.findByText(SAVED.current.title))
     await waitFor(() => expect(screen.getByTestId('draft-version')).toHaveTextContent('Версия 3'))
     await user.press(screen.getByRole('button', { name: 'Изменить' }))
@@ -89,11 +103,51 @@ describe('«Сохранить», then leaving at once', () => {
     expect(screen.getByLabelText('Заголовок').props.value).toBe(SAVED.current.title)
   })
 
-  it('a save that fails keeps the typed text for the next opening of the editor', async () => {
-    const user = await saveAndLeave(() => apiError(503, 'database_busy', BUSY) as { status: number; body: unknown })
-    await user.press(await screen.findByText(DRAFT_ASSIGNMENT.current.title))
-    await user.press(await screen.findByRole('button', { name: 'Изменить' }))
-    expect(screen.getByText('Восстановлена несохранённая правка')).toBeOnTheScreen()
+  it('stays on the editor with the error and the typed text when the save fails', async () => {
+    await saveAndLeave(busy)
+    expect(await screen.findByText(BUSY)).toBeOnTheScreen()
+    await settle()
+    expect(screen.getByTestId('draft-editor')).toBeOnTheScreen()
     expect(screen.getByLabelText('Заголовок').props.value).toBe(`${DRAFT_ASSIGNMENT.current.title} — к среде`)
+  })
+})
+
+describe('the material editor: «Сохранить», then «Назад» at once', () => {
+  const ADDED = '\nНовая строка.'
+
+  async function saveAndLeave(answer: Answer) {
+    const put = held()
+    stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/materials/db/praktika-4': { body: MATERIAL },
+      'PUT /api/materials/db/praktika-4': async () => {
+        await put.promise
+        return answer()
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: '/more/materials/db/praktika-4' })
+    await screen.findByText('Задание')
+    const user = userEvent.setup()
+    await user.press(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    await user.type(screen.getByLabelText('Текст документа'), ADDED)
+    await user.press(screen.getAllByRole('button', { name: 'Сохранить' })[0])
+    await user.press(screen.getByRole('button', { name: 'Назад' }))
+    await settle()
+    expect(screen.getByLabelText('Текст документа')).toBeOnTheScreen()
+    expect(screen.queryByText(/Уйти без сохранения/)).toBeNull()
+    await act(async () => put.release())
+  }
+
+  it('goes back once the save lands', async () => {
+    await saveAndLeave(() => ({ body: { anchors: ['db/praktika-4#intro'] } }))
+    await waitFor(() => expect(screen.queryByLabelText('Текст документа')).toBeNull())
+    expect(await screen.findByText('Журнал действий')).toBeOnTheScreen()
+  })
+
+  it('stays on the editor with the error and the typed text when the save fails', async () => {
+    await saveAndLeave(busy)
+    expect(await screen.findByText(BUSY)).toBeOnTheScreen()
+    await settle()
+    expect(screen.getByLabelText('Текст документа').props.value).toBe(`${MATERIAL.markdown}${ADDED}`)
   })
 })
