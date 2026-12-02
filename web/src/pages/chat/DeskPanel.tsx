@@ -17,6 +17,7 @@ import type { DeskItem } from './deskItem'
 import { sourceHref } from '../../app/links'
 import { DraftSheet } from '../../components/DraftSheet'
 import { Sheet } from '../../components/Sheet'
+import type { EditState } from '../../components/useUnsavedChanges'
 import { ReviewTable } from './cards'
 
 export function SourceFragment({ anchor }: { anchor: string }) {
@@ -93,10 +94,10 @@ export interface DeskContentProps {
   item: DeskItem
   /** Shows another item (a source of the draft, another source of the list); the page guards unsaved edits. */
   onShow: (item: DeskItem) => void
-  onDirtyChange: (isDirty: boolean) => void
+  onEditStateChange: (state: EditState) => void
 }
 
-export function DeskContent({ item, onShow, onDirtyChange }: DeskContentProps) {
+export function DeskContent({ item, onShow, onEditStateChange }: DeskContentProps) {
   const openDraftSource = (source: SourceRef) =>
     onShow({ kind: 'sources', title: 'Источник черновика', sources: [source], selected: source.anchor })
 
@@ -112,7 +113,7 @@ export function DeskContent({ item, onShow, onDirtyChange }: DeskContentProps) {
           headingLevel={2}
           titleSize={3}
           onOpenSource={openDraftSource}
-          onDirtyChange={onDirtyChange}
+          onEditStateChange={onEditStateChange}
         />
       )
     case 'review':
@@ -131,7 +132,7 @@ export function DeskContent({ item, onShow, onDirtyChange }: DeskContentProps) {
             headingLevel={2}
             titleSize={3}
             onOpenSource={openDraftSource}
-            onDirtyChange={onDirtyChange}
+            onEditStateChange={onEditStateChange}
           />
         </VStack>
       )

@@ -24,6 +24,7 @@ import { DRAFT_KIND_LABELS } from '../app/labels'
 import { sourceHref } from '../app/links'
 import { NARROW_QUERY, PHONE_QUERY, useMediaPreference } from '../motion/useMediaPreference'
 import { DraftEditor } from './draft/DraftEditor'
+import type { EditState } from './useUnsavedChanges'
 import { DraftPublication } from './draft/DraftPublication'
 import { Versions } from './draft/Versions'
 import { PlainText } from './PlainText'
@@ -45,8 +46,8 @@ export interface DraftSheetProps {
   titleSize?: 2 | 3
   /** Opens a source of the draft in place (the conversation's desk panel); without it a source links to its material. */
   onOpenSource?: (source: SourceRef) => void
-  /** Told whether the editor holds unsaved changes, so a panel around the sheet can ask before closing. */
-  onDirtyChange?: (isDirty: boolean) => void
+  /** Told whether the editor holds unsaved changes or a save in flight, so a panel around the sheet can ask (or wait) before closing. */
+  onEditStateChange?: (state: EditState) => void
 }
 
 function DraftReading({
@@ -101,7 +102,7 @@ export function DraftSheet({
   headingLevel = 2,
   titleSize = 2,
   onOpenSource,
-  onDirtyChange,
+  onEditStateChange,
 }: DraftSheetProps) {
   const draftQuery = useDraft(draftId)
   const versionsQuery = useDraftVersions(draftId)
@@ -194,7 +195,7 @@ export function DraftSheet({
             )
           }}
           onClose={() => setMode('read')}
-          onDirtyChange={onDirtyChange}
+          onEditStateChange={onEditStateChange}
         />
       ) : (
         <DraftReading version={older ?? current} headingLevel={headingLevel} titleSize={titleSize} isTight={isPanel || isPhone} />
