@@ -259,6 +259,10 @@ def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -
     )
 
 
+def course_selected(title: str) -> str:
+    return f"Курс выбран в списке: {title}."
+
+
 def chosen_requirement(title: str) -> str:
     return f"Действующим вы назвали требование: {title}."
 

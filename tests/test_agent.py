@@ -172,6 +172,149 @@ def test_named_course_is_searched_directly(deps):
     assert "pending_plan" not in deps.conversations.get_state(cid)
 
 
+def test_selected_course_answers_the_course_question_in_advance(deps):
+    agent, llm = make_agent([plan(search="что сдавать JOIN"), said("Нужно сдать CSV-файл [1].")])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, "Что сдавать по JOIN?", course_id="da")
+    assert reply.text.startswith(render.course_selected("Анализ данных") + "\n\n")
+    assert render.course_selected("Анализ данных") == "Курс выбран в списке: Анализ данных."
+    assert steps(reply) == [("search_course", "ok")] and len(llm.calls) == 2
+    assert reply.sources and all(s.anchor.startswith("da/") for s in reply.sources)
+    assert "pending_plan" not in deps.conversations.get_state(cid)
+
+
+def test_course_named_in_the_message_wins_over_the_selected_one(deps):
+    agent, _ = make_agent(
+        [plan(search="формат сдачи практики 4", course="Базы данных"), said("Файл .sql [1].")]
+    )
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create(TEACHER),
+        "В каком формате сдавать практику 4 по базам данных?",
+        course_id="da",
+    )
+    assert "Курс выбран в списке" not in reply.text
+    assert steps(reply) == [("search_course", "ok")]
+    assert reply.sources and all(s.anchor.startswith("db/") for s in reply.sources)
+
+
+def test_without_a_selection_the_course_is_asked(deps):
+    _, llm, cid, reply = clarification(deps)
+    assert reply.text == render.clarify_course(COURSES) and len(llm.calls) == 1
+    assert "pending_plan" in deps.conversations.get_state(cid)
+
+
+def test_selection_does_not_change_the_answer_to_a_clarification(deps):
+    agent, llm, cid, _ = clarification(deps, [said("Нужно сдать файл .sql [1].")])
+    reply = ask(agent, deps, cid, "Базы данных", course_id="da")
+    assert len(llm.calls) == 2 and steps(reply) == [("search_course", "ok")]
+    assert "Курс выбран в списке" not in reply.text
+    assert reply.sources and all(s.anchor.startswith("db/") for s in reply.sources)
+
+
+def test_selected_course_creates_like_the_course_named_in_words(deps):
+    def create(text, script, **kw):
+        agent, llm = make_agent(script)
+        reply = ask(agent, deps, deps.conversations.create(TEACHER), text, **kw)
+        draft = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER)
+        return reply, llm, draft
+
+    named, named_llm, named_draft = create(
+        "Подготовь задание по JOIN по анализу данных",
+        [plan(search="JOIN", make=["assignment"], course="Анализ данных"), said(SUGGESTION)],
+    )
+    chosen, chosen_llm, chosen_draft = create(
+        "Подготовь задание по JOIN",
+        [plan(search="JOIN", make=["assignment"]), said(SUGGESTION)],
+        course_id="da",
+    )
+    assert steps(chosen) == steps(named) == [("search_course", "ok"), ("save_draft", "ok")]
+    assert len(chosen_llm.calls) == len(named_llm.calls) == 2
+    assert (chosen_draft.kind, chosen_draft.course_id, chosen_draft.current.group_id) == (
+        named_draft.kind,
+        named_draft.course_id,
+        named_draft.current.group_id,
+    )
+    assert chosen_draft.course_id == "da"
+    assert chosen_draft.current.body == named_draft.current.body
+    assert chosen.text == f"{render.course_selected('Анализ данных')}\n\n{named.text}"
+
+
+DA_SELECTED = render.course_selected("Анализ данных")
+
+
+def test_a_group_of_another_course_keeps_the_selection_out(deps):
+    agent, _ = make_agent([plan(search="что сдавать JOIN", group="ИС-21"), said("Файл .sql [1].")])
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create(TEACHER),
+        "Что сдавать по JOIN для ИС-21?",
+        course_id="da",
+    )
+    assert DA_SELECTED not in reply.text
+    assert steps(reply) == [("search_course", "ok")]
+    assert reply.sources and all(s.anchor.startswith("db/") for s in reply.sources)
+
+
+def test_publishing_the_current_draft_ignores_the_selection(deps):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, deadline=DEADLINE)
+    agent, _ = make_agent([plan(publish=True)])
+    reply = ask(agent, deps, cid, "Опубликуй", course_id="da")
+    assert DA_SELECTED not in reply.text
+    assert steps(reply) == [("prepare_publication", "ok")]
+    assert reply.preview is not None and reply.preview.draft_id == draft.id
+    saved = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER)
+    assert saved.course_id == "db" and saved.current.version == 1
+
+
+@pytest.mark.parametrize("search", ["", "требование к файлу"])
+def test_an_edit_of_the_current_draft_ignores_the_selection(deps, search):
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([plan(edit=True, search=search), said("Файл назовите по фамилии.")])
+    reply = ask(agent, deps, cid, "Добавь требование назвать файл по фамилии", course_id="da")
+    assert DA_SELECTED not in reply.text
+    assert steps(reply) == [("update_draft", "ok")]
+    saved = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER)
+    assert saved.course_id == "db" and saved.current.group_id == "ИС-21"
+    assert saved.current.body == "Два запроса\n\nФайл назовите по фамилии."
+
+
+def test_small_talk_ignores_the_selection(deps):
+    agent, _ = make_agent([plan(), said("Здравствуйте!")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Привет", course_id="da")
+    assert reply.text == "Здравствуйте!" and reply.trace == []
+
+
+def test_the_schedule_of_the_selected_course(deps):
+    agent, _ = make_agent([plan(schedule="today")])
+    reply = ask(
+        agent, deps, deps.conversations.create(TEACHER), "Что у меня сегодня?", course_id="da"
+    )
+    assert reply.text == (
+        "Курс выбран в списке: Анализ данных.\n\n"
+        "Занятия на сегодня (02.12.2026), курс «Анализ данных»:\n"
+        "- 02.12.2026, 11:00–12:30 — Анализ данных, практика, группа ПИ-22, аудитория Б-204."
+        " Тема: SQL JOIN."
+    )
+    assert steps(reply) == [("get_schedule", "ok")]
+
+
+def test_the_selection_note_comes_before_a_deadline_notice(deps):
+    agent, _ = make_agent(
+        [plan(search="что сдавать JOIN", deadline="20.12.2026 18:00"), said("CSV-файл [1].")]
+    )
+    reply = ask(
+        agent, deps, deps.conversations.create(TEACHER), "Что сдавать по JOIN?", course_id="da"
+    )
+    assert reply.text.startswith(
+        f"{DA_SELECTED}\n\n{render.DEADLINE_NOTICES['deadline_ignored']}\n\n"
+    )
+
+
 def test_missing_deadline_is_stated_by_the_server(deps):  # S4
     agent, llm = make_agent(
         [plan(search="дедлайн практика", group="ИС-21"), said("Срок назначает преподаватель [1].")]
@@ -2079,6 +2222,39 @@ def test_the_teachers_choice_resumes_the_assignment(deps, pdf_conflict, answer):
     state = deps.conversations.get_state(cid)
     assert "pending_plan" not in state
     assert state["format_choices"] == {f"{SQL_FORMAT}|{PDF_FORMAT}": PDF_FORMAT}
+
+
+def test_a_selection_does_not_change_the_answer_to_the_format_question(deps, pdf_conflict):
+    agent, llm = make_agent([assignment_plan(), said(SUGGESTION)])
+    cid = deps.conversations.create(TEACHER)
+    asked = ask(agent, deps, cid, E3_ASSIGNMENT)
+    assert asked.text == CONFLICT_TEXT
+    reply = ask(agent, deps, cid, "второе", course_id="da")
+    assert render.course_selected("Анализ данных") not in reply.text
+    assert len(llm.calls) == 2 and [s.tool for s in reply.trace] == ["search_course", "save_draft"]
+    draft = deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER)
+    assert (draft.course_id, draft.current.group_id) == ("db", "ИС-21")
+    assert "practice4.pdf" in draft.current.body and "practice4.sql" not in draft.current.body
+    assert all(s.anchor.startswith("db/") for s in reply.sources)
+    choices = deps.conversations.get_state(cid)["format_choices"]
+    assert choices == {f"{SQL_FORMAT}|{PDF_FORMAT}": PDF_FORMAT}
+
+
+def test_a_selection_does_not_fill_a_resumed_plan_without_a_course(deps, pdf_conflict):
+    # Today the stored plan always carries the course the turn settled on. A plan stored
+    # without a course or a group is still resumed as it was: the course is asked, the
+    # selection does not answer for it.
+    agent, _ = make_agent([assignment_plan(), said(SUGGESTION)])
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, E3_ASSIGNMENT)
+    pending = deps.conversations.get_state(cid)["pending_plan"]
+    assert pending["plan"]["course"] == "Базы данных"
+    stored = {**pending["plan"], "course": "", "group": ""}
+    deps.conversations.update_state(cid, pending_plan={**pending, "plan": stored})
+    reply = ask(agent, deps, cid, "второе", course_id="da")
+    assert reply.text == render.clarify_course(COURSES)
+    assert drafts_of(deps) == []
+    assert deps.conversations.get_state(cid)["pending_plan"]["plan"]["course"] == ""
 
 
 PDF_TITLE = "Дополнение к практике 4 — Дополнение к практике 4. Формат сдачи"
