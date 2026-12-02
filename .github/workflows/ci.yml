@@ -42,10 +42,69 @@ jobs:
 
   image:
     runs-on: ubuntu-latest
+    # A server that accepts a connection and never answers must not hold the job for hours.
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       # Built only, never pushed: the stand builds its own image (deploy/rollout.sh).
       - run: docker build .
+      # Deliverable D1: the jury's one-command start (README) on this clean checkout.
+      # No secrets: GIGACHAT_API_KEY and DEMO_ACCESS_CODE stay empty, the offline stand-in answers.
+      - name: Start the stand as the README tells the jury
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          docker compose up --build -d
+      # Polled rather than `up --wait`: the one-shot data-owner service exits by design, and
+      # `--wait` can count that as a failure; app starts only after it exits successfully.
+      - name: Wait for /api/health (up to 180 s)
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if curl -fsS --max-time 5 http://localhost:8000/api/health >/dev/null 2>&1; then
+              echo "the stand answers"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the stand did not answer /api/health within 180 s" >&2
+          exit 1
+      - name: Check what the jury will see
+        run: |
+          set -euo pipefail
+          out=$(mktemp -d)
+
+          code=$(curl -sS --max-time 15 -o "$out/health.json" -w '%{http_code}' http://localhost:8000/api/health)
+          [ "$code" = 200 ] || { echo "GET /api/health answered $code" >&2; exit 1; }
+          python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["status"] == "ok", d' "$out/health.json"
+          grep -q '"status":"ok"' "$out/health.json"
+
+          code=$(curl -sS --max-time 15 -o "$out/index.html" -w '%{http_code}' http://localhost:8000/)
+          [ "$code" = 200 ] || { echo "GET / answered $code" >&2; exit 1; }
+          [ "$(head -c 15 "$out/index.html")" = '<!doctype html>' ] ||
+            { echo "GET / is not the web client's HTML:" >&2; head -c 300 "$out/index.html" >&2; exit 1; }
+
+          code=$(curl -sS --max-time 15 -o "$out/login.json" -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"teacher_id":"teacher-demo"}' http://localhost:8000/api/auth/demo-login)
+          [ "$code" = 200 ] || { echo "POST /api/auth/demo-login answered $code" >&2; cat "$out/login.json" >&2; exit 1; }
+          python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["token"]' "$out/login.json"
+
+          # The server process (PID 1 in the container), not just the image's USER line.
+          uid=$(docker compose exec -T app python -c 'import os; print(os.stat("/proc/1").st_uid)')
+          echo "app runs as uid $uid"
+          [ "$uid" != 0 ] || { echo "the app container runs as root" >&2; exit 1; }
+          echo "D1: health, web client, demo login and non-root user all as expected"
+      - name: Show the stand and stop it
+        if: always()
+        run: |
+          set -uo pipefail
+          docker compose ps -a || true
+          docker compose logs --no-color --tail 80 || true
+          docker compose down -v || true
 
   e2e:
     runs-on: ubuntu-latest
