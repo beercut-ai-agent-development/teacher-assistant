@@ -51,14 +51,5 @@
     "test": "jest",
     "api:types": "npx --yes openapi-typescript@7.13.0 http://127.0.0.1:8010/openapi.json -o src/api/schema.d.ts"
   },
-  "private": true,
-  "jest": {
-    "preset": "jest-expo",
-    "setupFilesAfterEnv": [
-      "./jest.setup.ts"
-    ],
-    "testMatch": [
-      "<rootDir>/src/**/*-test.[jt]s?(x)"
-    ]
-  }
+  "private": true
 }

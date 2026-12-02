@@ -96,8 +96,8 @@ export default function ChatScreen() {
   const { width, fontScale } = useWindowDimensions()
   const columns = width >= 340 && fontScale <= 1.4
   const { token } = useSession()
-  useChatDraft()
-  const id = shownThread()
+  const draft = useChatDraft()
+  const id = draft.thread
   const me = useMe()
   const courses = me.data?.courses ?? []
   const [showThreads, setShowThreads] = useState(false)
@@ -132,7 +132,7 @@ export default function ChatScreen() {
     const current = attachedWork()
     if (named && current?.id === named.id && current.name !== named.name) attachWork({ id: named.id, name: named.name })
   }, [handedOverWork.data])
-  const work = attachedWork()
+  const work = draft.work
   const letGoOfWork = (submission: AttachedWork) => {
     if (handedOverNow.current === submission.id) router.setParams({ [ATTACHED_WORK_PARAM]: '' })
   }
@@ -162,6 +162,8 @@ export default function ChatScreen() {
       isFromComposer,
       token,
     }
+    // No `finally`: the React Compiler cannot compile a component that has one, and this screen is
+    // meant to be compiled (the tests run it compiled, as the phone does). The catch takes every error.
     try {
       await send.mutateAsync(message)
       if (submission) letGoOfWork(submission)
@@ -171,9 +173,8 @@ export default function ChatScreen() {
       if (isCurrentSession(message) && !(error instanceof ApiError && error.status === 401)) {
         setSendError({ thread, text: unsentMessage(error, isFromComposer) })
       }
-    } finally {
-      inFlight.delete(slot)
     }
+    inFlight.delete(slot)
   }
 
   function selectThread(thread: string) {
@@ -191,7 +192,7 @@ export default function ChatScreen() {
   const isEmpty = !id && !pending && !liveTurns.length
   const isLoadingView = Boolean(id) && history.isPending && !liveTurns.length
   const isErrorView = Boolean(history.error) && !hasContent
-  const text = composerText(id)
+  const text = draft.text
 
   let transcript
   if (isEmpty) {
@@ -306,7 +307,7 @@ export default function ChatScreen() {
           }}
           onReviewAttachment={() => void sendMessage(REVIEW_REQUEST, true, work)}
           template={template} onTemplateChange={setTemplate}
-          courses={courses} courseId={chosenCourse(id)} onCourseChange={courseId => chooseCourse(id, courseId)} />
+          courses={courses} courseId={draft.courseId} onCourseChange={courseId => chooseCourse(id, courseId)} />
       )}
       <ChatSheet item={sheet} onClose={() => setSheet(null)} />
     </KeyboardAvoidingView>
