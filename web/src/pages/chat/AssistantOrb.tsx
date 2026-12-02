@@ -1,4 +1,4 @@
-// The assistant's one identity: an orb. Large on the landing (the hero), mid-sized where a reply
+// The assistant's one identity: an orb, a sphere of slowly flowing light with a luminous rim. Large on the landing (the hero), mid-sized where a reply
 // is being written (thinking: it acts as if hovered), and, once the reply is in, a small still
 // disc beside every reply — the same orb at rest. The live orb is the React Bits Orb (WebGL2);
 // where it cannot or should not run — reduced motion, no WebGL, a lost context, or another orb
@@ -16,10 +16,12 @@ export type OrbRole = 'hero' | 'thinking' | 'settling'
 /** How long a fresh reply's mark stays alive after the reply arrived, before it comes to rest. */
 export const SETTLE_MS = 400
 
-const TUNING: Record<OrbRole, { speed: number; glow: number; hoverIntensity: number }> = {
-  hero: { speed: 0.55, glow: 1.2, hoverIntensity: 0.8 },
-  thinking: { speed: 1.5, glow: 1.5, hoverIntensity: 1.2 },
-  settling: { speed: 0.6, glow: 1.1, hoverIntensity: 0.5 },
+// Thinking is plainly more alive than idle: the ribbons flow about four times as fast, the rim
+// burns brighter and the sphere breathes. Settling flows slowly down to rest.
+const TUNING: Record<OrbRole, { speed: number; glow: number; hoverIntensity: number; flow: number; breath: number }> = {
+  hero: { speed: 0.55, glow: 1.2, hoverIntensity: 0.8, flow: 0.9, breath: 0 },
+  thinking: { speed: 1.5, glow: 1.9, hoverIntensity: 1.2, flow: 1.4, breath: 0.035 },
+  settling: { speed: 0.6, glow: 1.1, hoverIntensity: 0.5, flow: 0.45, breath: 0 },
 }
 
 export function AssistantOrb({ role, className }: { role: OrbRole; className?: string }) {
@@ -66,11 +68,19 @@ export function AssistantOrb({ role, className }: { role: OrbRole; className?: s
           forceHoverState={role === 'thinking'}
           followCursor={role === 'hero'}
           rotateOnHover
+          // A sphere, not a blob: the rim wobbles a little, the glass stays round.
+          wobble={0.45}
           clickPulse={false}
           intro={role === 'hero'}
           // WebGL that fails after the probe said yes (no context, a program that does not link)
           // puts the disc back rather than leave a blank hole where the orb should be.
           onFail={giveUp}
+          body={{
+            colors: [colors.orbCore, colors.orbTeal, colors.orbBlue, colors.orbViolet],
+            flow: tuning.flow,
+            breath: tuning.breath,
+            isDaylight: appearance === 'light',
+          }}
         />
       )}
     </span>

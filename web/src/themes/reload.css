@@ -50,8 +50,11 @@
   --reload-orb-teal: light-dark(#2ec4a6, #3ad8b8);
   --reload-orb-blue: light-dark(#3d8be0, #4f9ef0);
   --reload-orb-mint: light-dark(#c3fff4, #b8fff0);
-  /* The ground under the live orb: on white it needs the deep night it has on dark to glow against */
-  --reload-orb-ground: light-dark(#0e3b4f, #0e3b4f00);
+  --reload-orb-violet: light-dark(#5743ee, #6656f0);
+  /* What the sphere casts on the page: a soft blue shadow on paper, a teal glow on the dark ground */
+  --reload-orb-shadow: light-dark(#2f5fb82e, #2bbfc238);
+  /* The highlight on the still sphere's glass */
+  --reload-orb-gloss: light-dark(#ffffffcc, #ffffffb3);
 }
 /* palette:end */
 
@@ -420,22 +423,29 @@
   margin: calc(var(--reload-orb-size, var(--spacing-8)) * -.3);
 }
 
-/* The live orb draws light on a transparent canvas: on dark paper it glows, on white it would be a
-   pale ring. A deep disc under it, in the light theme only, gives it the same night to glow in. */
+/* The sphere sits on the page: a soft coloured shadow under the live canvas, still (the canvas
+   draws the sphere, its rim and its halo; nothing here animates). */
 .reload-orb[data-live]::before {
   content: "";
   position: absolute;
-  inset: 10%;
+  inset: 24% 22% 14%;
   border-radius: 50%;
-  background: radial-gradient(circle closest-side, var(--reload-orb-ground) 84%, transparent);
+  background: radial-gradient(closest-side, var(--reload-orb-shadow), transparent);
+  translate: 0 12%;
 }
 
+/* The still orb (the mark beside a finished reply, and every fallback): the same sphere in CSS —
+   a highlight on the glass, a mint ribbon across a blue body, violet depth at the limb, a teal rim. */
 .reload-orb:not([data-live]) {
   background:
-    radial-gradient(circle at 34% 28%, var(--reload-orb-mint), transparent 28%),
-    radial-gradient(circle at 50% 50%, var(--reload-orb-core) 36%, transparent 37%),
-    conic-gradient(from 200deg, var(--reload-orb-teal), var(--reload-orb-blue), var(--reload-orb-mint), var(--reload-orb-teal));
-  box-shadow: 0 0 calc(var(--reload-orb-size, var(--spacing-8)) * .35) var(--reload-halo);
+    radial-gradient(circle at 33% 27%, var(--reload-orb-gloss), transparent 17%),
+    radial-gradient(ellipse 78% 26% at 52% 52%, var(--reload-orb-teal), transparent 72%),
+    radial-gradient(ellipse 62% 20% at 40% 68%, var(--reload-orb-mint), transparent 70%),
+    radial-gradient(circle at 42% 36%, var(--reload-orb-blue), var(--reload-orb-core) 68%, var(--reload-orb-violet) 100%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--reload-orb-teal) 70%, transparent),
+    inset 0 calc(var(--reload-orb-size, var(--spacing-8)) * -.08) calc(var(--reload-orb-size, var(--spacing-8)) * .16) color-mix(in srgb, var(--reload-orb-violet) 55%, transparent),
+    0 calc(var(--reload-orb-size, var(--spacing-8)) * .08) calc(var(--reload-orb-size, var(--spacing-8)) * .3) var(--reload-orb-shadow);
 }
 
 .reload-greeting .reload-orb {

@@ -17,6 +17,7 @@ const TOKENS: Record<keyof typeof palette.light, string> = {
   orbTeal: '--reload-orb-teal',
   orbBlue: '--reload-orb-blue',
   orbMint: '--reload-orb-mint',
+  orbViolet: '--reload-orb-violet',
 }
 
 function cssPair(token: string): [string, string] {

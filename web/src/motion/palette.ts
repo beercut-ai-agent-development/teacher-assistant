@@ -16,6 +16,8 @@ export const palette = {
     orbTeal: '#2ec4a6',
     orbBlue: '#3d8be0',
     orbMint: '#c3fff4',
+    /** --reload-orb-violet: the logo's violet, the depth of the orb's sphere. */
+    orbViolet: '#5743ee',
   },
   dark: {
     canvas: '#0b0f10',
@@ -26,6 +28,7 @@ export const palette = {
     orbTeal: '#3ad8b8',
     orbBlue: '#4f9ef0',
     orbMint: '#b8fff0',
+    orbViolet: '#6656f0',
   },
 } as const
 

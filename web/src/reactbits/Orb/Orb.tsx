@@ -1,6 +1,7 @@
 // React Bits «Orb» (TS-CSS), from https://reactbits.dev/r/Orb-TS-CSS.json; see ../LICENSE.md.
 // Added for this project: the global class names carry an «rb-» prefix so they cannot collide, and
-// `onFail` reports a WebGL that will not draw after all (no context, a program that does not link).
+// `onFail` reports a WebGL that will not draw after all (no context, a program that does not link),
+// and `body` fills the ring with a sphere of flowing aurora ribbons (ORB_BODY in the fragment shader).
 import { useEffect, useRef, type CSSProperties } from 'react';
 import './Orb.css';
 
@@ -29,6 +30,19 @@ export interface OrbProps {
   className?: string;
   style?: CSSProperties;
   onFail?: () => void;
+  body?: OrbBody;
+}
+
+/** A local addition: the ring's inside as a glass sphere with aurora ribbons flowing in it. */
+export interface OrbBody {
+  /** The glass at the centre, the light of the ribbons, the sky between them, the depth at the limb. */
+  colors: [glass: string, light: string, sky: string, depth: string];
+  /** How fast the ribbons flow, relative to the orb's own clock. */
+  flow: number;
+  /** How far the sphere breathes in and out (0 for still). */
+  breath: number;
+  /** A light page: the glass is lifted so the sphere is not a dark hole on paper. */
+  isDaylight: boolean;
 }
 
 type Settings = {
@@ -90,6 +104,14 @@ uniform float uReveal;
 uniform float uOpacity;
 uniform float uTrail;
 uniform vec2 uTilt;
+uniform float uBodyOn;
+uniform vec3 uBodyGlass;
+uniform vec3 uBodyLight;
+uniform vec3 uBodySky;
+uniform vec3 uBodyDepth;
+uniform float uFlow;
+uniform float uBreath;
+uniform float uDay;
 out vec4 outColor;
 
 vec3 hash33(vec3 p3) {
@@ -122,7 +144,66 @@ float light2(float intensity, float attenuation, float dist) {
   return intensity / (1.0 + dist * dist * attenuation);
 }
 
+mat2 spin2(float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, s, -s, c);
+}
+
+// ORB_BODY (local): a glass sphere of radius R with aurora ribbons flowing through its volume,
+// after the project's earlier AuroraOrb. Returns the colour and the sphere's coverage.
+vec4 sphereBody(vec2 uv, float R) {
+  float len = length(uv);
+  float coverage = 1.0 - smoothstep(R - 0.014, R + 0.004, len);
+  if (coverage <= 0.0) return vec4(0.0);
+  vec2 p = uv / R;
+  float z = sqrt(max(1.0 - dot(p, p), 0.0));
+  vec3 normal = vec3(p, z);
+  float t = uTime * uFlow;
+
+  // Ribbons: a few slices through the rotating volume behind the surface.
+  vec3 light = vec3(0.0);
+  float transmission = 1.0;
+  const int STEPS = 14;
+  float stride = 2.0 * z / float(STEPS);
+  mat2 turn = spin2(t * 0.5);
+  mat2 tilt = spin2(-0.45 + sin(t * 0.37) * 0.3);
+  for (int i = 0; i < STEPS; i++) {
+    vec3 q = vec3(p, z - (float(i) + 0.5) * stride);
+    q.xz = turn * q.xz;
+    q.xy = tilt * q.xy;
+    float phase = q.z * 4.6 + q.x * 3.4 - t * 1.1;
+    float ripple = sin(phase + sin(q.z * 3.6 - t * 0.7) * 0.9);
+    float fold = q.y + ripple * 0.3 + sin(3.0 * q.x - 3.4 * q.z + t * 0.8) * 0.16;
+    // Gaussian bands: bright ribbons with clear glass between them, not a haze.
+    float ribbon = exp(-pow((fold - 0.16) * 9.0, 2.0));
+    float under = exp(-pow((fold + 0.34 + sin(phase * 0.6) * 0.14) * 7.0, 2.0));
+    float strand = 0.5 + 0.5 * cos(19.0 * q.x + 6.0 * q.z + ripple * 2.0);
+    float filaments = 0.5 + 0.5 * strand * strand;
+    float taper = 1.0 - smoothstep(0.3, 1.0, length(q));
+    vec3 emission = uBodyLight * ribbon * (0.5 + filaments) + uBodySky * under * 0.45;
+    light += emission * transmission * taper * stride * 1.7;
+    transmission *= 1.0 - clamp((ribbon + under * 0.7) * filaments * taper * stride * 1.4, 0.0, 0.8);
+  }
+
+  // Glass: deeper at the limb (the sphere's own shadow), lifted on a light page.
+  vec3 centre = mix(uBodyGlass, uBodySky, 0.42 + 0.12 * uDay);
+  vec3 limb = mix(uBodyGlass, uBodyDepth, 0.6) * 0.8;
+  vec3 glass = mix(limb, centre, smoothstep(0.0, 0.9, z));
+
+  // Light from the upper left: a soft broad sheen and a small bright highlight.
+  vec3 key = normalize(vec3(-0.5, 0.62, 0.6));
+  float facing = max(dot(normal, key), 0.0);
+  float sheen = pow(facing, 6.0) * 0.1;
+  float spot = pow(facing, 60.0) * 1.1;
+  float fresnel = pow(1.0 - z, 3.0);
+  vec3 colour = glass + light + uBodyLight * fresnel * 0.3 + vec3(0.85, 1.0, 0.96) * (sheen + spot);
+  colour = 1.0 - exp(-colour * 1.5);
+  return vec4(colour, coverage);
+}
+
 vec4 draw(vec2 uv) {
+  uv *= 1.0 - uBreath * sin(uTime * 1.25);
   float rawLen = length(uv);
   vec2 dir = rawLen > 0.0001 ? uv / rawLen : vec2(1.0, 0.0);
   float reachAmount = length(uReach);
@@ -177,6 +258,16 @@ vec4 draw(vec2 uv) {
 
   vec3 finalCol = mix(darkCol, lightCol, bgLuminance);
   float alpha = max(max(finalCol.r, finalCol.g), finalCol.b);
+  if (uBodyOn > 0.5) {
+    // The ring's light lies over the sphere: the rim glows on the glass, the halo outside it.
+    float R = r0 * 0.97;
+    vec4 sphere = sphereBody(uv, R);
+    // Inside the glass only the rim keeps the ring's light; the body shows through clear.
+    float rim = smoothstep(R * 0.86, R, len);
+    vec3 lit = sphere.rgb * sphere.a + finalCol * mix(1.0, rim * 0.75, sphere.a);
+    float covered = max(sphere.a, alpha);
+    return vec4(clamp(lit / (covered + 1e-5), 0.0, 1.0), covered);
+  }
   return vec4(finalCol / (alpha + 1e-5), alpha);
 }
 
@@ -273,7 +364,8 @@ const Orb = ({
   dpr,
   className = '',
   style,
-  onFail
+  onFail,
+  body
 }: OrbProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -306,6 +398,8 @@ const Orb = ({
   settingsRef.current = settings;
   const onFailRef = useRef(onFail);
   onFailRef.current = onFail;
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -452,6 +546,17 @@ const Orb = ({
       gl.uniform1f(u.uOpacity, s.opacity);
       gl.uniform1f(u.uTrail, s.trail);
       gl.uniform2f(u.uTilt, (-s.tiltX * Math.PI) / 180, (s.tiltY * Math.PI) / 180);
+      const b = bodyRef.current;
+      gl.uniform1f(u.uBodyOn, b ? 1 : 0);
+      if (b) {
+        gl.uniform3fv(u.uBodyGlass, parse(b.colors[0]));
+        gl.uniform3fv(u.uBodyLight, parse(b.colors[1]));
+        gl.uniform3fv(u.uBodySky, parse(b.colors[2]));
+        gl.uniform3fv(u.uBodyDepth, parse(b.colors[3]));
+        gl.uniform1f(u.uFlow, reduce ? 0 : b.flow);
+        gl.uniform1f(u.uBreath, reduce ? 0 : b.breath);
+        gl.uniform1f(u.uDay, b.isDaylight ? 1 : 0);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
