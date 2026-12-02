@@ -35,7 +35,7 @@ import { readAttachedWork } from '../../app/attachedWork'
 import { useSession } from '../../app/session'
 import { signedInTeacherId } from '../../app/sessionStore'
 import { LoadingRows } from '../../components/states'
-import { useDiscardGuard } from '../../components/useUnsavedChanges'
+import { useDiscardGuard, type EditState } from '../../components/useUnsavedChanges'
 import { useMediaPreference } from '../../motion/useMediaPreference'
 import { ChatHeader } from './ChatHeader'
 import { readDraft, restoreUnsent, writeDraft, type AttachedWork } from './composerDraft'
@@ -136,8 +136,8 @@ export function ChatPage() {
   const isWideForColumn = useMediaPreference(CONVERSATIONS_COLUMN_QUERY)
   const isWideForColumnAndDesk = useMediaPreference(COLUMN_WITH_DESK_QUERY)
   const [desk, setDesk] = useState<DeskItem | null>(null)
-  const [isDeskDirty, setIsDeskDirty] = useState(false)
-  const discard = useDiscardGuard(isDeskDirty)
+  const [deskEditState, setDeskEditState] = useState<EditState>('clean')
+  const discard = useDiscardGuard(deskEditState)
   const [isColumnOpen, setIsColumnOpen] = useState(false)
   const [isConversationsDrawerOpen, setIsConversationsDrawerOpen] = useState(false)
   const deskResize = useResizable({ defaultSize: DESK_DEFAULT, minSize: DESK_MIN, maxSize: DESK_MAX, autoSaveId: 'kafedra-desk-panel' })
@@ -160,14 +160,14 @@ export function ChatPage() {
     discard.guard(() => {
       const active = document.activeElement
       if (active instanceof HTMLElement && !deskFrame.current?.contains(active)) opener.current = active
-      setIsDeskDirty(false)
+      setDeskEditState('clean')
       setDesk(item)
       setFocusRequest(n => n + 1)
       announce(`Открыто в панели: ${deskTitle(item)}`, 'polite')
     })
   const closeDesk = () =>
     discard.guard(() => {
-      setIsDeskDirty(false)
+      setDeskEditState('clean')
       setDesk(null)
       const back = opener.current
       opener.current = null
@@ -181,7 +181,7 @@ export function ChatPage() {
     if (shownConversation.current === conversationId) return
     shownConversation.current = conversationId
     setDesk(null)
-    setIsDeskDirty(false)
+    setDeskEditState('clean')
     // The course belongs to a conversation: another one (or a new one) starts from its own.
     setCourseId(courseOf(conversationId))
   }, [conversationId])
@@ -351,7 +351,7 @@ export function ChatPage() {
   }
   const isColumnShown = isColumnWide && isColumnOpen
 
-  const deskBody = desk && <DeskContent item={desk} onShow={openDesk} onDirtyChange={setIsDeskDirty} />
+  const deskBody = desk && <DeskContent item={desk} onShow={openDesk} onEditStateChange={setDeskEditState} />
 
   return (
     <VStack className="reload-chat" height="100%" width="100%" ref={pageRef}>

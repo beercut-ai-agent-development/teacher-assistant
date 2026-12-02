@@ -13,7 +13,7 @@ import { ApiError } from '../../api/client'
 import { usePatchDraft } from '../../api/queries'
 import type { Draft, DraftPatch } from '../../api/types'
 import { fromDateTimeField, toDateTimeField } from '../../app/format'
-import { useUnsavedChanges } from '../useUnsavedChanges'
+import { useUnsavedChanges, type EditState } from '../useUnsavedChanges'
 
 const NO_GROUP = 'none'
 const FIELDS = ['title', 'body', 'group_id', 'deadline']
@@ -25,11 +25,11 @@ export interface DraftEditorProps {
   offset: string
   onSaved: (draft: Draft) => void
   onClose: () => void
-  /** Told whether the fields hold unsaved changes (false again when the editor closes). */
-  onDirtyChange?: (isDirty: boolean) => void
+  /** Told whether the fields hold unsaved changes or a save in flight ('clean' again when the editor closes). */
+  onEditStateChange?: (state: EditState) => void
 }
 
-export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyChange }: DraftEditorProps) {
+export function DraftEditor({ draft, groups, offset, onSaved, onClose, onEditStateChange }: DraftEditorProps) {
   const current = draft.current
   const [title, setTitle] = useState(current.title)
   const [body, setBody] = useState(current.body)
@@ -44,13 +44,17 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyCh
   if (body !== current.body) changes.body = body
   if (group !== current.group_id) changes.group_id = group
   if (deadline !== current.deadline) changes.deadline = deadline
-  const isDirty = Object.keys(changes).length > 0 && !patch.isSuccess
-  const { guard, dialog } = useUnsavedChanges(isDirty)
+  const editState: EditState = patch.isPending
+    ? 'saving'
+    : Object.keys(changes).length > 0 && !patch.isSuccess
+      ? 'dirty'
+      : 'clean'
+  const { guard, dialog } = useUnsavedChanges(editState)
 
   useEffect(() => {
-    onDirtyChange?.(isDirty)
-  }, [isDirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+    onEditStateChange?.(editState)
+  }, [editState, onEditStateChange])
+  useEffect(() => () => onEditStateChange?.('clean'), [onEditStateChange])
 
   const groupOptions = [
     ...(current.group_id === null ? [{ value: NO_GROUP, label: 'Не выбрана' }] : []),

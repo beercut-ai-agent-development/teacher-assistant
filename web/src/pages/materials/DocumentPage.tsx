@@ -24,7 +24,7 @@ import { ScreenFrame } from '../../app/ScreenFrame'
 import { courseTitle } from '../../app/courses'
 import { documentKindLabel } from '../../app/labels'
 import { Sheet } from '../../components/Sheet'
-import { useUnsavedChanges } from '../../components/useUnsavedChanges'
+import { useUnsavedChanges, type EditState } from '../../components/useUnsavedChanges'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 import { sectionAnchors, sectionFromHash, type SectionAnchor } from './anchors'
 
@@ -76,7 +76,8 @@ function DocumentEditor({
   const [markdown, setMarkdown] = useState(document.markdown)
   const [error, setError] = useState<string | null>(null)
   const put = usePutMaterial()
-  const { guard, dialog } = useUnsavedChanges(markdown !== document.markdown && !put.isSuccess)
+  const editState: EditState = put.isPending ? 'saving' : markdown !== document.markdown && !put.isSuccess ? 'dirty' : 'clean'
+  const { guard, dialog } = useUnsavedChanges(editState)
 
   const save = () => {
     if (markdown === document.markdown) {

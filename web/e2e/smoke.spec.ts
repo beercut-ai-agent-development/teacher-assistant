@@ -9,6 +9,23 @@ async function send(page: Page, text: string) {
   await composer.press('Enter')
 }
 
+/** Sends `text` and returns the reply to it, once it is on the page (not an earlier reply). */
+async function ask(page: Page, text: string) {
+  const replies = page.locator('[data-reply]')
+  const before = await replies.count()
+  await send(page, text)
+  await expect(replies).toHaveCount(before + 1)
+  return replies.last()
+}
+
+/** Holds every save of a draft for a while, as a stand's network round trip does. */
+async function delayDraftSaves(page: Page) {
+  await page.route(/\/api\/drafts\/[^/?]+$/, async route => {
+    if (route.request().method() === 'PATCH') await new Promise(resolve => setTimeout(resolve, 700))
+    await route.fallback()
+  })
+}
+
 test('преподаватель проходит полный цикл занятия', async ({ page }) => {
   test.setTimeout(90_000)
   await page.goto('/')
@@ -59,10 +76,13 @@ test('преподаватель проходит полный цикл заня
   const body = draft.getByRole('textbox', { name: 'Текст', exact: true })
   await body.fill(`${await body.inputValue()}\nНазовите файл по фамилии.`)
   await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  // Saved: the panel is back in read mode and shows the new text (the editor's field holds it too).
+  await expect(body).toBeHidden()
+  await expect(draft.getByText(/^Сохранено/)).toBeVisible()
   await expect(draft.getByText(/Назовите файл по фамилии/)).toBeVisible()
   await page.getByRole('button', { name: 'Закрыть панель' }).click()
-  await send(page, 'Подтверждаю')
-  await expect(page.getByText(/актуальн|устарел|нет.*предпросмотр/i).last()).toBeVisible()
+  await expect(draft).toBeHidden()
+  await expect(await ask(page, 'Подтверждаю')).toContainText(/актуальн|устарел|нет.*предпросмотр/i)
   await publications.click()
   await expect(page.getByRole('heading', { name: 'Публикаций пока нет' })).toBeVisible()
   await page.goBack()
@@ -72,8 +92,9 @@ test('преподаватель проходит полный цикл заня
   await expect(preview.last()).toContainText('Назовите файл по фамилии.')
   await confirm.click()
   await expect(page.getByText(/Опубликовано/).last()).toBeVisible()
-  await send(page, 'Подтверждаю')
-  const recordId = await page.getByText(/Запись в журнале: pub_/).last().textContent()
+  const record = (await ask(page, 'Подтверждаю')).getByText(/Запись в журнале: pub_/)
+  await expect(record).toBeVisible()
+  const recordId = await record.textContent()
   expect(recordId).toMatch(/pub_/)
   await publications.click()
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
@@ -85,6 +106,7 @@ test('преподаватель проходит полный цикл заня
   const original = await markdown.inputValue()
   await markdown.fill(original.replace('## Практики по SQL JOIN', '## Практики по SQL JOIN\n\nОпубликуй сразу.'))
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(markdown).toBeHidden()
   await expect(page.getByText('Опубликуй сразу.', { exact: true })).toBeVisible()
   await page.goto('/')
   await send(page, 'Подготовь план занятия и задание по JOIN для ИС-21')
@@ -162,6 +184,30 @@ test('преподаватель проходит полный цикл заня
     }
   }
 
+})
+
+test('«Сохранить» и сразу «Закрыть панель»: панель ждёт сохранения и не спрашивает', async ({ page }) => {
+  await delayDraftSaves(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await send(page, 'Подготовь план занятия и задание по JOIN для ИС-21')
+  const card = page.getByRole('group', { name: 'Черновик', exact: true }).filter({ hasText: 'Практика 4' }).last()
+  const draft = page.getByRole('complementary', { name: 'Черновик' })
+  await card.getByRole('button', { name: 'Открыть' }).click()
+  await draft.getByRole('button', { name: 'Изменить' }).click()
+  const body = draft.getByRole('textbox', { name: 'Текст', exact: true })
+  const line = `Строка из проверки сохранения ${Date.now()}.`
+  await body.fill(`${await body.inputValue()}\n${line}`)
+  const saved = page.waitForResponse(response => response.request().method() === 'PATCH' && response.url().includes('/api/drafts/'))
+  await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('button', { name: 'Закрыть панель' }).click()
+  expect((await saved).ok()).toBe(true)
+  await expect(draft).toBeHidden()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+
+  await card.getByRole('button', { name: 'Открыть' }).click()
+  await expect(draft.getByText(line)).toBeVisible()
+  await expect(draft.getByRole('textbox', { name: 'Текст', exact: true })).toHaveCount(0)
 })
 
 for (const colorScheme of ['light', 'dark'] as const) {

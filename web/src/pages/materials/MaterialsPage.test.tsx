@@ -94,6 +94,27 @@ describe('MaterialsPage', () => {
     expect(await screen.findByRole('button', { name: 'Изменить' })).toBeInTheDocument()
   })
 
+  it('goes on with a route change made during a save once the save lands, without asking', async () => {
+    const user = userEvent.setup()
+    const put = deferred()
+    const { router } = renderSignedIn('/materials/db/metodichka', {
+      'GET /api/materials': () => json(200, { documents }),
+      'GET /api/materials/db/metodichka': () => json(200, documentContent()),
+      'PUT /api/materials/db/metodichka': () => put.promise,
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Изменить' }))
+    await user.type(screen.getByRole('textbox', { name: 'Текст документа' }), 'Ещё строка.')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await user.click(screen.getByRole('link', { name: 'Все материалы' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(router.state.location.pathname).toBe('/materials/db/metodichka')
+
+    put.resolve(json(200, { anchors: [] }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/materials'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
   it('scrolls to the section a link points to and marks it with the highlighter', async () => {
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
     renderSignedIn('/materials/db/metodichka#praktika-po-agregacii', {

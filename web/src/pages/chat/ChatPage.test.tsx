@@ -314,4 +314,51 @@ describe('ChatPage', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Черновик' })).toBeNull())
   })
+
+  async function editDraftInPanel(patch: Promise<Response>) {
+    const result = await chatWith(agentReply({ draft_id: 'drf_assign' }), {
+      'GET /api/drafts/drf_assign': () => json(200, draft()),
+      'GET /api/drafts/drf_assign/versions': () => json(200, { versions: [draftVersion()] }),
+      'PATCH /api/drafts/drf_assign': () => patch,
+    })
+    const { user } = result
+    await user.click(await screen.findByRole('button', { name: 'Открыть' }))
+    const panel = await screen.findByRole('complementary', { name: 'Черновик' })
+    await user.click(await within(panel).findByRole('button', { name: 'Изменить' }))
+    await user.type(within(panel).getByLabelText(/Заголовок/), ' (правка)')
+    await user.click(within(panel).getByRole('button', { name: 'Сохранить' }))
+    return { ...result, panel }
+  }
+
+  it('closes the desk panel after a save in flight lands, without asking', async () => {
+    const patch = deferred()
+    const { user, fetchMock } = await editDraftInPanel(patch.promise)
+
+    // «Закрыть панель» while the save is in flight: no question, the panel waits for the save.
+    await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('complementary', { name: 'Черновик' })).toBeInTheDocument()
+
+    patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (правка)', content_hash: 'hash-v3' })))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Черновик' })).toBeNull())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    const patches = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    expect(patches.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ title: 'Практика 4. Соединения таблиц (JOIN) (правка)' }])
+  })
+
+  it('keeps the desk panel open when the save in flight fails, and asks on the next close', async () => {
+    const patch = deferred()
+    const { user, panel } = await editDraftInPanel(patch.promise)
+
+    await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
+    patch.resolve(json(422, apiError('validation_error', 'Сервер не принял правку.')))
+    expect(await within(panel).findByText('Сервер не принял правку.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('complementary', { name: 'Черновик' })).toBeInTheDocument()
+    expect(within(panel).getByLabelText(/Заголовок/)).toHaveValue('Практика 4. Соединения таблиц (JOIN) (правка)')
+
+    // The edit is unsaved and nothing is in flight: closing asks, as before.
+    await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
+    expect(await screen.findByRole('alertdialog', { name: 'Уйти без сохранения?' })).toBeInTheDocument()
+  })
 })

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { apiError, draft, draftVersion, feedbackDraft, preview, publication } from '../../test/fixtures'
 import { expectAnnounced, findVisibleText, notInLiveRegion } from '../../test/a11y'
-import { json, renderSignedIn, testProfile } from '../../test/render'
+import { deferred, json, renderSignedIn, testProfile } from '../../test/render'
 
 const assignment = draft()
 const versions = [draftVersion(), draftVersion({ version: 1, title: 'Практика 4 (первый вариант)', body: 'Первый текст задания.', content_hash: 'hash-v1', created_at: '2026-12-02T07:50:00+09:00' })]
@@ -212,6 +212,40 @@ describe('DraftSheet on the draft page', () => {
     await user.click(screen.getByRole('link', { name: 'Все черновики' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/drafts'))
+  })
+
+  async function leaveDuringSave(patch: Promise<Response>) {
+    const user = userEvent.setup()
+    const rendered = renderSignedIn('/drafts/drf_assign', {
+      ...sheetStubs({ 'PATCH /api/drafts/drf_assign': () => patch }),
+      'GET /api/drafts': () => json(200, { drafts: [assignment] }),
+    })
+    await user.click(await screen.findByRole('button', { name: 'Изменить' }))
+    await user.type(screen.getByRole('textbox', { name: 'Заголовок' }), ' (черновик)')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    // A route change while the save is in flight waits for it; it does not ask.
+    await user.click(screen.getByRole('link', { name: 'Все черновики' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(rendered.router.state.location.pathname).toBe('/drafts/drf_assign')
+    return rendered
+  }
+
+  it('goes on with a route change made during a save once the save lands', async () => {
+    const patch = deferred()
+    const { router } = await leaveDuringSave(patch.promise)
+    patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (черновик)', content_hash: 'hash-v3' })))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/drafts'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('drops a route change made during a save when the save fails', async () => {
+    const patch = deferred()
+    const { router } = await leaveDuringSave(patch.promise)
+    patch.resolve(json(422, apiError('validation_error', 'Сервер не принял правку.')))
+    expect(await screen.findByText('Сервер не принял правку.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(router.state.location.pathname).toBe('/drafts/drf_assign')
+    expect(screen.getByRole('textbox', { name: 'Заголовок' })).toHaveValue('Практика 4. Соединения таблиц (JOIN) (черновик)')
   })
 
   it('prepares a publication from the sheet and confirms it through the shared preview card', async () => {
