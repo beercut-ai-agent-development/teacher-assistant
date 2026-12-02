@@ -138,7 +138,7 @@ describe('works', () => {
     await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
     expect(await screen.findByText('Работа не загружена')).toBeOnTheScreen()
     expect(screen.getByText('Работа больше 64 КБ.')).toBeOnTheScreen()
-    // The file went as a multipart part in React Native's {uri, name, type} form.
+    // The file went as multipart, with the boundary left to fetch.
     const upload = requests.find(r => r.method === 'POST')
     expect(upload?.body).toBeInstanceOf(FormData)
     expect(upload?.headers['Content-Type']).toBeUndefined()

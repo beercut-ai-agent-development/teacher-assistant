@@ -1,5 +1,6 @@
 // Student works the teacher uploaded: the list, one work with its text, and the upload.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { File } from 'expo-file-system'
 
 import { api } from '../client'
 import type { Submission, SubmissionInfo, SubmissionsResponse } from '../types'
@@ -28,7 +29,7 @@ export function useSubmission(id: string, options: { enabled?: boolean } = {}) {
   })
 }
 
-/** A picked file (React Native's `{uri, name, type}` form part) or pasted text. */
+/** A picked file (its uri in the cache and the name the teacher saw) or pasted text. */
 export type SubmissionUpload = { file: { uri: string; name: string; mimeType: string | null } } | { text: string; name?: string }
 
 /** `POST /api/submissions`: a file goes as multipart, pasted text as JSON. */
@@ -38,9 +39,12 @@ export function useUploadSubmission() {
     mutationFn: (upload: SubmissionUpload) => {
       if ('file' in upload) {
         const form = new FormData()
-        const { uri, name, mimeType } = upload.file
-        // React Native sends a part from a file uri given as {uri, name, type}.
-        form.append('file', { uri, name, type: mimeType ?? 'text/plain' } as unknown as Blob)
+        // Expo's fetch, the global fetch since SDK 58, encodes a part only from a Blob such as
+        // expo-file-system's `File`: React Native's {uri, name, type} object it refuses before any
+        // request. The picker's copy in the cache has a generated name, so the picked one goes as
+        // the `name` field, which the server prefers to the part's file name.
+        form.append('name', upload.file.name)
+        form.append('file', new File(upload.file.uri))
         return api.post<SubmissionInfo>('/api/submissions', form)
       }
       return api.post<SubmissionInfo>('/api/submissions', upload.name ? upload : { text: upload.text })

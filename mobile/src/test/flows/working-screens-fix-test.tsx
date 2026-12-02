@@ -5,6 +5,7 @@
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import * as DocumentPicker from 'expo-document-picker'
+import { File } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 
 import { setAuthToken } from '@/api/client'
@@ -31,14 +32,14 @@ const PPTX = {
 }
 
 describe('works', () => {
-  it('the picker offers any file (a .sql is a dynamic type on iOS) and sends the part as {uri, name, type}', async () => {
+  it('the picker offers any file (a .sql is a dynamic type on iOS) and sends it as a file part with its own name', async () => {
     jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({
       canceled: false,
-      assets: [{ uri: 'file:///cache/practice4.sql', name: 'practice4.sql', size: 117, mimeType: undefined, lastModified: 0 }],
+      assets: [{ uri: 'file:///cache/DocumentPicker/7F3A.sql', name: 'Иванов, практика 4.sql', size: 117, mimeType: undefined, lastModified: 0 }],
     } as unknown as DocumentPicker.DocumentPickerResult)
-    const appended: unknown[] = []
-    const append = jest.spyOn(FormData.prototype, 'append').mockImplementation((_name: string, value: unknown) => {
-      appended.push(value)
+    const appended: [string, unknown][] = []
+    const append = jest.spyOn(FormData.prototype, 'append').mockImplementation((name: string, value: unknown) => {
+      appended.push([name, value])
     })
     stubServer({
       ...SIGNED_IN_ROUTES,
@@ -50,7 +51,11 @@ describe('works', () => {
     expect(await screen.findByText('Загружено: practice4.sql')).toBeOnTheScreen()
     const options = jest.mocked(DocumentPicker.getDocumentAsync).mock.calls[0][0]
     expect(options?.type).toContain('*/*')
-    expect(appended).toEqual([{ uri: 'file:///cache/practice4.sql', name: 'practice4.sql', type: 'text/plain' }])
+    // Expo's fetch, the global fetch since SDK 58, encodes a part only from a Blob such as
+    // expo-file-system's `File`; React Native's {uri, name, type} object it refuses before any
+    // request is made. The picked name goes as its own field: the copy in the cache is renamed.
+    expect(appended).toEqual([['name', 'Иванов, практика 4.sql'], ['file', expect.any(File)]])
+    expect((appended[1][1] as File).uri).toBe('file:///cache/DocumentPicker/7F3A.sql')
     append.mockRestore()
   })
 
