@@ -138,6 +138,8 @@ class MaterialsStore:
     ) -> list[str]:
         sections = _split_sections(markdown, title)
         anchors = [f"{course_id}/{slug}#{s.slug}" for s in sections]
+        # Stemmed before the write lock is taken, so a long document does not hold it.
+        stems = [(" ".join(stem_tokens(s.title)), " ".join(stem_tokens(s.text))) for s in sections]
         conn = self._conn
         # Atomic on its own, and nests inside a caller's transaction as a savepoint.
         with write_transaction(conn):
@@ -157,7 +159,8 @@ class MaterialsStore:
                 " updated_at = excluded.updated_at",
                 (course_id, slug, title, kind, markdown, self._clock.now().isoformat()),
             )
-            for position, (section, anchor) in enumerate(zip(sections, anchors, strict=True)):
+            rows = zip(sections, anchors, stems, strict=True)
+            for position, (section, anchor, (title_stems, body_stems)) in enumerate(rows):
                 conn.execute(
                     "INSERT INTO sections (anchor, course_id, document_slug, position, title, text)"
                     " VALUES (?, ?, ?, ?, ?, ?)",
@@ -166,12 +169,7 @@ class MaterialsStore:
                 conn.execute(
                     "INSERT INTO sections_fts (anchor, course_id, title_stems, body_stems)"
                     " VALUES (?, ?, ?, ?)",
-                    (
-                        anchor,
-                        course_id,
-                        " ".join(stem_tokens(section.title)),
-                        " ".join(stem_tokens(section.text)),
-                    ),
+                    (anchor, course_id, title_stems, body_stems),
                 )
         return anchors
 

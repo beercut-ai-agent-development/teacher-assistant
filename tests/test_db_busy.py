@@ -14,8 +14,10 @@ import pytest
 from app.db.connection import connect, write_transaction
 from app.demo.flags import get_demo_flag, set_demo_flag
 from app.demo.seed import PDF_CONFLICT, pdf_conflict_enabled, set_pdf_conflict
+from app.publication import PublicationService
 from app.sources.materials import MaterialsStore
-from tests.helpers import chat, login, plan, said
+from tests.helpers import chat, create_draft, lesson_fields, login, plan, said
+from tests.test_api_chat import S3_TEXT, s3_script
 
 LONG_TIMEOUT_MS = 30_000
 SHORT_TIMEOUT_MS = 200
@@ -103,14 +105,16 @@ def test_put_document_gives_up_only_after_the_whole_busy_timeout(conn, clock, wr
     assert _markdown(conn) == before
 
 
-def test_put_document_survives_a_commit_made_while_it_runs(conn, clock, writer, holder):
-    """Case (b): no other connection can commit inside the writer's transaction.
+def test_no_other_connection_commits_while_put_document_has_its_transaction_open(
+    conn, clock, writer, holder
+):
+    """While the writer's transaction is open, every commit from another connection is refused.
 
     The other connection tries to commit at every step of the writer's virtual machine while
-    the writer has a transaction open. Before the fix such commits succeeded (the deferred
-    transaction held no write lock yet), and one landing after the writer's first read makes
-    the writer fail at once with SQLITE_BUSY_SNAPSHOT. Now the writer holds the write lock
-    from its first statement, so every such commit is refused and the window is gone.
+    the writer has a transaction open. Before the fix such commits succeeded: the deferred
+    transaction held no write lock yet. This is the window that case (b), a commit between
+    the writer's first read and its write, needs; holding the write lock from the first
+    statement closes it. (The test does not reproduce the failed write of case (b) itself.)
     """
     holder.execute("PRAGMA busy_timeout = 0")
     attempts = {"committed": 0, "refused": 0}
@@ -217,23 +221,137 @@ def test_put_material_answers_503_when_the_lock_outlasts_the_busy_timeout(api, c
     assert not any("locked" in m for m in messages), messages
 
 
-def test_other_operational_errors_stay_a_500(api, monkeypatch):
+def _assert_logged_as_unhandled_operational_error(caplog):
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(m.startswith("unhandled OperationalError request_id=") for m in messages), messages
+    assert not any("AttributeError" in m for m in messages), messages
+
+
+def test_other_sqlite_errors_stay_a_500(api, monkeypatch, caplog):
     client, _ = api()
     headers = login(client)
 
     def broken(self, **_):
-        raise sqlite3.OperationalError("disk I/O error")
+        self._conn.execute("SELECT * FROM nope")  # a real SQLite error, not a busy one
 
     monkeypatch.setattr(MaterialsStore, "put_document", broken)
-    response = _put_over_http(client, headers)
+    with caplog.at_level("WARNING", logger="app.api"):
+        response = _put_over_http(client, headers)
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "internal_error"
+    _assert_logged_as_unhandled_operational_error(caplog)
+
+
+def test_an_operational_error_without_a_sqlite_code_stays_a_500(api, monkeypatch, caplog):
+    client, _ = api()
+    headers = login(client)
+
+    def broken(self, **_):
+        # Python's own errors (a column that is not UTF-8, say) carry no `sqlite_errorcode`.
+        raise sqlite3.OperationalError("not produced by SQLite")
+
+    monkeypatch.setattr(MaterialsStore, "put_document", broken)
+    with caplog.at_level("WARNING", logger="app.api"):
+        response = _put_over_http(client, headers)
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    _assert_logged_as_unhandled_operational_error(caplog)
+
+
+# --- a busy error after the request has committed something is not "repeat" -----------------
+
+
+def _ready_preview(client, headers):
+    draft_id = create_draft(client)
+    r = client.patch(
+        f"/api/drafts/{draft_id}", json={"deadline": "06.12.2026 18:00"}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    r = client.post(f"/api/drafts/{draft_id}/preview", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _publications(client, headers):
+    return client.get("/api/publications", headers=headers).json()["total"]
+
+
+def test_confirm_with_its_audit_write_busy_is_not_answered_as_retryable(api, monkeypatch):
+    client, _ = api(db_busy_timeout_ms=SHORT_TIMEOUT_MS)
+    headers = login(client)
+    preview = _ready_preview(client, headers)
+    holder = connect(client.app.state.settings.db_path)
+    confirm = PublicationService.confirm
+
+    def confirm_then_lock(self, **kwargs):
+        result = confirm(self, **kwargs)  # committed: the publication exists now
+        holder.execute("BEGIN IMMEDIATE")  # so the audit record that follows stays busy
+        return result
+
+    monkeypatch.setattr(PublicationService, "confirm", confirm_then_lock)
+    try:
+        response = client.post(f"/api/previews/{preview['id']}/confirm", headers=headers)
+    finally:
+        if holder.in_transaction:
+            holder.rollback()
+        holder.close()
+    monkeypatch.undo()
+    assert response.status_code == 500, response.text
+    assert response.json()["error"]["code"] == "internal_error"
+    assert _publications(client, headers) == 1
+    again = client.post(f"/api/previews/{preview['id']}/confirm", headers=headers)
+    assert again.status_code == 200 and again.json()["created"] is False
+    assert _publications(client, headers) == 1
+
+
+def test_a_turn_that_saved_a_draft_and_then_hit_a_busy_write_is_not_retryable(api):
+    holder = {}
+
+    def lock_then_answer(messages, tools):
+        # The lesson plan is saved by now; every write of the turn after this answer is busy.
+        conn = connect(client.app.state.settings.db_path)
+        conn.execute("BEGIN IMMEDIATE")
+        holder["conn"] = conn
+        return said("- Проверьте клиента без заказов.")
+
+    client, _ = api(
+        [
+            plan(
+                schedule="next",
+                search="JOIN практика задание",
+                group="ИС-21",
+                make=["lesson_plan", "assignment"],
+            ),
+            lesson_fields(),
+            lock_then_answer,
+        ],
+        db_busy_timeout_ms=SHORT_TIMEOUT_MS,
+    )
+    headers = login(client)
+    try:
+        response = client.post(
+            "/api/chat",
+            json={"text": "Подготовь план занятия и задание по JOIN для ИС-21"},
+            headers=headers,
+        )
+    finally:
+        if "conn" in holder:
+            holder["conn"].rollback()
+            holder["conn"].close()
+    assert "conn" in holder  # the turn reached the model call that takes the lock
+    assert response.status_code == 500, response.text
+    assert response.json()["error"]["code"] == "internal_error"
+    # The lesson plan was committed before the lock; the assignment's save came after it.
+    drafts = client.get("/api/drafts", headers=headers).json()["drafts"]
+    assert [d["kind"] for d in drafts] == ["lesson_plan"]
 
 
 # --- step 2: a chat turn holds no write transaction while it waits for the model -------------
 
 
-def test_another_connection_can_write_while_a_turn_waits_for_the_model(api):
+def test_another_connection_can_write_during_every_model_call_of_the_full_cycle(api):
+    """Creation, edit, prepare, cancel, stale confirm and publish: no write lock is held
+    while the model is called, so another connection commits during each of the calls."""
     writes = []
 
     def waiting_for_the_model(answer):
@@ -253,10 +371,25 @@ def test_another_connection_can_write_while_a_turn_waits_for_the_model(api):
 
         return respond
 
-    client, llm = api([waiting_for_the_model(plan()), waiting_for_the_model(said("Привет."))])
+    script = [
+        *s3_script(),
+        plan(deadline="06.12.2026 18:00", publish=True),
+        plan(edit=True),
+        said("Поясните каждый запрос."),
+        plan(publish=True),
+    ]
+    client, llm = api([waiting_for_the_model(item) for item in script])
     headers = login(client)
-    assert chat(client, headers, "Привет")["text"] == "Привет."
-    assert writes == ["ok", "ok"] and len(llm.calls) == 2
+    cid = chat(client, headers, S3_TEXT)["conversation_id"]
+    ready = chat(client, headers, "Срок сдачи 06.12.2026 в 18:00, опубликуй задание", cid)
+    assert ready["preview"]["status"] == "pending"
+    assert "отменена" in chat(client, headers, "Отмена", cid)["text"]
+    chat(client, headers, "Добавь пояснение к каждому запросу", cid)
+    assert chat(client, headers, "Подтверждаю", cid)["publication"] is None  # stale
+    assert chat(client, headers, "Опубликуй актуальную версию", cid)["preview"]["version"] == 3
+    assert chat(client, headers, "Подтверждаю", cid)["publication"]["version"] == 3
+    assert len(llm.calls) == len(script) == 7
+    assert writes == ["ok"] * 7
 
 
 # --- what the stores rely on stays: atomic alone, nested inside a caller's transaction ------
@@ -285,3 +418,14 @@ def test_a_nested_write_is_undone_alone_and_the_caller_commits(conn, clock):
     assert not conn.in_transaction
     assert get_demo_flag(conn, "schedule_down")
     assert _markdown(conn) is not None
+
+
+def test_a_nested_write_whose_transaction_is_already_gone_raises_the_original_error(conn):
+    with pytest.raises(ValueError, match="the original error"):
+        with write_transaction(conn):
+            with write_transaction(conn):
+                set_demo_flag(conn, "schedule_down", True)
+                conn.rollback()  # the whole transaction is gone, savepoint included
+                raise ValueError("the original error")
+    assert not conn.in_transaction
+    assert not get_demo_flag(conn, "schedule_down")

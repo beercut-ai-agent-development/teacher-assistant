@@ -6,7 +6,7 @@ from app.db.connection import write_transaction
 
 
 def set_demo_flag(conn: sqlite3.Connection, key: str, value: bool) -> None:
-    # Commits on success and rolls back on failure: no transaction is left open.
+    # Its own transaction (committed, or rolled back on failure), or a savepoint in a caller's.
     with write_transaction(conn):
         conn.execute(
             "INSERT INTO demo_flags (key, value) VALUES (?, ?)"

@@ -17,6 +17,8 @@ from app.publication import PublicationError
 from app.sources.schedule import SourceUnavailable
 from app.submissions import SubmissionNotFound
 
+logger = logging.getLogger("app.api")
+
 MESSAGES: dict[str, str] = {
     "unauthorized": "Требуется вход: токен отсутствует или недействителен.",
     "invalid_credentials": "Неверный преподаватель или код доступа.",
@@ -53,7 +55,6 @@ _PUBLICATION_STATUS = {
     "already_published": 409,
 }
 _HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
-logger = logging.getLogger("app.api")
 _SOURCE_UNAVAILABLE = {
     "schedule": render.SCHEDULE_UNAVAILABLE,
     "materials": render.MATERIALS_UNAVAILABLE,
@@ -126,8 +127,12 @@ async def _source_unavailable(_: Request, exc: Exception) -> JSONResponse:
 
 async def _operational_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, sqlite3.OperationalError)
-    # Only "still locked after the whole busy timeout" is retryable; any other is a 500.
-    if exc.sqlite_errorcode is None or exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
+    # Retryable only when still locked after the whole busy timeout and the request has
+    # changed nothing; anything else is the usual 500. An error Python raised itself has no
+    # `sqlite_errorcode`; a request without the record counts as having changed something.
+    code = getattr(exc, "sqlite_errorcode", None)
+    busy = code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
+    if not busy or getattr(request.state, "db_changed", True):
         raise exc
     # Only the class name is logged: exception text may contain user data.
     request_id = getattr(request.state, "request_id", "")

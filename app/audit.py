@@ -57,7 +57,7 @@ class AuditLog:
             raise ValueError("invalid audit status")
         if detail_code is not None:
             _check("detail_code", detail_code, _DETAIL_CODE_RE)
-        # Commits on success and rolls back on failure: no transaction is left open.
+        # Its own transaction (committed, or rolled back on failure), or a savepoint in a caller's.
         with write_transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO audit_log"

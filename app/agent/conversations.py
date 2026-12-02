@@ -45,7 +45,7 @@ class StoredMessage(BaseModel):
 
 
 class ConversationStore:
-    """Every write commits before returning (`write_transaction`), so none is left open."""
+    """Every write runs in `write_transaction`: its own commit, or a savepoint in a caller's."""
 
     def __init__(self, conn: sqlite3.Connection, clock: Clock) -> None:
         self._conn = conn

@@ -64,8 +64,12 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     first FTS5 statement on a fresh connection always reads first, asks for the write lock
     while holding a read lock; SQLite then fails it at once with SQLITE_BUSY or
     SQLITE_BUSY_SNAPSHOT instead of waiting.) Inside a caller's open transaction the block
-    is a savepoint: it is undone on failure, and the caller commits; that transaction must
-    already hold the write lock, as `write_transaction` and `immediate_transaction` do.
+    is a savepoint: it is undone on failure, commits nothing, and the caller commits.
+
+    Precondition of the nested shape: a caller that opens its own transaction must take the
+    write lock before any read, by opening it with `write_transaction` or
+    `immediate_transaction`. A caller's deferred `BEGIN` or `with conn:` that reads first
+    brings the at-once failure back.
     """
     if not conn.in_transaction:
         with immediate_transaction(conn):
@@ -75,7 +79,10 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     try:
         yield
     except BaseException:
-        conn.execute("ROLLBACK TO write_transaction")
-        conn.execute("RELEASE write_transaction")
+        # Gone with the whole transaction (an automatic rollback, or the block rolled back):
+        # then there is nothing to undo, and the original error is the one to raise.
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO write_transaction")
+            conn.execute("RELEASE write_transaction")
         raise
     conn.execute("RELEASE write_transaction")
