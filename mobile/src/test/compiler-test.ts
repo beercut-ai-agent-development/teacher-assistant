@@ -3,22 +3,14 @@
 // (it cannot lower a `try … finally`, for one) runs uncompiled here and on the phone alike, until a
 // change or a newer compiler compiles it and caches what its render reads. The chat screen reads the
 // most shared state (`lib/chatDraft`), so it must stay compiled.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { transformFileSync } = require('@babel/core') as typeof import('@babel/core')
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const jestConfig = require('../../jest.config') as {
-  transform: Record<string, [string, { root: string; presets: unknown[]; caller: object }]>
-}
+//
+// The check reads the screen jest itself loaded, after the mocks the flow tests load it with, not a
+// separate Babel run of jest.config.js's options: if jest stops applying that transform (a newer
+// jest-expo whose transform key no longer matches ours, say), the flows run uncompiled and this fails.
+import 'expo-router/testing-library'
 
-/** One file of the app as jest.config.js transforms it. */
-function compile(file: string): string {
-  const [, { root, presets, caller }] = jestConfig.transform['\\.[jt]sx?$']
-  const filename = `${root}/${file}`
-  const out = transformFileSync(filename, { root, filename, babelrc: false, configFile: false, presets: presets as never, caller: caller as never })
-  return out?.code ?? ''
-}
+import ChatScreen from '@/app/(app)/index'
 
-it('compiles the chat screen with the React Compiler, so the flow tests run it as the phone does', () => {
-  const code = compile('src/app/(app)/index.tsx')
-  expect(code).toMatch(/function ChatScreen\(\)\s*\{\s*var \$\s*=\s*\(0,\s*_compilerRuntime\.c\)\(\d+\)/)
+it('the chat screen jest loads is compiled by the React Compiler, so the flow tests run it as the phone does', () => {
+  expect(String(ChatScreen)).toMatch(/^function ChatScreen\(\)\s*\{\s*var \$\s*=\s*\(0,\s*_compilerRuntime\.c\)\(\d+\)/)
 })
