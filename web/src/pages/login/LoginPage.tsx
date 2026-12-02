@@ -7,8 +7,6 @@ import { Center } from '@astryxdesign/core/Center'
 import { Card } from '@astryxdesign/core/Card'
 import { Grid } from '@astryxdesign/core/Grid'
 import { Heading } from '@astryxdesign/core/Heading'
-import { Icon } from '@astryxdesign/core/Icon'
-import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { SelectableCard } from '@astryxdesign/core/SelectableCard'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
@@ -16,7 +14,6 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { Button } from '@astryxdesign/core/Button'
 import { Banner } from '@astryxdesign/core/Banner'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
-import { AcademicCapIcon } from '@heroicons/react/24/outline'
 import { ApiError } from '../../api/client'
 import { useHealth } from '../../api/queries'
 import { formatStandTime } from '../../app/format'
@@ -96,7 +93,7 @@ export function LoginPage() {
   }
 
   return (
-    <Center role="main" axis="both" padding={6} minHeight="100dvh" style={pageStyle}>
+    <Center className="reload-shell reload-login" data-appearance={appearance} role="main" axis="both" padding={6} minHeight="100dvh" style={pageStyle}>
       {!reduceMotion && (
         <Aurora
           className="aurora-backdrop"
@@ -111,8 +108,8 @@ export function LoginPage() {
         />
       )}
       <VStack gap={6} width="100%" maxWidth={560}>
-        <VStack gap={3}>
-          <NavIcon icon={<Icon icon={AcademicCapIcon} size="sm" />} />
+        <VStack gap={3} hAlign="center" className="reload-login-heading">
+          <img className="reload-login-icon" src="/brand/icon.svg" alt="" />
           <Heading level={1} type="display-2">
             {reduceMotion ? PRODUCT_NAME : <BlurText as="span" text={PRODUCT_NAME} trigger="load" delay={90} />}
           </Heading>
@@ -122,7 +119,7 @@ export function LoginPage() {
           </Text>
         </VStack>
 
-        <Card padding={6} width="100%" elevation="med">
+        <Card className="reload-login-card" padding={6} width="100%" elevation="med">
           <VStack gap={5}>
             <VStack gap={3} role="group" aria-labelledby="demo-role-title">
               <VStack gap={1}>

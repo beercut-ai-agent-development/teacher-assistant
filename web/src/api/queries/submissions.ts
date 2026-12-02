@@ -12,9 +12,10 @@ export const submissionKeys = {
   detail: (id: string) => ['submissions', 'detail', id] as const,
 }
 
-export function useSubmissions() {
+export function useSubmissions(enabled = true) {
   return useQuery({
     queryKey: submissionKeys.list,
+    enabled,
     queryFn: () => api.get<SubmissionsResponse>('/api/submissions'),
   })
 }

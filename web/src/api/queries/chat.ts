@@ -64,6 +64,7 @@ export interface SendMessage {
   /** The conversation to continue; null starts a new one. */
   conversationId: string | null
   text: string
+  courseId?: string | null
   template: ChatRequest['presentation_template']
   /** The work attached to this message only. */
   submission: { id: string; name: string; size: number } | null
@@ -100,6 +101,9 @@ export function refreshAfterTurn(queryClient: QueryClient, conversationId: strin
 
 export const SEND_MESSAGE_KEY = ['chat', 'send'] as const
 
+// Hold a very fast reply just long enough for the pending indicator to be readable.
+const MIN_THINKING_MS = 850
+
 let turnCounter = 0
 
 /** `POST /api/chat`. The whole reply is kept for the session; the stored history is re-read. */
@@ -107,10 +111,17 @@ export function useSendMessage({ onUnsent, onReply, isCurrent = () => true }: Se
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: SEND_MESSAGE_KEY,
-    mutationFn: ({ conversationId, text, template, submission }: SendMessage) => {
+    mutationFn: async ({ conversationId, text, template, submission, courseId }: SendMessage) => {
+      const started = performance.now()
       const body: ChatRequest = { conversation_id: conversationId, text, presentation_template: template }
+      if (courseId) body.course_id = courseId
       if (submission) body.submission_id = submission.id
-      return api.post<AgentReply>('/api/chat', body)
+      const reply = await api.post<AgentReply>('/api/chat', body)
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const remaining = MIN_THINKING_MS - (performance.now() - started)
+        if (remaining > 0) await new Promise(resolve => window.setTimeout(resolve, remaining))
+      }
+      return reply
     },
     onSuccess: (reply, message) => {
       // Signed out (or another teacher signed in) while the turn ran: the reply is not theirs.

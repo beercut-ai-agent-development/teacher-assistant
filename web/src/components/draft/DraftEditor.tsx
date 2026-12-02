@@ -86,6 +86,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyCh
       <TextArea label="Текст" value={body} onChange={setBody} rows={14} status={status('body')} width="100%" />
       <HStack gap={4} wrap="wrap" vAlign="end">
         <Selector
+          indicatorPosition="start"
           label="Группа"
           options={groupOptions}
           value={group ?? NO_GROUP}
