@@ -20,7 +20,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { Token } from '@astryxdesign/core/Token'
 import { PaperAirplaneIcon, PaperClipIcon, PresentationChartBarIcon } from '@heroicons/react/24/outline'
 import { useSubmissions } from '../../api/queries/submissions'
-import { formatBytes } from '../../app/format'
+import { formatBytes, formatLogTime } from '../../app/format'
 import { WorkUpload } from '../../components/WorkUpload'
 import { PHONE_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 import { readDraft, useComposerDraft, writeDraft, type AttachedWork } from './composerDraft'
@@ -68,7 +68,11 @@ function AttachDialog({ isOpen, onClose, onAttached }: { isOpen: boolean; onClos
               {chooseExisting && (
                 <VStack gap={2}>
                   <Selector label="Работа для проверки" indicatorPosition="start" value={existingId ?? ''}
-                    options={(submissions.data?.submissions ?? []).map(work => ({ value: work.id, label: work.name }))}
+                    options={(submissions.data?.submissions ?? []).map(work => ({
+                      value: work.id,
+                      // Two uploads of one file differ by when they were made.
+                      label: `${work.name}, ${formatLogTime(work.created_at)}`,
+                    }))}
                     onChange={value => setExistingId(value || null)} />
                   {submissions.isError && <Banner status="error" title="Не удалось загрузить список работ." />}
                   {submissions.isSuccess && !submissions.data.submissions.length && <Text>Загруженных работ пока нет.</Text>}
@@ -182,7 +186,9 @@ export function Composer({
             options={(Object.keys(TEMPLATE_LABELS) as PresentationTemplate[]).map(value => ({
               value, label: TEMPLATE_LABELS[value],
             }))}
-            renderValue={option => <SelectorOption label={`Слайды: ${option.label}`} />}
+            // On a phone only the word that differs is shown (the icon says «slides»); the field's
+            // accessible name stays «Шаблон слайдов».
+            renderValue={option => <SelectorOption label={isPhone ? option.label : `Слайды: ${option.label}`} />}
             onChange={value => {
               if (value === 'sage' || value === 'midnight') onTemplateChange(value)
             }}

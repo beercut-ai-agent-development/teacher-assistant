@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { agentReply, apiError, draft, offlineNote, preview } from '../../test/fixtures'
-import { queryVisibleText } from '../../test/a11y'
+import { findVisibleText, queryVisibleText } from '../../test/a11y'
 import { deferred, json, renderSignedIn, testProfile, type Handler } from '../../test/render'
 import { chatBodies, chatWith, composerInput, conversationsStub, historyAfterTurn, sendMessage } from './testKit'
 
@@ -83,7 +83,7 @@ describe('sending', () => {
       'GET /api/conversations/cnv_1/messages': () => history.promise,
     })
     await sendMessage(user, 'Что сдавать по JOIN?')
-    await screen.findByText('Составляю ответ…')
+    await findVisibleText('Составляю ответ…')
     expect(screen.queryByRole('heading', { name: 'Чем помочь сегодня?' })).toBeNull()
     reply.resolve(json(200, agentReply()))
     // The history of the new conversation is still being read: the reply is shown, not loading rows.
@@ -103,10 +103,10 @@ describe('sending', () => {
       'GET /api/conversations/cnv_9/messages': () => json(200, { messages: [] }),
     })
     await sendMessage(user, 'Что сдавать по JOIN?')
-    await screen.findByText('Составляю ответ…')
+    await findVisibleText('Составляю ответ…')
     await router.navigate('/c/cnv_9')
     // The other conversation is on view (the message in flight belongs to the new one).
-    await waitFor(() => expect(screen.queryByText('Составляю ответ…')).toBeNull())
+    await waitFor(() => expect(queryVisibleText('Составляю ответ…')).toBeNull())
     reply.resolve(json(200, agentReply()))
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(router.state.location.pathname).toBe('/c/cnv_9')
@@ -126,7 +126,7 @@ describe('sending', () => {
     await sendMessage(user, 'Первый вопрос')
     await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(1))
     await act(() => router.navigate('/c/cnv_9'))
-    await waitFor(() => expect(screen.queryByText('Составляю ответ…')).toBeNull())
+    await waitFor(() => expect(queryVisibleText('Составляю ответ…')).toBeNull())
     await sendMessage(user, 'Второй вопрос')
     await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(2))
     await screen.findByText('Ответ во втором разговоре')
@@ -154,6 +154,26 @@ describe('sending', () => {
     expect(screen.getAllByRole('list', { name: 'Что сервер сделал за этот ход' })).toHaveLength(2)
   })
 
+  it('opens the new conversation when its reply arrives after the teacher left the chat and came back', async () => {
+    const user = userEvent.setup()
+    const reply = deferred()
+    const { router } = renderSignedIn('/', {
+      ...conversationsStub,
+      ...historyAfterTurn(),
+      'POST /api/chat': () => reply.promise,
+      'GET /api/drafts': () => json(200, { drafts: [] }),
+    })
+    await sendMessage(user, 'Что сдавать по JOIN?')
+    await findVisibleText('Составляю ответ…')
+    await user.click(screen.getByRole('link', { name: 'Черновики' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/drafts'))
+    await user.click(screen.getByRole('link', { name: 'Чат' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    reply.resolve(json(200, agentReply()))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/c/cnv_1'))
+    expect(await screen.findByRole('list', { name: 'Что сервер сделал за этот ход' })).toBeInTheDocument()
+  })
+
   it('does not show a turn in flight to the next teacher, nor write its late reply', async () => {
     const user = userEvent.setup()
     const reply = deferred()
@@ -164,13 +184,13 @@ describe('sending', () => {
         json(200, { token: 'other', teacher: { id: 'teacher-guest', name: 'Гость' }, courses: testProfile.courses }),
     })
     await sendMessage(user, 'Что сдавать по JOIN?')
-    await screen.findByText('Составляю ответ…')
+    await findVisibleText('Составляю ответ…')
     await user.click(screen.getByRole('button', { name: /Демо-преподаватель/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'Выйти' }))
     await user.click(await screen.findByRole('checkbox', { name: /Гость/ }))
     await user.click(screen.getByRole('button', { name: 'Войти' }))
     expect(await screen.findByRole('heading', { name: 'Чем помочь сегодня?' })).toBeInTheDocument()
-    expect(screen.queryByText('Составляю ответ…')).toBeNull()
+    expect(queryVisibleText('Составляю ответ…')).toBeNull()
     reply.resolve(json(200, agentReply()))
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(screen.queryByRole('list', { name: 'Что сервер сделал за этот ход' })).toBeNull()
@@ -276,5 +296,87 @@ describe('focus and the desk panel', () => {
     await router.navigate('/c/cnv_2')
     await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull())
     expect(queryVisibleText('Введение')).toBeNull()
+  })
+})
+
+describe('the course select', () => {
+  const courseSelect = () => screen.getByRole('combobox', { name: 'Курс' })
+
+  async function chooseCourse(user: ReturnType<typeof userEvent.setup>, title: string) {
+    await user.click(await screen.findByRole('combobox', { name: 'Курс' }))
+    await user.click(await screen.findByRole('option', { name: title }))
+  }
+
+  it('says what it is set to, sends the course, and keeps it for the conversation it started', async () => {
+    const user = userEvent.setup()
+    const { fetchMock, router } = renderSignedIn('/', { ...conversationsStub, ...historyAfterTurn(), 'POST /api/chat': () => json(200, agentReply()) })
+    await waitFor(() => expect(courseSelect()).toHaveTextContent('Курс: по сообщению'))
+    await chooseCourse(user, 'Базы данных')
+    expect(courseSelect()).toHaveTextContent('Курс: Базы данных')
+    await sendMessage(user, 'Что сдавать по JOIN?')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/c/cnv_1'))
+    expect(chatBodies(fetchMock)[0]).toMatchObject({ course_id: 'db' })
+    expect(courseSelect()).toHaveTextContent('Курс: Базы данных')
+  })
+
+  it('starts a new conversation with no course', async () => {
+    const user = userEvent.setup()
+    const { router } = renderSignedIn('/', { ...conversationsStub, ...historyAfterTurn(), 'POST /api/chat': () => json(200, agentReply()) })
+    await chooseCourse(user, 'Базы данных')
+    await sendMessage(user, 'Что сдавать по JOIN?')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/c/cnv_1'))
+    await user.click(screen.getAllByRole('link', { name: 'Новый разговор' })[0])
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    await waitFor(() => expect(courseSelect()).toHaveTextContent('Курс: по сообщению'))
+  })
+
+  it('clears the course on «Новый разговор» taken from the empty conversation itself', async () => {
+    const user = userEvent.setup()
+    const { router } = renderSignedIn('/', conversationsStub)
+    await chooseCourse(user, 'Базы данных')
+    expect(courseSelect()).toHaveTextContent('Курс: Базы данных')
+    const before = router.state.location.key
+    await user.click(screen.getAllByRole('link', { name: 'Новый разговор' })[0])
+    await waitFor(() => expect(router.state.location.key).not.toBe(before))
+    expect(router.state.location.pathname).toBe('/')
+    await waitFor(() => expect(courseSelect()).toHaveTextContent('Курс: по сообщению'))
+  })
+
+  it('keeps the course through the page’s own clearing of a work sent from «Работы»', async () => {
+    const user = userEvent.setup()
+    const work = deferred()
+    const { router } = renderSignedIn('/', {
+      ...conversationsStub,
+      'GET /api/submissions/sub_1': () => work.promise,
+    })
+    await screen.findByRole('heading', { name: 'Чем помочь сегодня?' })
+    await act(async () => {
+      await router.navigate('/', { state: { submissionId: 'sub_1' } })
+    })
+    await chooseCourse(user, 'Базы данных')
+    const key = router.state.location.key
+    await act(async () => {
+      work.resolve(json(200, { id: 'sub_1', name: 'practice4.sql', size: 10, created_at: '2026-12-02T08:00:00+09:00', text: 'SELECT 1;' }))
+      await work.promise
+    })
+    // The work is attached and the state cleared (a replace, a new key) — not a new visit.
+    expect(await screen.findByText('practice4.sql')).toBeInTheDocument()
+    await waitFor(() => expect(router.state.location.key).not.toBe(key))
+    // Let the page render the replace (RouterProvider applies it in a transition).
+    await act(async () => {})
+    expect(courseSelect()).toHaveTextContent('Курс: Базы данных')
+  })
+
+  it('returns to no course and says so when the server refuses the course', async () => {
+    const user = userEvent.setup()
+    const { fetchMock } = renderSignedIn('/', {
+      ...conversationsStub,
+      'POST /api/chat': () => json(403, apiError('course_forbidden', 'Нет доступа к этому курсу.')),
+    })
+    await chooseCourse(user, 'Анализ данных')
+    await sendMessage(user, 'Что сдавать по JOIN?')
+    expect(await findVisibleText(/Выбор курса сброшен/)).toBeInTheDocument()
+    expect(courseSelect()).toHaveTextContent('Курс: по сообщению')
+    expect(chatBodies(fetchMock)[0]).toMatchObject({ course_id: 'da' })
   })
 })

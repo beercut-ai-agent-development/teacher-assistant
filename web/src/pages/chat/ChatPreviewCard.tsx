@@ -48,24 +48,17 @@ export function ChatPreviewCard({ preview, onShowCurrentVersion }: ChatPreviewCa
     }
   }
 
-  if (live.isError || ((!now || now.status === 'pending') && draft.isError)) {
-    return (
-      <VStack gap={2}>
-        <Banner status="warning" title="Не удалось проверить предпросмотр" />
-        <Button label="Повторить" onClick={() => {
-          if (live.isError) void live.refetch()
-          if (draft.isError) void draft.refetch()
-        }} />
-      </VStack>
-    )
-  }
-
-  return (
+  // A failed read hides nothing: the text to confirm stays (it was taken out of the reply's text),
+  // only the buttons wait for a state the server has confirmed. A card that was already actionable
+  // keeps its state when a later background read fails.
+  const isUnchecked = !isKnown && (live.isError || ((!now || now.status === 'pending') && draft.isError))
+  const card = (
     <PreviewCard
       // The card's own first state is always «waiting»: what the server says comes in `settled`.
       preview={{ ...(now ?? preview), status: 'pending' }}
       settled={settled}
       isActionable={isKnown}
+      isUnchecked={isUnchecked}
       isCompact
       headingLevel={4}
       onShowCurrentVersion={onShowCurrentVersion}
@@ -74,5 +67,22 @@ export function ChatPreviewCard({ preview, onShowCurrentVersion }: ChatPreviewCa
         void queryClient.invalidateQueries({ queryKey: sessionKeys.modelUsage })
       }}
     />
+  )
+  if (!isUnchecked) return card
+  return (
+    <VStack gap={2}>
+      <Banner
+        status="warning"
+        title="Не удалось проверить предпросмотр"
+        description="Текст ниже ещё не опубликован. Кнопки появятся, когда сервер подтвердит состояние."
+        endContent={
+          <Button label="Повторить" size="sm" onClick={() => {
+            if (live.isError) void live.refetch()
+            if (draft.isError) void draft.refetch()
+          }} />
+        }
+      />
+      {card}
+    </VStack>
   )
 }

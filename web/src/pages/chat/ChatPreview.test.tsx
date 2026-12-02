@@ -169,4 +169,30 @@ describe('the preview card in the conversation', () => {
     await waitFor(() => expect(within(card()).getByText('Публикация отменена')).toBeInTheDocument())
     expect(within(card()).queryByRole('button', { name: 'Подтвердить публикацию' })).toBeNull()
   })
+
+  it('keeps the text to confirm in view when its state cannot be read, and offers no button', async () => {
+    const { handlers } = stand()
+    handlers['GET /api/previews/prv_1'] = () => json(500, apiError('internal', 'Сервер не ответил.'))
+    const user = userEvent.setup()
+    renderSignedIn('/', handlers)
+    await sendMessage(user, 'Срок сдачи 06.12.2026 в 18:00, опубликуй задание')
+    expect(await findVisibleText('Не удалось проверить предпросмотр')).toBeInTheDocument()
+    const region = await screen.findByRole('region', { name: 'Предпросмотр публикации' })
+    expect(within(region).getByText(/Напишите два запроса к базе/)).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: 'Подтвердить публикацию' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
+  })
+
+  it('keeps an actionable card when a later background read fails', async () => {
+    const { handlers } = stand()
+    let reads = 0
+    handlers['GET /api/previews/prv_1'] = () => (++reads === 1 ? json(200, preview()) : json(500, apiError('internal', 'Сервер не ответил.')))
+    await openPreview(handlers)
+    // The next turn refreshes the preview's state; that read fails.
+    const user = userEvent.setup()
+    await sendMessage(user, 'Спасибо')
+    await waitFor(() => expect(reads).toBeGreaterThan(1))
+    expect(within(card()).getByRole('button', { name: 'Подтвердить публикацию' })).toBeInTheDocument()
+    expect(queryVisibleText('Не удалось проверить предпросмотр')).toBeNull()
+  })
 })

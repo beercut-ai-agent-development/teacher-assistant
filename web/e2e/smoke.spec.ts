@@ -120,7 +120,7 @@ test('преподаватель проходит полный цикл заня
   await page.getByRole('button', { name: 'Прикрепить работу' }).click()
   await dialog.getByRole('button', { name: 'Выбрать загруженную работу' }).click()
   await dialog.getByRole('combobox', { name: 'Работа для проверки' }).click()
-  await page.getByRole('option', { name: 'practice4-partial.sql' }).click()
+  await page.getByRole('option', { name: /^practice4-partial\.sql, / }).click()
   await dialog.getByRole('button', { name: 'Прикрепить выбранную работу' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByText('practice4-partial.sql', { exact: true }).last()).toBeVisible()
@@ -145,16 +145,21 @@ test('преподаватель проходит полный цикл заня
     const toggle = page.getByRole('switch', { name: label })
     await toggle.click()
     await expect(toggle).toBeChecked()
-    await page.goto('/')
-    await send(page, question)
-    await expect(page.getByText(answer).last()).toBeVisible()
-    if (label === 'Требование PDF к практике 4') {
-      await expect(page.getByRole('button', { name: /Источник .*Дополнение к практике 4/ }).last()).toBeVisible()
-      await expect(page.getByRole('button', { name: /Источник .*Соединения таблиц/ }).last()).toBeVisible()
+    try {
+      await page.goto('/')
+      await send(page, question)
+      await expect(page.getByText(answer).last()).toBeVisible()
+      if (label === 'Требование PDF к практике 4') {
+        await expect(page.getByRole('button', { name: /Источник .*Дополнение к практике 4/ }).last()).toBeVisible()
+        await expect(page.getByRole('button', { name: /Источник .*Соединения таблиц/ }).last()).toBeVisible()
+      }
+    } finally {
+      // The stand is shared by the whole run: a failed check must not leave a failure switched on.
+      await page.goto('/stand')
+      const switched = page.getByRole('switch', { name: label })
+      if (await switched.isChecked()) await switched.click()
+      await expect(switched).not.toBeChecked()
     }
-    await page.goto('/stand')
-    await toggle.click()
-    await expect(toggle).not.toBeChecked()
   }
 
 })
@@ -185,12 +190,40 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`вход помещается в экран ${viewport.width}×${viewport.height} без прокрутки`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/login')
+    const signIn = page.getByRole('button', { name: 'Войти', exact: true })
+    await expect(signIn).toBeVisible()
+    // The card rises into place on entry; read the box where it settles, not mid-rise.
+    await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)))
+    const box = await signIn.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
+  })
+}
+
+test('на маленьком экране 360×740 до «Войти» можно дойти, ничего не обрезано', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.goto('/login')
+  const signIn = page.getByRole('button', { name: 'Войти', exact: true })
+  await expect(signIn).toBeVisible()
+  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)))
+  await signIn.scrollIntoViewIfNeeded()
+  await expect(signIn).toBeInViewport({ ratio: 1 })
+  expect(await signIn.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+})
+
 test('новый чат использует выбранный курс и оживляет сферу только во время запроса', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Чем помочь сегодня?' })).toBeVisible()
   await expect(page.locator('.reload-orb[data-thinking]')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Подставить: Что сдавать по JOIN?' }).click()
+  await page.getByRole('button', { name: 'Что сдавать по JOIN?', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Сообщение помощнику' })).toContainText('Что сдавать по JOIN?')
   await page.getByRole('combobox', { name: 'Курс', exact: true }).click()
   await page.getByRole('option', { name: 'Анализ данных' }).click()
@@ -204,13 +237,22 @@ test('новый чат использует выбранный курс и ож
     const request = page.waitForRequest('**/api/chat')
     await send(page, 'Что сдавать по JOIN?')
     expect((await request).postDataJSON().course_id).toBe('da')
-    await expect(page.locator('.reload-thinking-dots i').first()).toHaveCSS('animation-name', 'reload-dot')
-    await expect(page.locator('.reload-composer[data-thinking]')).toHaveCSS('animation-name', 'reload-pulse')
+    // The assistant is present as the live orb, its label shines, and the page holds one canvas.
+    const thinking = page.locator('.reload-orb[data-thinking]')
+    await expect(thinking).toBeVisible()
+    await expect(thinking).toHaveAttribute('data-live', '')
+    await expect(thinking.locator('canvas')).toHaveCount(1)
+    await expect(page.locator('canvas')).toHaveCount(1)
+    await expect(page.locator('.reload-thinking .shiny-text')).toHaveCSS('animation-name', 'shiny-text-shine')
+    await expect(page.locator('.reload-composer[data-thinking]')).toHaveCount(1)
   } finally {
     responseGate.resolve()
   }
   await expect(page.getByText(/CSV/).last()).toBeVisible()
   await expect(page.locator('.reload-orb[data-thinking]')).toHaveCount(0)
+  // The reply carries the assistant's mark, which comes to rest as the still disc.
+  await expect(page.locator('.reload-mark').last()).not.toHaveAttribute('data-live')
+  await expect(page.locator('canvas')).toHaveCount(0)
 })
 
 test('селекты используют единый стиль и работают с клавиатуры', async ({ page }) => {
@@ -252,8 +294,14 @@ test('сфера вращается в новом разговоре и учит
   const frame = await orb.screenshot()
   await expect.poll(async () => frame.equals(await orb.screenshot())).toBe(false)
 
+  await expect(orb.locator('canvas')).toHaveCount(1)
+
+  // Less motion: no WebGL at all, the still disc in its place.
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(orb).toHaveCSS('animation-name', 'none')
+  await expect(orb.locator('canvas')).toHaveCount(0)
+  await expect(orb).not.toHaveAttribute('data-live')
+  // The switch replays the greeting's entrance as the short reduced-motion fade; then nothing moves.
+  await welcome.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)))
   const still = await orb.screenshot()
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   expect(still.equals(await orb.screenshot())).toBe(true)

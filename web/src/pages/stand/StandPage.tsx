@@ -77,7 +77,7 @@ function ResetSection() {
       title="Демо-набор"
       description="Возвращает стенд к исходному состоянию: курсы, расписание и материалы такие же, как в начале показа.">
       <HStack>
-        <Button label="Сбросить демо-набор" variant="destructive" onClick={() => setIsOpen(true)} />
+        <Button label="Сбросить демо-набор" variant="secondary" onClick={() => setIsOpen(true)} />
       </HStack>
       {reset.error && <Banner status="error" title="Стенд не сброшен" description={reset.error.message} />}
       <AlertDialog
@@ -217,7 +217,7 @@ export function StandPage() {
     <ScreenFrame
       title="Стенд"
       description="Управление демонстрационным стендом для проверки сценариев"
-      contentWidth={1040}>
+      contentWidth={1200}>
       <VStack gap={6}>
         <ResetSection />
         <Divider />
