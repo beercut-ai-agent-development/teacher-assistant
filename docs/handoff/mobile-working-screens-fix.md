@@ -70,6 +70,12 @@ one commit `fix(mobile): …` with explicit paths, before your final checks.
 The 64 KiB rule shown as a counter with the server's sentence on refusal (no client-side refusal); the
 back control as a chevron with its accessible name; the reading text's size cap.
 
+- *Note (since review round 2, not part of the ruling):* a **picked file** over 64 KiB is now refused
+  before it is read (`96362ab`, `mobile/src/api/queries/submissions.ts`; test `more-test.tsx`), with the
+  server's own sentence «Работа больше 64 КБ.», so the phone never loads a large file into memory to
+  send it. **Pasted text** stays the server's to decide, as ruled: the counter, and the server's
+  sentence on refusal. Do not remove the picked-file refusal to match the ruling's wording.
+
 ## State (branch `feat/mobile-finish`, 2026-12-03)
 
 All twenty are closed. Checked item by item in the code and the tests, not from commit messages; 7ccd9fb
