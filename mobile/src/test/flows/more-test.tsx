@@ -124,10 +124,13 @@ describe('every list has its rows, its empty state and its error state', () => {
 })
 
 describe('works', () => {
-  it('an upload over 64 KiB shows the server sentence', async () => {
+  it('a picked file over 64 KiB is refused with the server sentence before it is read or sent', async () => {
+    const BIG = 'file:///cache/DocumentPicker/big.sql'
+    // The server's limit (MAX_SUBMISSION_BYTES in app/api/routes/submissions.py) and one byte more.
+    await new fileSystemMock.File(BIG).write(new Uint8Array(64 * 1024 + 1).fill(65))
     jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({
       canceled: false,
-      assets: [{ uri: 'file:///cache/big.sql', name: 'big.sql', size: 70_000, mimeType: 'application/sql', lastModified: 0 }],
+      assets: [{ uri: BIG, name: 'big.sql', size: 64 * 1024 + 1, mimeType: 'application/sql', lastModified: 0 }],
     } as DocumentPicker.DocumentPickerResult)
     const { requests } = stubServer({
       ...SIGNED_IN_ROUTES,
@@ -137,11 +140,26 @@ describe('works', () => {
     const user = await open('/submissions', 'Загрузить работу')
     await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
     expect(await screen.findByText('Работа не загружена')).toBeOnTheScreen()
-    expect(screen.getByText('Работа больше 64 КБ.')).toBeOnTheScreen()
-    // The file went as multipart, with the boundary left to fetch.
-    const upload = requests.find(r => r.method === 'POST')
-    expect(upload?.body).toBeInstanceOf(FormData)
-    expect(upload?.headers['Content-Type']).toBeUndefined()
+    expect(screen.getByText(SUBMISSION_TOO_LARGE.error.message)).toBeOnTheScreen()
+    expect(requests.filter(r => r.method === 'POST')).toEqual([])
+  })
+
+  it('a picked file of exactly 64 KiB goes to the server, which decides', async () => {
+    const EDGE = 'file:///cache/DocumentPicker/edge.sql'
+    await new fileSystemMock.File(EDGE).write(new Uint8Array(64 * 1024).fill(65))
+    jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: EDGE, name: 'edge.sql', size: 64 * 1024, mimeType: 'application/sql', lastModified: 0 }],
+    } as DocumentPicker.DocumentPickerResult)
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/submissions': { body: SUBMISSIONS },
+      'POST /api/submissions': { status: 201, body: { id: 'sub_edge', name: 'edge.sql', size: 64 * 1024, created_at: '2026-12-02T08:00:00+09:00' } },
+    })
+    const user = await open('/submissions', 'Загрузить работу')
+    await user.press(screen.getByRole('button', { name: 'Выбрать файл' }))
+    expect(await screen.findByText('Загружено: edge.sql')).toBeOnTheScreen()
+    expect(requests.filter(r => r.method === 'POST' && r.path === '/api/submissions')).toHaveLength(1)
   })
 
   it('pasted text goes as JSON with its name', async () => {

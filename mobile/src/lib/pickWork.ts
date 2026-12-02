@@ -1,6 +1,7 @@
 // The document picker for a student's work. A `.sql` file has no registered type on iOS (it is a
 // dynamic type), so a list of text types greys it out: the picker offers every file and the server
-// refuses what is not UTF-8 text up to 64 KiB, with its own sentence.
+// refuses what is not UTF-8 text, with its own sentence (a file over 64 KiB the upload refuses first,
+// with the same sentence).
 import * as DocumentPicker from 'expo-document-picker'
 
 export const PICK_TYPES = ['*/*']

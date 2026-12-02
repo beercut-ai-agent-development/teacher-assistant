@@ -38,6 +38,9 @@ export function fallbackError(status: number): ApiError {
 
 export const INVALID_RESPONSE_MESSAGE = 'Сервер прислал ответ, который не удалось прочитать.'
 
+/** The server's sentence for a work over its limit (`submission_too_large`, app/api/errors.py). */
+export const SUBMISSION_TOO_LARGE_MESSAGE = 'Работа больше 64 КБ.'
+
 /** A sentence for anything thrown: ApiError messages as given, everything else one safe sentence. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message
