@@ -14,7 +14,10 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     cwd: root,
-    command: 'uv run --locked uvicorn app.api.main:create_app --factory --host 127.0.0.1 --port 8020',
+    // Built first, so a local run never tests a stale bundle.
+    command:
+      'npm --prefix web run build && uv run --locked uvicorn app.api.main:create_app --factory --host 127.0.0.1 --port 8020',
+    timeout: 180_000,
     url: `${url}/api/health`,
     env: {
       DB_PATH: join(mkdtempSync(join(tmpdir(), 'teacher-e2e-')), 'app.db'),

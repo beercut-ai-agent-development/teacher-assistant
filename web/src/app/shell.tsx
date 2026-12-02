@@ -24,6 +24,7 @@ import {
 import { useHealth, useModelUsage } from '../api/queries'
 import { formatStandTime } from './format'
 import { isNavSelected, NAV } from './nav'
+import { RouterLink } from './RouterLink'
 import { ScreenLoading } from './ScreenLoading'
 import { useSession } from './session'
 import { useThemeMode, type ThemeMode } from './theme-mode'
@@ -135,9 +136,9 @@ export function Shell() {
           className="reload-nav"
           header={
             <VStack padding={3} gap={4}>
-              <a href="/" aria-label="Помощник преподавателя">
+              <RouterLink href="/" aria-label="Помощник преподавателя">
                 <img className="reload-brand" src={`/brand/lockup-${appearance}.svg`} alt="" />
-              </a>
+              </RouterLink>
               <Button label="Новый разговор" href="/" variant="secondary" icon={<Icon icon={PlusIcon} />} />
             </VStack>
           }
@@ -148,7 +149,7 @@ export function Shell() {
             </VStack>
           }>
           <SideNavSection title="Рабочее пространство">
-            {NAV.slice(0, -2).map(entry => (
+            {NAV.filter(entry => entry.section === 'workspace').map(entry => (
               <SideNavItem
                 key={entry.path}
                 label={entry.label}
@@ -159,7 +160,7 @@ export function Shell() {
             ))}
           </SideNavSection>
           <SideNavSection title="Система">
-            {NAV.slice(-2).map(entry => (
+            {NAV.filter(entry => entry.section === 'system').map(entry => (
               <SideNavItem key={entry.path} label={entry.label} icon={entry.icon}
                 href={entry.path} isSelected={isNavSelected(entry, pathname)} />
             ))}

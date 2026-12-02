@@ -12,6 +12,7 @@ import {
   review,
   section,
 } from '../../test/fixtures'
+import { findVisibleText } from '../../test/a11y'
 import { deferred, json, renderSignedIn, testProfile } from '../../test/render'
 import { callsTo, chatBodies, chatWith, composerInput, conversationsStub, historyAfterTurn, sendMessage } from './testKit'
 
@@ -19,7 +20,7 @@ describe('ChatPage', () => {
   it('offers the scenario phrases in an empty conversation and puts a chosen one into the composer', async () => {
     const user = userEvent.setup()
     renderSignedIn('/', conversationsStub)
-    await user.click(await screen.findByRole('button', { name: 'Подставить: Что у меня сегодня?' }))
+    await user.click(await screen.findByRole('button', { name: 'Пары сегодня' }))
     await waitFor(() => expect(composerInput()).toHaveTextContent('Что у меня сегодня?'))
   })
 
@@ -267,7 +268,7 @@ describe('ChatPage', () => {
       'POST /api/chat': () => pending.promise,
     })
     await sendMessage(user, 'Что сдавать по JOIN?')
-    expect(await screen.findByText('Составляю ответ…')).toBeInTheDocument()
+    expect(await findVisibleText('Составляю ответ…')).toBeInTheDocument()
     await user.click(composerInput())
     await user.keyboard('Курс Базы данных{Enter}')
     expect(chatBodies(fetchMock)).toHaveLength(1)

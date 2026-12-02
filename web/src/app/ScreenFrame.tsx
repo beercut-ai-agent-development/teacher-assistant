@@ -1,5 +1,6 @@
 // The frame of a screen inside the shell, from the Astryx `blank` and `table` page templates:
-// a header with the title and one line about the screen, then the screen's content.
+// a header with the title and one line about the screen, then the screen's content. Like the chat,
+// a screen lies on a sheet of paper inset from the desk, with the brand's light on its top edge.
 import type { ReactNode } from 'react'
 import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout'
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
@@ -30,11 +31,13 @@ export function ScreenFrame({
   contentWidth,
 }: ScreenFrameProps) {
   return (
+    <VStack className="reload-screen-frame" height="100%" width="100%">
     <Layout
+      className="reload-screen"
       height="fill"
       contentWidth={contentWidth}
       header={
-        <LayoutHeader hasDivider padding={6} paddingBlockEnd={toolbar ? 0 : 6}>
+        <LayoutHeader className="reload-screen-header" hasDivider padding={6} paddingBlockEnd={toolbar ? 0 : 6}>
           <VStack gap={4}>
             <HStack wrap="wrap" gap={3} vAlign="center">
               <StackItem size="fill">
@@ -51,5 +54,6 @@ export function ScreenFrame({
       }
       content={<LayoutContent padding={contentPadding}>{children}</LayoutContent>}
     />
+    </VStack>
   )
 }

@@ -1,8 +1,9 @@
+/* Controls of the look (selects, inputs, menus, tabs, dialogs): their palette first, then rules. */
 [data-astryx-theme="kafedra"] {
   --reload-control: light-dark(#fff, #191d20);
   --reload-control-border: light-dark(#c6d3d4, #465256);
   --reload-control-hover: light-dark(#eaf2f1, #2a3539);
-  --reload-control-focus: light-dark(#24726a, #89ded0);
+  --reload-control-focus: var(--reload-focus);
   --reload-menu: light-dark(#fcfefe, #1d2326);
   --reload-menu-option: light-dark(#dceee9, #244941);
   --reload-menu-on-option: light-dark(#164f43, #d6fff1);
@@ -10,18 +11,39 @@
   --reload-control-radius: .75rem;
   --reload-menu-radius: 1rem;
 }
+/* palette:end */
 
 [data-astryx-theme="kafedra"] :is(
   .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
 ) {
   border-radius: var(--reload-control-radius);
+}
+
+/* An enabled control takes the look's surface and border; a disabled one keeps Astryx's own
+   disabled state, so it still reads as disabled. */
+[data-astryx-theme="kafedra"] :is(
+  .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
+):not(:has([aria-disabled="true"], :disabled)) {
   background-color: var(--reload-control);
 }
 
 [data-astryx-theme="kafedra"] :is(
   .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
-):not(:has([aria-invalid="true"])) {
+):not(:has([aria-invalid="true"], [aria-disabled="true"], :disabled)) {
   border-color: var(--reload-control-border);
+}
+
+/* The send button with nothing to send, and any primary button that cannot act yet («Прикрепить»,
+   «Загрузить»): a tinted face with muted text (above 4.5:1), not a half-transparent primary.
+   A busy button (Astryx: aria-busy with aria-disabled while isLoading) keeps its primary face
+   under the spinner: it is acting, not unable to act. */
+[data-astryx-theme="kafedra"] :is(
+  .astryx-chat-send-button, .astryx-button[data-variant="primary"]
+):is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
+  background-color: var(--reload-tint);
+  border-color: var(--reload-edge);
+  color: var(--reload-muted);
+  opacity: 1;
 }
 
 [data-astryx-theme="kafedra"] :is(

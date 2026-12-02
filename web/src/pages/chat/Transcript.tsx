@@ -1,9 +1,11 @@
 // The transcript: stored messages of the conversation (text only, as the history returns them),
 // then the turns of this session with their whole replies, then the message in flight with
-// «Составляю ответ…». Built from the `ai-chat` template's ChatMessageList.
+// «Составляю ответ…» beside the thinking orb. Every reply of the assistant carries its mark, the
+// orb at rest. Built from the `ai-chat` template's ChatMessageList.
 import { Icon } from '@astryxdesign/core/Icon'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { useEffect, useRef } from 'react'
+import { useAnnounce } from '@astryxdesign/core/hooks'
 import { ChatMessage, ChatMessageBubble, ChatMessageList, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { Token } from '@astryxdesign/core/Token'
 import { PaperClipIcon } from '@heroicons/react/24/outline'
@@ -11,7 +13,9 @@ import type { LiveTurn } from '../../api/queries'
 import type { CourseInfo, StoredMessage } from '../../api/types'
 import { PlainText } from '../../components/PlainText'
 import { Text } from '@astryxdesign/core/Text'
-import { AuroraOrb } from './AuroraOrb'
+import { usePrefersReducedMotion } from '../../motion/useMediaPreference'
+import ShinyText from '../../reactbits/ShinyText/ShinyText'
+import { AssistantMark, AssistantOrb } from './AssistantOrb'
 import type { DeskItem } from './deskItem'
 import { QuickReplies, Reply } from './Reply'
 import { ReplyText } from './ReplyText'
@@ -45,16 +49,36 @@ function TeacherMessage({ text, attachmentName }: { text: string; attachmentName
   )
 }
 
+const THINKING = 'Составляю ответ…'
+
+/** Who speaks: the assistant's mark (the orb at rest) and its name, above each of its replies. */
+function Speaker({ settleKey = null }: { settleKey?: string | null }) {
+  return (
+    <HStack gap={2} vAlign="center">
+      <AssistantMark settleKey={settleKey} />
+      <Text className="reload-speaker">Помощник</Text>
+    </HStack>
+  )
+}
+
+/** The assistant at work: the orb where the reply will appear, and what it is doing, said once. */
 function Composing() {
+  const isReduced = usePrefersReducedMotion()
+  const announce = useAnnounce()
+  const isAnnounced = useRef(false)
+  useEffect(() => {
+    if (isAnnounced.current) return
+    isAnnounced.current = true
+    announce(THINKING, 'polite')
+  }, [announce])
   return (
     <ChatMessage sender="assistant">
-      <ChatMessageBubble variant="ghost">
-        <HStack className="reload-thinking" gap={2} vAlign="center">
-          <AuroraOrb isThinking />
-          <Text color="secondary">Составляю ответ…</Text>
-          <span className="reload-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
-        </HStack>
-      </ChatMessageBubble>
+      <HStack className="reload-thinking" gap={5} vAlign="center">
+        <AssistantOrb role="thinking" />
+        <Text color="secondary" weight="medium">
+          {isReduced ? THINKING : <ShinyText text={THINKING} speed={2.2} color="var(--reload-muted)" shineColor="var(--reload-ink)" />}
+        </Text>
+      </HStack>
     </ChatMessage>
   )
 }
@@ -99,7 +123,7 @@ export function Transcript({ stored, live, pending, courses, onOpen, onSend }: T
         message.role === 'user' ? (
           <TeacherMessage key={`s${index}`} text={message.content} attachmentName={null} />
         ) : (
-          <ChatMessage key={`s${index}`} sender="assistant">
+          <ChatMessage key={`s${index}`} sender="assistant" name={<Speaker />}>
             <ChatMessageBubble variant="ghost" width="100%">
               <VStack gap={4}>
                 <ReplyText text={message.content} sources={[]} />
@@ -113,7 +137,10 @@ export function Transcript({ stored, live, pending, courses, onOpen, onSend }: T
       )}
       {live.map((turn, index) => [
         <TeacherMessage key={`${turn.key}-q`} text={turn.text} attachmentName={turn.attachmentName} />,
-        <ChatMessage key={`${turn.key}-a`} sender="assistant">
+        <ChatMessage
+          key={`${turn.key}-a`}
+          sender="assistant"
+          name={<Speaker settleKey={index === lastLive ? turn.key : null} />}>
           <ChatMessageBubble variant="ghost" width="100%">
             <VStack ref={index === lastLive ? newestReply : undefined} data-reply="">
             <Reply

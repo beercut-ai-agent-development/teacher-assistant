@@ -77,7 +77,7 @@ export function Reply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onO
         }
       />
       {banner && <Banner status="warning" title={banner.title} description={banner.description} />}
-      <VStack gap={2} hAlign="start">
+      <VStack gap={2} hAlign="start" className="reload-turn">
         {reply.offline && (
           // The server's text already says it in a sentence; the chip marks the turn.
           <Token label="Без модели" size="sm" description="Ответ собран без языковой модели" data-offline="" />
