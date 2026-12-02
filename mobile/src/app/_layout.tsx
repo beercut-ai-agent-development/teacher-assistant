@@ -7,6 +7,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { SplashScreen, Stack, ThemeProvider } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
+import * as SystemUI from 'expo-system-ui'
 import { useEffect, useState } from 'react'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
@@ -25,10 +26,21 @@ wireQueryToNative()
 function RootNavigator() {
   const { token, isRestoring } = useSession()
   const theme = useTheme()
+  const [isBackgroundSet, setIsBackgroundSet] = useState(false)
+
+  // The root view behind the screens shows for a few frames between the splash and the first screen.
+  // Left alone, expo-system-ui paints it black in dark mode (white in light), so it is the scheme's
+  // paper, set before the splash goes and again when the scheme changes. A failed call still lets
+  // the splash go.
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(theme.colors.paper)
+      .catch(() => undefined)
+      .then(() => setIsBackgroundSet(true))
+  }, [theme.colors.paper])
 
   useEffect(() => {
-    if (!isRestoring) SplashScreen.hide()
-  }, [isRestoring])
+    if (!isRestoring && isBackgroundSet) SplashScreen.hide()
+  }, [isRestoring, isBackgroundSet])
 
   if (isRestoring) return null
 
