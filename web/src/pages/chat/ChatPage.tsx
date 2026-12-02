@@ -184,6 +184,15 @@ export function ChatPage() {
     setCourseId(courseOf(conversationId))
   }, [conversationId])
 
+  // «Новый разговор» taken on the empty conversation itself stays on «/» but is a new visit (a new
+  // location key): it starts again with no course, as a new conversation does anywhere else.
+  const shownVisit = useRef(location.key)
+  useEffect(() => {
+    if (shownVisit.current === location.key) return
+    shownVisit.current = location.key
+    if (conversationId === null) setCourseId(null)
+  }, [location.key, conversationId])
+
   // A work attached from «Работы» («Проверить») arrives in router state; it goes into the
   // composer as an attachment once, and the state is cleared so a reload does not attach it again.
   const attachedId = readAttachedWork(location.state)

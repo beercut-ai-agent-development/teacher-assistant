@@ -33,10 +33,13 @@
   border-color: var(--reload-control-border);
 }
 
-/* The send button with nothing to send: a tinted disc with a muted arrow (above 3:1), not a
-   washed-out primary. */
-[data-astryx-theme="kafedra"] .astryx-chat-send-button:is(:disabled, [aria-disabled="true"]) {
+/* The send button with nothing to send, and any primary button that cannot act yet («Прикрепить»,
+   «Загрузить»): a tinted face with muted text (above 4.5:1), not a half-transparent primary. */
+[data-astryx-theme="kafedra"] :is(
+  .astryx-chat-send-button, .astryx-button[data-variant="primary"]
+):is(:disabled, [aria-disabled="true"]) {
   background-color: var(--reload-tint);
+  border-color: var(--reload-edge);
   color: var(--reload-muted);
   opacity: 1;
 }

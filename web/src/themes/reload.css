@@ -25,10 +25,14 @@
   --reload-mint: light-dark(#c2f5e4, #1f5a4e66);
   --reload-sky: light-dark(#c9e6ff, #1e4a6a66);
   --reload-halo: light-dark(#82cfdf38, #2bbfc22e);
+  /* The quiet ground the sign-in title and intro keep over the aurora (the dark aurora is bright) */
+  --reload-veil: light-dark(#f2f5f400, #0b0f10cc);
 
   /* Ink */
   --reload-ink: light-dark(#161b1c, #eef3f2);
   --reload-muted: light-dark(#4d5859, #a7b3b3);
+  /* Placeholder and disabled text: quieter than muted, still 4.5:1 on paper and on the tint */
+  --reload-quiet: light-dark(#5f6b6c, #8f9b9c);
 
   /* Action, focus, and the two marks of the subject: the marker on a source, the turn's rail */
   --reload-action: light-dark(#174b43, #ddf3ec);
@@ -59,6 +63,7 @@
   --color-background-muted: var(--reload-tint);
   --color-text-primary: var(--reload-ink);
   --color-text-secondary: var(--reload-muted);
+  --color-text-disabled: var(--reload-quiet);
   --color-icon-primary: var(--reload-ink);
   --color-icon-secondary: var(--reload-muted);
   --color-accent: var(--reload-action);
@@ -130,10 +135,16 @@
   box-shadow: 0 1px 2px var(--reload-shadow);
 }
 
+/* In a conversation the light falls on the header alone: below its divider the text, the
+   teacher's bubble included, lies on plain paper. */
 .reload-chat-surface[data-view="transcript"] {
+  background: var(--reload-paper);
+}
+
+.reload-chat-surface[data-view="transcript"] .reload-chat-header-frame {
   background:
-    radial-gradient(ellipse 55% 100% at 74% 0, var(--reload-mint), transparent) 0 0 / 100% 9rem no-repeat,
-    radial-gradient(ellipse 50% 100% at 24% 0, var(--reload-sky), transparent) 0 0 / 100% 9rem no-repeat,
+    radial-gradient(ellipse 55% 160% at 74% 0, var(--reload-mint), transparent),
+    radial-gradient(ellipse 50% 160% at 24% 0, var(--reload-sky), transparent),
     var(--reload-paper);
 }
 
@@ -157,12 +168,10 @@
   box-shadow: 0 .3rem 1rem var(--reload-shadow);
 }
 
-.reload-clock {
-  white-space: nowrap;
-  border: 1px solid var(--reload-edge);
-  background: var(--reload-glass);
-  border-radius: var(--spacing-12);
-  padding: var(--spacing-1) var(--spacing-3);
+/* While the pill shows, the text scrolling under its row fades into the paper, so the pill never
+   sits on a line of text. */
+.reload-chat .astryx-chat-layout > * > :has(> .astryx-chat-layout-scroll-button:not([inert])) {
+  background: linear-gradient(to bottom, transparent, var(--reload-paper) 70%);
 }
 
 /* ---------- Landing ---------- */
@@ -452,6 +461,8 @@
 
 .reload-login-heading {
   text-align: center;
+  /* The aurora moves; whatever it does, the title and intro keep a quiet ground under them. */
+  background: radial-gradient(farthest-side, var(--reload-veil) 60%, transparent);
 }
 
 .reload-login-icon {

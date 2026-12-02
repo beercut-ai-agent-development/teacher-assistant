@@ -330,6 +330,18 @@ describe('the course select', () => {
     await waitFor(() => expect(courseSelect()).toHaveTextContent('Курс: по сообщению'))
   })
 
+  it('clears the course on «Новый разговор» taken from the empty conversation itself', async () => {
+    const user = userEvent.setup()
+    const { router } = renderSignedIn('/', conversationsStub)
+    await chooseCourse(user, 'Базы данных')
+    expect(courseSelect()).toHaveTextContent('Курс: Базы данных')
+    const before = router.state.location.key
+    await user.click(screen.getAllByRole('link', { name: 'Новый разговор' })[0])
+    await waitFor(() => expect(router.state.location.key).not.toBe(before))
+    expect(router.state.location.pathname).toBe('/')
+    await waitFor(() => expect(courseSelect()).toHaveTextContent('Курс: по сообщению'))
+  })
+
   it('returns to no course and says so when the server refuses the course', async () => {
     const user = userEvent.setup()
     const { fetchMock } = renderSignedIn('/', {
