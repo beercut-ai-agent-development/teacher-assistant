@@ -3,7 +3,7 @@ import { Stack } from 'expo-router'
 import { stackHeader, stackHeaderWith } from '@/navigation/stack-header'
 import { useTheme } from '@/theme'
 
-export const unstable_settings = { initialRouteName: 'index' }
+export const unstable_settings = { anchor: 'index' }
 
 export default function MoreLayout() {
   const theme = useTheme()

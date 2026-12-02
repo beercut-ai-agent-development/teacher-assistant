@@ -3,7 +3,7 @@ import { Stack } from 'expo-router'
 import { stackHeader } from '@/navigation/stack-header'
 import { useTheme } from '@/theme'
 
-export const unstable_settings = { initialRouteName: 'index' }
+export const unstable_settings = { anchor: 'index' }
 
 export default function DraftsLayout() {
   const theme = useTheme()
