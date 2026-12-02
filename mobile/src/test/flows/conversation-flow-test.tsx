@@ -23,7 +23,7 @@ import {
   SUBMISSION_UPLOADED,
 } from '../chat-fixtures'
 import { secureStoreMock } from '../secure-store'
-import { apiError, LOGIN, SIGNED_IN_ROUTES, stubServer } from '../server'
+import { apiError, HEALTH, LOGIN, SIGNED_IN_ROUTES, stubServer } from '../server'
 
 type Routes = Parameters<typeof stubServer>[0]
 
@@ -63,6 +63,14 @@ async function pressSend() {
 }
 
 const composerValue = () => screen.getByLabelText('Сообщение').props.value as string
+
+/** The teacher leaves the app for a moment and comes back: every stale read is made again. */
+async function comeBackToTheApp() {
+  await act(async () => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+}
 
 /** Lets an answer already on its way reach the screen (TanStack notifies on a timer; timers are fake here). */
 async function settle() {
@@ -243,6 +251,38 @@ describe('the attached work', () => {
     await act(async () => work.release())
     expect(await screen.findByRole('alert', { name: 'Работа недоступна' })).toBeOnTheScreen()
     expect(announce.mock.calls.filter(([message]) => message === 'Работа недоступна')).toHaveLength(1)
+  })
+
+  it('a work that cannot be read stays «недоступна» while the app reads it again on return', async () => {
+    let reads = 0
+    let standMinute = 0
+    const reread = held()
+    chatServer({
+      // The stand's clock moves a minute per read, so the header shows when a return's reads are on
+      // the screen: the work is read again on the same return.
+      'GET /api/health': () => ({ body: { ...HEALTH, now: `2026-12-02T08:0${standMinute++}:00+09:00` } }),
+      [`GET /api/submissions/${WORK.id}`]: async () => {
+        reads += 1
+        if (reads === 2) await reread.promise
+        return apiError(404, 'submission_not_found', 'Работа не найдена.')
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
+    expect(await screen.findByText('Работа недоступна')).toBeOnTheScreen()
+    await screen.findByText(/08:00/)
+
+    await comeBackToTheApp()
+    await screen.findByText(/08:01/)
+    expect(reads).toBe(2)
+    // The work is being read again, and the line does not blink away meanwhile.
+    expect(screen.getByText('Работа недоступна')).toBeOnTheScreen()
+
+    await act(async () => reread.release())
+    await comeBackToTheApp()
+    await screen.findByText(/08:02/)
+    expect(reads).toBe(3)
+    expect(screen.getByText('Работа недоступна')).toBeOnTheScreen()
+    focusManager.setFocused(undefined)
   })
 })
 

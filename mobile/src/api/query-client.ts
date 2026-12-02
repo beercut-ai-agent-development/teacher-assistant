@@ -1,6 +1,6 @@
 // TanStack Query for React Native: the app's focus follows AppState and its online state follows
 // expo-network, so queries refetch when the app comes back and pause without a network.
-import { focusManager, onlineManager, QueryClient } from '@tanstack/react-query'
+import { focusManager, isCancelledError, onlineManager, QueryClient, type Query } from '@tanstack/react-query'
 import * as Network from 'expo-network'
 import { AppState, Platform, type AppStateStatus } from 'react-native'
 
@@ -23,7 +23,30 @@ export function createQueryClient(): QueryClient {
   // conversation has no observer, so the default 5 minutes would drop its cards; they are kept
   // until sign-out removes them.
   queryClient.setQueryDefaults(chatKeys.lives, { gcTime: Infinity, staleTime: Infinity })
+  keepFailedReadsWhileReadAgain(queryClient)
   return queryClient
+}
+
+/**
+ * A read that failed with nothing to show stays failed while it is read again, until a read
+ * succeeds; one that fails again replaces the error. TanStack Query 5 puts such a query back to
+ * `pending` at the start of every new read (the return to the app, the minute's poll, an
+ * invalidation after a turn, «Повторить»), so the error, and the line VoiceOver was told, would
+ * vanish for the length of the read and come back. The read in flight still shows (`isFetching`:
+ * «Повторить» is busy meanwhile). `setState` is the query's own way to restore a state; a cancelled
+ * read reverts to the error by itself.
+ */
+function keepFailedReadsWhileReadAgain(queryClient: QueryClient) {
+  const failures = new WeakMap<Query, unknown>()
+  queryClient.getQueryCache().subscribe(event => {
+    if (event.type !== 'updated') return
+    const { query, action } = event
+    if (action.type === 'error' && !isCancelledError(action.error)) failures.set(query, action.error)
+    else if (action.type === 'success') failures.delete(query)
+    else if (action.type === 'fetch' && query.state.status === 'pending' && failures.has(query)) {
+      query.setState({ status: 'error', error: failures.get(query) })
+    }
+  })
 }
 
 let wired = false
