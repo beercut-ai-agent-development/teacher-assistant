@@ -1039,6 +1039,7 @@ class Run:
     selected: list[str] = field(default_factory=list)  # in execution order
     usage_after_read: bool = False
     finished: bool = False  # every selected scenario ran and the final quota was read
+    commit: str = "неизвестен"  # read once before the first scenario, the run's output aside
 
 
 def read_usage(runner: Runner) -> dict[str, Any] | None:
@@ -1073,6 +1074,7 @@ def run(
     mode = f"модель {settings.gigachat_model}" if real else "офлайн-режим, без модели"
     result = Run(real=real, mode=mode, started=datetime.now().astimezone())
     result.selected = [sid for sid in SCENARIOS if sid in selected]
+    result.commit = commit(out)
     key = settings.gigachat_api_key
     if key is not None:
         result.secrets.append(key.get_secret_value())
@@ -1176,7 +1178,8 @@ def describe_usage(usage: dict[str, Any] | None) -> str:
     )
 
 
-def commit() -> str:
+def commit(out: Path) -> str:
+    """HEAD and whether the tree has changes; changes under `out` (the run's own) do not count."""
     try:
         sha = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -1185,15 +1188,25 @@ def commit() -> str:
             text=True,
             check=True,
         ).stdout.strip()
-        dirty = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "-z", "--untracked-files=no"],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=True,
-        ).stdout.strip()
+        ).stdout
     except (OSError, subprocess.CalledProcessError):
         return "неизвестен"
+    # `-z`: entries «XY path» end with NUL, paths unquoted; a rename's source follows its entry.
+    fields = iter(status.split("\0"))
+    paths = []
+    for entry in fields:
+        if entry:
+            paths.append(entry[3:])
+            if "R" in entry[:2] or "C" in entry[:2]:
+                paths.append(next(fields, ""))
+    own = out.resolve()
+    dirty = any(not (ROOT / path).resolve().is_relative_to(own) for path in paths if path)
     return f"{sha} (есть незакоммиченные изменения)" if dirty else sha
 
 
@@ -1310,7 +1323,7 @@ def render(run: Run) -> str:
         f"- Запуск: {started:%d.%m.%Y %H:%M} (UTC{started.isoformat()[-6:]}).",
         "- Время стенда: 02.12.2026 08:00, Asia/Yakutsk; демо-набор загружен заново.",
         f"- Режим: {run.mode}.",
-        f"- Коммит: {commit()}.",
+        f"- Коммит: {run.commit}.",
     ]
     if not run.finished:
         lines.append(f"- Прогон не завершён: выполнено {len(outcomes)} из {total}.")
