@@ -82,6 +82,17 @@ def test_chat_rejects_foreign_or_unknown_conversation(api):
     assert count == 2
 
 
+def test_chat_refuses_a_course_the_teacher_cannot_open(api):
+    client, llm = api([plan(search="JOIN"), said("Ответ.")])
+    headers = login(client, "teacher-guest")
+    r = client.post(
+        "/api/chat", json={"text": "Что сдавать по JOIN?", "course_id": "db"}, headers=headers
+    )
+    assert r.status_code == 403
+    assert llm.calls == []
+    assert client.get("/api/conversations", headers=headers).json()["conversations"] == []
+
+
 def test_chat_text_length_is_validated(api):
     client, llm = api()
     headers = login(client)

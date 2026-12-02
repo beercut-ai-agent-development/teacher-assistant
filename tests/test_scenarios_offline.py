@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -412,3 +413,66 @@ def test_a_refused_run_creates_no_output_directory(monkeypatch):
     monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
     assert main(["--only", "S1"]) == 2
     assert made == []
+
+
+def stub_git(monkeypatch, root, status):
+    """A repository at `root` whose `git status` prints `status(call_number)`; no real git."""
+    calls = []
+
+    def fake(args, **kwargs):
+        if args[:2] == ["git", "rev-parse"]:
+            return subprocess.CompletedProcess(args, 0, stdout="abc1234\n", stderr="")
+        assert args[:2] == ["git", "status"]
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=status(len(calls)), stderr="")
+
+    monkeypatch.setattr(run_scenarios, "ROOT", root)
+    monkeypatch.setattr(run_scenarios.subprocess, "run", fake)
+    return calls
+
+
+def commit_line(out):
+    return next(line for line in read_protocol(out).splitlines() if line.startswith("- Коммит:"))
+
+
+def test_the_runs_own_output_does_not_make_the_tree_dirty(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+    stub_git(
+        monkeypatch, tmp_path, lambda n: " M docs/protocol/protocol.md\0 M docs/protocol/x.json\0"
+    )
+    offline_run(out, ["S1"])
+    assert commit_line(out) == "- Коммит: abc1234."
+
+
+def test_another_modified_file_is_marked(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+    stub_git(monkeypatch, tmp_path, lambda n: " M docs/protocol/protocol.md\0 M app/main.py\0")
+    offline_run(out, ["S1"])
+    assert commit_line(out) == "- Коммит: abc1234 (есть незакоммиченные изменения)."
+
+
+def test_the_tree_is_read_once_before_the_first_scenario(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+
+    def status(n):
+        # Anything that appears once the run has started must not change the commit line.
+        return "" if not (out / "protocol.md").exists() else " M app/main.py\0"
+
+    calls = stub_git(monkeypatch, tmp_path, status)
+    offline_run(out, ["S1", "S4"])
+    assert commit_line(out) == "- Коммит: abc1234."
+    assert len(calls) == 1
+
+
+def test_a_rename_into_the_output_directory_counts_as_a_change(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+    stub_git(monkeypatch, tmp_path, lambda n: "R  docs/protocol/notes.md\0app/notes.md\0")
+    offline_run(out, ["S1"])
+    assert commit_line(out) == "- Коммит: abc1234 (есть незакоммиченные изменения)."
+
+
+def test_a_rename_inside_the_output_directory_does_not(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+    stub_git(monkeypatch, tmp_path, lambda n: "R  docs/protocol/b.md\0docs/protocol/a.md\0")
+    offline_run(out, ["S1"])
+    assert commit_line(out) == "- Коммит: abc1234."
