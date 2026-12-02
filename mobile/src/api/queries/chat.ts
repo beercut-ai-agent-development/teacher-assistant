@@ -4,7 +4,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import { api, getAuthToken } from '../client'
-import type { AgentReply, ChatRequest, ConversationsResponse, MessagesResponse, Section } from '../types'
+import type { AgentReply, ChatRequest, ConversationsResponse, MessagesResponse, Preview, Section } from '../types'
 import { auditKeys } from './audit'
 import { draftKeys } from './drafts'
 import { fileKeys } from './files'
@@ -44,6 +44,8 @@ export interface LiveTurn {
   text: string
   attachmentName: string | null
   reply: AgentReply
+  /** The preview «Подготовить заново» prepared in place of the reply's own, the newest one. */
+  preparedPreview?: Preview
 }
 
 /**
@@ -63,6 +65,22 @@ export function useLiveConversation(id: string | null) {
     staleTime: Infinity,
     gcTime: Infinity,
   })
+}
+
+/**
+ * The preview card's replacement for a reply's preview, kept with its turn (not in the card), so the
+ * card shows it again after the conversation is left and opened again.
+ */
+export function usePreparedPreview(conversationId: string, turnKey: string) {
+  const queryClient = useQueryClient()
+  const live = useLiveConversation(conversationId)
+  const prepared = live.data?.turns.find(turn => turn.key === turnKey)?.preparedPreview ?? null
+  const keep = (preview: Preview) => {
+    queryClient.setQueryData<LiveConversation>(chatKeys.live(conversationId), previous =>
+      previous && { ...previous, turns: previous.turns.map(turn => (turn.key === turnKey ? { ...turn, preparedPreview: preview } : turn)) },
+    )
+  }
+  return { prepared, keep }
 }
 
 /** The work attached to one message: its id goes as `submission_id`, its name is shown on the message. */

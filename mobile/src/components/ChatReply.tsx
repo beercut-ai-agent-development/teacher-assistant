@@ -138,7 +138,7 @@ export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy,
       {fallbackDraftId ? <DraftCard draftId={fallbackDraftId} /> : null}
       {reply.files.length ? <FilesCard files={reply.files} /> : null}
       {review ? <ReviewCard review={review} /> : null}
-      {reply.preview ? <ChatPreviewCard preview={reply.preview} /> : null}
+      {reply.preview ? <ChatPreviewCard preview={reply.preview} conversationId={reply.conversation_id} turnKey={replyKey} /> : null}
       {reply.publication ? <PublicationCard publication={reply.publication} isFresh={isFresh} /> : null}
       {isLatest ? <QuickReplies reply={reply} courses={courses} isBusy={isBusy} onSend={onSend} /> : null}
     </View>

@@ -7,6 +7,7 @@ import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library'
 
 import type { AgentReply } from '@/api/types'
+import { NEW_CONVERSATION, showThread } from '@/lib/chatDraft'
 import { forgetAllEdits } from '@/lib/unsavedEdits'
 import { TOKEN_KEY } from '@/session'
 import {
@@ -270,6 +271,24 @@ describe('the preview card', () => {
     await user.press(await screen.findByRole('button', { name: 'Подготовить заново' }))
     expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeOnTheScreen()
     expect(screen.getByText('Задание, версия 3')).toBeOnTheScreen()
+    expect(requests.filter(r => r.method === 'POST' && r.path.endsWith('/preview'))).toHaveLength(1)
+  })
+
+  it('the new preview stays in place after the conversation is left and opened again', async () => {
+    const next = { ...preview, id: 'prv_next', version: 3, content_hash: DRAFT_S5.current.content_hash }
+    const { requests, user } = await turn(REPLY_S5, {
+      ...routes({ body: preview }, DRAFT_S5),
+      [`POST /api/drafts/${preview.draft_id}/preview`]: { body: next },
+      [`GET /api/previews/${next.id}`]: { body: next },
+    })
+    await user.press(await screen.findByRole('button', { name: 'Подготовить заново' }))
+    expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeOnTheScreen()
+    await act(async () => showThread(NEW_CONVERSATION))
+    expect(await screen.findByText('Чем помочь?')).toBeOnTheScreen()
+    await act(async () => showThread(REPLY_S5.conversation_id))
+    expect(await screen.findByRole('button', { name: 'Подтвердить публикацию' })).toBeOnTheScreen()
+    expect(screen.getByText('Задание, версия 3')).toBeOnTheScreen()
+    expect(screen.queryByRole('button', { name: 'Подготовить заново' })).toBeNull()
     expect(requests.filter(r => r.method === 'POST' && r.path.endsWith('/preview'))).toHaveLength(1)
   })
 

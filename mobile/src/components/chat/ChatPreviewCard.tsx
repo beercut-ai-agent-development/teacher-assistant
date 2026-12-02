@@ -2,23 +2,24 @@
 // after every turn (`GET /api/previews/{id}`): a typed «Подтверждаю», a later edit of the draft or a
 // newer preview settle it, and a settled card never offers a button again. While the state is not
 // known there is no button. A pending preview whose draft changed since is outdated: the server
-// would refuse it, so the card says so first. «Подготовить заново» shows the new preview in place.
+// would refuse it, so the card says so first. «Подготовить заново» shows the new preview in place,
+// kept with the turn so it is still there when the conversation is opened again.
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
 import { View } from 'react-native'
 
 import { errorMessage } from '@/api/client'
-import { auditKeys, sessionKeys, useDraft, usePreview, usePublications } from '@/api/queries'
+import { auditKeys, sessionKeys, useDraft, usePreparedPreview, usePreview, usePublications } from '@/api/queries'
 import type { Preview } from '@/api/types'
 import { useTheme } from '@/theme'
 import { Button, Notice } from '@/ui'
 import { PreviewCard, type PreviewOutcome, type VersionCheck } from '../PreviewCard'
 
-export function ChatPreviewCard({ preview: replied }: { preview: Preview }) {
+export function ChatPreviewCard({ preview: replied, conversationId, turnKey }: { preview: Preview; conversationId: string; turnKey: string }) {
   const theme = useTheme()
   const queryClient = useQueryClient()
   // «Подготовить заново» replaces the preview the reply returned with the new one.
-  const [preview, setPreview] = useState(replied)
+  const { prepared, keep } = usePreparedPreview(conversationId, turnKey)
+  const preview = prepared ?? replied
   const live = usePreview(preview.id)
   const now = live.data
   const draft = useDraft(preview.draft_id, { enabled: !now || now.status === 'pending' })
@@ -79,7 +80,7 @@ export function ChatPreviewCard({ preview: replied }: { preview: Preview }) {
         settled={settled}
         versionCheck={versionCheck}
         hasSteps={false}
-        onPrepared={setPreview}
+        onPrepared={keep}
         onOutcome={() => {
           void queryClient.invalidateQueries({ queryKey: auditKeys.all })
           void queryClient.invalidateQueries({ queryKey: sessionKeys.modelUsage })
