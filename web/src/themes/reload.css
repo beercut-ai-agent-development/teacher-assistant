@@ -555,9 +555,9 @@
   }
 }
 
-/* A short screen (a small Android phone, a landscape tablet): the intro goes; the title says
-   what this is. */
-@media (max-height: 47.5rem) {
+/* A short phone (a small Android): the intro goes; the title says what this is. A short laptop
+   window (1366×768) is wide enough to keep it. */
+@media (max-width: 40rem) and (max-height: 47.5rem) {
   .reload-login-intro.reload-login-intro {
     display: none;
   }

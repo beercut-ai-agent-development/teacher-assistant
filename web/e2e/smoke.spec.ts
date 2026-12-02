@@ -212,7 +212,7 @@ test('на маленьком экране 360×740 до «Войти» можн
   await expect(signIn).toBeVisible()
   await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)))
   await signIn.scrollIntoViewIfNeeded()
-  await expect(signIn).toBeInViewport()
+  await expect(signIn).toBeInViewport({ ratio: 1 })
   expect(await signIn.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
 })

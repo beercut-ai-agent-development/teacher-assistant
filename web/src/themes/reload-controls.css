@@ -34,10 +34,12 @@
 }
 
 /* The send button with nothing to send, and any primary button that cannot act yet («Прикрепить»,
-   «Загрузить»): a tinted face with muted text (above 4.5:1), not a half-transparent primary. */
+   «Загрузить»): a tinted face with muted text (above 4.5:1), not a half-transparent primary.
+   A busy button (Astryx: aria-busy with aria-disabled while isLoading) keeps its primary face
+   under the spinner: it is acting, not unable to act. */
 [data-astryx-theme="kafedra"] :is(
   .astryx-chat-send-button, .astryx-button[data-variant="primary"]
-):is(:disabled, [aria-disabled="true"]) {
+):is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
   background-color: var(--reload-tint);
   border-color: var(--reload-edge);
   color: var(--reload-muted);
