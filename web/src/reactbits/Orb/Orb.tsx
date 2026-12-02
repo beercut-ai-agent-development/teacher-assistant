@@ -144,6 +144,12 @@ float light2(float intensity, float attenuation, float dist) {
   return intensity / (1.0 + dist * dist * attenuation);
 }
 
+// smoothstep(e0, e1, x) with e0 > e1, written in its defined form: GLSL ES leaves smoothstep
+// undefined when edge0 >= edge1. 1 - smoothstep(e1, e0, x) is the same curve, falling from 1 to 0.
+float smoothfall(float e0, float e1, float x) {
+  return 1.0 - smoothstep(e1, e0, x);
+}
+
 mat2 spin2(float a) {
   float c = cos(a);
   float s = sin(a);
@@ -176,8 +182,11 @@ vec4 sphereBody(vec2 uv, float R) {
     float ripple = sin(phase + sin(q.z * 3.6 - t * 0.7) * 0.9);
     float fold = q.y + ripple * 0.3 + sin(3.0 * q.x - 3.4 * q.z + t * 0.8) * 0.16;
     // Gaussian bands: bright ribbons with clear glass between them, not a haze.
-    float ribbon = exp(-pow((fold - 0.16) * 9.0, 2.0));
-    float under = exp(-pow((fold + 0.34 + sin(phase * 0.6) * 0.14) * 7.0, 2.0));
+    // Squared by multiplication: pow() of a negative base is undefined in GLSL ES (NaN on ANGLE/D3D).
+    float ribbonAt = (fold - 0.16) * 9.0;
+    float underAt = (fold + 0.34 + sin(phase * 0.6) * 0.14) * 7.0;
+    float ribbon = exp(-ribbonAt * ribbonAt);
+    float under = exp(-underAt * underAt);
     float strand = 0.5 + 0.5 * cos(19.0 * q.x + 6.0 * q.z + ripple * 2.0);
     float filaments = 0.5 + 0.5 * strand * strand;
     float taper = 1.0 - smoothstep(0.3, 1.0, length(q));
@@ -196,7 +205,7 @@ vec4 sphereBody(vec2 uv, float R) {
   float facing = max(dot(normal, key), 0.0);
   float sheen = pow(facing, 6.0) * 0.1;
   float spot = pow(facing, 60.0) * 1.1;
-  float fresnel = pow(1.0 - z, 3.0);
+  float fresnel = pow(max(1.0 - z, 0.0), 3.0);
   vec3 colour = glass + light + uBodyLight * fresnel * 0.3 + vec3(0.85, 1.0, 0.96) * (sheen + spot);
   colour = 1.0 - exp(-colour * 1.5);
   return vec4(colour, coverage);
@@ -216,11 +225,14 @@ vec4 draw(vec2 uv) {
   float near = facing * uNear;
   float bgLuminance = dot(uBackground, vec3(0.299, 0.587, 0.114));
 
+  // The props clamp glow to [0.1, 5]; the shader keeps its divisions defined on its own.
+  float glow = max(uGlow, 0.1);
   float n0 = snoise3(vec3(uv * 0.65, uTime * 0.5)) * 0.5 + 0.5;
-  float r0 = mix(0.8 - 0.04 * uWobble, 0.8 + 0.04 * uWobble, n0);
+  // Kept above zero for any wobble: the sphere divides by it and the rim's edges must differ.
+  float r0 = max(mix(0.8 - 0.04 * uWobble, 0.8 + 0.04 * uWobble, n0), 0.05);
   float d0 = distance(uv, (r0 * invLen) * uv);
-  float v0 = light1(1.0, 10.0 / uGlow, d0);
-  v0 *= smoothstep(r0 * 1.05, r0, len);
+  float v0 = light1(1.0, 10.0 / glow, d0);
+  v0 *= smoothfall(r0 * 1.05, r0, len);
   float reach = max(uBleed, 0.04);
   float innerFade = smoothstep(r0 * (1.0 - 0.2 * reach), r0 * (1.0 - 0.05 * reach), len);
   v0 *= mix(innerFade, 1.0, bgLuminance * 0.7 * min(uBleed, 1.0));
@@ -234,18 +246,18 @@ vec4 draw(vec2 uv) {
   float trail = uTrail > 0.0 ? smoothstep(0.0, 0.35, lag) * exp(-max(lag, 0.0) * 2.6 / uTrail) : 0.0;
   float v1 = (light2(1.5, 5.0, d) + trail * 0.6) * uHighlight;
   v1 *= light1(1.0, 50.0, d0);
-  float band = v0 * smoothstep(1.0, mix(0.6, 1.0, n0 * 0.5), len) * body;
+  float band = v0 * smoothfall(1.0, mix(0.6, 1.0, n0 * 0.5), len) * body;
   float heat = pow(clamp(band / 0.82, 0.0, 1.0), 3.0);
-  float bloom = light2(1.0, 160.0 / uGlow, max(len - r0, 0.0)) * smoothstep(0.4, 0.0, len - r0) * step(r0, len);
+  float bloom = light2(1.0, 160.0 / glow, max(len - r0, 0.0)) * smoothfall(0.4, 0.0, len - r0) * step(r0, len);
 
-  float v2 = smoothstep(1.0, mix(0.6, 1.0, n0 * 0.5), len);
+  float v2 = smoothfall(1.0, mix(0.6, 1.0, n0 * 0.5), len);
   float v3 = body;
 
   vec3 colBase = mix(uColor1, uColor2, cl);
   float fadeAmount = mix(1.0, 0.1, bgLuminance);
 
   float echoD = abs(len - r0 - uEcho.x);
-  float echo = light1(1.0, 60.0, echoD) * smoothstep(0.12, 0.0, echoD) * uEcho.y;
+  float echo = light1(1.0, 60.0, echoD) * smoothfall(0.12, 0.0, echoD) * uEcho.y;
 
   vec3 darkCol = mix(uColor3, colBase, v0);
   darkCol = (darkCol + v1) * v2 * v3 * (1.0 + uAwake + near * 0.35) + mix(colBase, vec3(1.0), 0.25) * heat * (0.28 + near * 0.3);
