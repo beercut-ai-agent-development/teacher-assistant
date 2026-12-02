@@ -20,10 +20,11 @@ export function useSubmissions() {
   })
 }
 
-export function useSubmission(id: string) {
+export function useSubmission(id: string, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: submissionKeys.detail(id),
     queryFn: () => api.get<Submission>(`/api/submissions/${encodeURIComponent(id)}`),
+    enabled: options.enabled ?? true,
   })
 }
 

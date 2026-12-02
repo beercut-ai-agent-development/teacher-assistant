@@ -1,79 +1,146 @@
-import { router } from 'expo-router'
-import { useRef, useState } from 'react'
+// A reply of the assistant, in the web's order: the text with its citations and its sources, a
+// notice when the turn was cut short, the line of the turn (with the chip «Без модели» when the
+// server answered without the model), the cards (drafts, files, review, preview, publication), and
+// quick replies for a question the server asked. A stored reply has its text only (`StoredReply`).
 import { View } from 'react-native'
 
-import type { AgentReply, ReplyFile } from '@/api/types'
-import { saveFailure, saveFile } from '@/lib/saveFile'
+import type { AgentReply, CourseInfo } from '@/api/types'
+import { quickReplies, type ReplyForQuickReplies } from '@/lib/quickReplies'
+import { replyDrafts, withoutPreviewBody } from '@/lib/replyParts'
+import { toolLabel } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Button } from '@/ui'
+import { AppText, Button, Notice } from '@/ui'
+import { DraftCard, FilesCard, PublicationCard, ReviewCard } from './chat/cards'
+import type { ChatSheetItem } from './chat/ChatSheet'
+import { ChatPreviewCard } from './chat/ChatPreviewCard'
+import { ReplyText } from './chat/ReplyText'
+import { TurnLine } from './chat/TurnLine'
 
-export function ChatReply({ reply }: { reply: AgentReply }) {
+const STATUS_NOTICES: Partial<Record<AgentReply['status'], { title: string; description: string }>> = {
+  llm_unavailable: {
+    title: 'Модель не ответила',
+    description: 'Ответ собран без неё. Всё, что сервер успел сделать за этот ход, показано ниже.',
+  },
+  time_limit: {
+    title: 'Ход остановлен по времени',
+    description: 'Сервер прервал ответ по лимиту времени. Всё, что он успел сделать, показано ниже.',
+  },
+}
+
+export interface QuickRepliesProps {
+  reply: ReplyForQuickReplies
+  courses: readonly CourseInfo[]
+  isBusy: boolean
+  onSend: (text: string) => void
+}
+
+/** Buttons that answer the server's question; each sends exactly its text. */
+export function QuickReplies({ reply, courses, isBusy, onSend }: QuickRepliesProps) {
   const theme = useTheme()
-  const downloading = useRef(false)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const options = quickReplies(reply, courses)
+  if (!options.length) return null
+  return (
+    <View accessibilityLabel="Быстрый ответ" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
+      {options.map(option => (
+        <Button key={option.text} label={option.text} variant="secondary" disabled={isBusy} onPress={() => onSend(option.text)} />
+      ))}
+    </View>
+  )
+}
 
-  async function download(file: ReplyFile) {
-    if (downloading.current) return
-    downloading.current = true
-    setBusy(file.id)
-    setError(null)
-    try {
-      await saveFile(file)
-    } catch (failure) {
-      setError(saveFailure(failure, file.name)?.description ?? null)
-    } finally {
-      downloading.current = false
-      setBusy(null)
-    }
-  }
+/** The chip that marks a turn answered without the model; the server's text says it in words. */
+function OfflineChip() {
+  const theme = useTheme()
+  return (
+    <View
+      accessible
+      accessibilityLabel="Без модели"
+      accessibilityHint="Ответ собран без языковой модели"
+      testID="offline-chip"
+      style={{
+        alignSelf: 'flex-start',
+        paddingHorizontal: theme.space.sm,
+        paddingVertical: theme.space.xxs,
+        borderRadius: theme.radius.pill,
+        backgroundColor: theme.colors.surface,
+        borderWidth: 1,
+        borderColor: theme.colors.hairline,
+      }}>
+      <AppText variant="caption" tone="graphite">
+        Без модели
+      </AppText>
+    </View>
+  )
+}
+
+export interface ChatReplyProps {
+  reply: AgentReply
+  replyKey: string
+  /** Arrived in this session: the line of the turn appears node by node, the stamp presses in. */
+  isFresh: boolean
+  /** The last reply of the conversation: only it offers quick replies. */
+  isLatest: boolean
+  courses: readonly CourseInfo[]
+  isBusy: boolean
+  onSend: (text: string) => void
+  onOpen: (item: ChatSheetItem) => void
+}
+
+export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onSend, onOpen }: ChatReplyProps) {
+  const theme = useTheme()
+  const notice = STATUS_NOTICES[reply.status]
+  const review = reply.review ?? null
+  // The review's draft has its own card: the review opens it with the criteria.
+  const drafts = replyDrafts(reply).filter(entry => entry.id !== review?.draft_id)
+  const fallbackDraftId = !drafts.length && reply.draft_id && reply.draft_id !== review?.draft_id ? reply.draft_id : null
+  // The preview card shows the text to be published; the reply does not repeat it above.
+  const text = reply.preview ? withoutPreviewBody(reply.text, reply.preview.body) : reply.text
+  const openSources = (index: number) =>
+    onOpen({ kind: 'sources', title: 'Источники ответа', sources: reply.sources, selected: reply.sources[index].anchor })
 
   return (
-    <View style={{ gap: theme.space.sm }}>
-      {reply.offline && <AppText variant="label" accessibilityLabel="Ответ собран без языковой модели">Без модели</AppText>}
-      {reply.sources.map((source, index) => {
-        const [document, section] = source.anchor.split('#')
-        const [courseId, slug] = document.split('/')
-        if (!courseId || !slug) return null
-        return (
-          <Button
-            key={source.anchor}
-            label={`[${index + 1}] ${source.title}`}
-            variant="secondary"
-            onPress={() => router.push({
-              pathname: '/more/materials/[courseId]/[slug]',
-              params: { courseId, slug, ...(section ? { section } : {}) },
-            })}
-          />
-        )
-      })}
-      {reply.drafts?.filter(draft => draft.id !== reply.review?.draft_id).map(draft => (
-        <Button key={draft.id} label={`Черновик · ${draft.title}`} variant="secondary"
-          onPress={() => router.push({ pathname: '/drafts/[id]', params: { id: draft.id } })} />
-      ))}
-      {reply.preview && (
-        <Button label="Открыть предпросмотр публикации" variant="secondary"
-          onPress={() => router.push({ pathname: '/drafts/preview/[id]', params: { id: reply.preview!.id } })} />
-      )}
-      {reply.publication && (
-        <Button label="Открыть запись о публикации" variant="secondary"
-          onPress={() => router.push({ pathname: '/more/publications/[id]', params: { id: reply.publication!.id } })} />
-      )}
-      {reply.review && (
-        <>
-          <AppText variant="label">Баллы по проверенным критериям · {reply.review.points}/{reply.review.maximum}</AppText>
-          {reply.review.criteria.map((item, index) => (
-            <AppText key={index}>{item.criterion} · {item.points === null ? 'Нужна проверка преподавателя' : `${item.points}/${item.maximum}`}</AppText>
+    <View style={{ gap: theme.space.md }}>
+      <ReplyText text={text} sources={reply.sources} onOpenSource={openSources} />
+      {reply.sources.length ? (
+        <View accessibilityLabel="Источники ответа" style={{ alignItems: 'flex-start' }}>
+          {reply.sources.map((source, index) => (
+            <Button
+              key={source.anchor}
+              label={`[${index + 1}] ${source.title}`}
+              variant="ghost"
+              accessibilityHint="Открывает фрагмент источника"
+              onPress={() => openSources(index)}
+            />
           ))}
-          <Button label="Открыть черновик отзыва" variant="secondary"
-            onPress={() => router.push({ pathname: '/drafts/[id]', params: { id: reply.review!.draft_id } })} />
-        </>
-      )}
-      {reply.files?.map(file => (
-        <Button key={file.id} label={`Скачать ${file.name}`} variant="secondary" isLoading={busy === file.id}
-          disabled={busy !== null && busy !== file.id} onPress={() => void download(file)} />
+        </View>
+      ) : null}
+      {notice ? <Notice tone="pending" title={notice.title} description={notice.description} testID="status-notice" /> : null}
+      {reply.offline || reply.trace.length ? (
+        <View style={{ gap: theme.space.sm }}>
+          {reply.offline ? <OfflineChip /> : null}
+          <TurnLine
+            trace={reply.trace}
+            replyKey={replyKey}
+            isFresh={isFresh}
+            onOpenStep={step =>
+              onOpen(
+                step.sources.length && !step.detail_code
+                  ? { kind: 'sources', title: `${toolLabel(step.tool)}: источники шага`, sources: step.sources, selected: step.sources[0].anchor }
+                  : { kind: 'step', step },
+              )
+            }
+          />
+        </View>
+      ) : null}
+      {drafts.map(entry => (
+        <DraftCard key={entry.id} draft={entry} />
       ))}
-      {error && <AppText accessibilityRole="alert">{error}</AppText>}
+      {fallbackDraftId ? <DraftCard draftId={fallbackDraftId} /> : null}
+      {reply.files.length ? <FilesCard files={reply.files} /> : null}
+      {review ? <ReviewCard review={review} /> : null}
+      {reply.preview ? <ChatPreviewCard preview={reply.preview} /> : null}
+      {reply.publication ? <PublicationCard publication={reply.publication} isFresh={isFresh} /> : null}
+      {isLatest ? <QuickReplies reply={reply} courses={courses} isBusy={isBusy} onSend={onSend} /> : null}
     </View>
   )
 }

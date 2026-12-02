@@ -7,15 +7,18 @@ import { draftKeys } from './drafts'
 
 export const publicationKeys = {
   all: ['publications'] as const,
+  /** Every preview the app has read: a turn of the conversation may have settled any of them. */
+  previews: ['previews'] as const,
   preview: (id: string) => ['previews', id] as const,
 }
 
 const previewPath = (id: string) => `/api/previews/${encodeURIComponent(id)}`
 
-export function usePublications() {
+export function usePublications(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: publicationKeys.all,
     queryFn: () => api.get<PublicationsResponse>('/api/publications'),
+    enabled: options.enabled ?? true,
   })
 }
 

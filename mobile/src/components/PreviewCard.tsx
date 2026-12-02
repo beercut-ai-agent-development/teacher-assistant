@@ -66,6 +66,8 @@ export type VersionCheck =
   | { status: 'known' }
   | { status: 'checking' }
   | { status: 'failed'; message: string; onRetry: () => void; isRetrying?: boolean }
+  /** The preview's state could not be read; the caller says so above the card. No button. */
+  | { status: 'unchecked' }
 
 function announcement(outcome: PreviewOutcome): string {
   switch (outcome.kind) {

@@ -1,152 +1,287 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+// «Чат»: the conversation with the assistant. The empty conversation offers three tiles; a
+// conversation shows its stored messages (text only, as the history returns them), then the turns
+// of this session with their whole replies, then the message in flight with «Составляю ответ…».
+// The header switches to the list of earlier conversations and starts a new one. What the teacher
+// has typed, the attached work and the chosen course live outside the screen (`lib/chatDraft`), so
+// they survive a 401 and a failed send; the text is cleared only after a reply to it.
+import { useMutationState } from '@tanstack/react-query'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
-import { useRef, useState, type ComponentRef } from 'react'
+import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View, useWindowDimensions } from 'react-native'
 
-import { api, errorMessage, getAuthToken } from '@/api/client'
-import { useMe, useSubmission } from '@/api/queries'
-import type { AgentReply, ChatRequest, ConversationsResponse, MessagesResponse } from '@/api/types'
+import { ApiError, errorMessage } from '@/api/client'
+import {
+  chatKeys,
+  isCurrentSession,
+  useConversationMessages,
+  useConversations,
+  useLiveConversation,
+  useMe,
+  useSendMessage,
+  useSubmission,
+  type AttachedWork,
+  type SendMessage,
+} from '@/api/queries'
+import type { AgentReply, CourseInfo, StoredMessage } from '@/api/types'
 import { ChatComposer, ChatIcon } from '@/components/ChatComposer'
-import { PlainText } from '@/components'
-import { ChatReply } from '@/components/ChatReply'
+import { ChatReply, QuickReplies } from '@/components/ChatReply'
+import { AssistantOrb, Composing } from '@/components/chat/AssistantOrb'
+import { ChatSheet, type ChatSheetItem } from '@/components/chat/ChatSheet'
+import { ReplyText } from '@/components/chat/ReplyText'
 import { WorkspaceTile } from '@/components/WorkspaceTile'
-import { readAttachedWork } from '@/lib/attachedWork'
-import { quickReplies } from '@/lib/quickReplies'
+import { ATTACHED_WORK_PARAM, readAttachedWork } from '@/lib/attachedWork'
+import {
+  NEW_CONVERSATION,
+  attachWork,
+  attachedWork,
+  chooseCourse,
+  chosenCourse,
+  composerText,
+  setComposerText,
+  showThread,
+  shownThread,
+  useChatDraft,
+} from '@/lib/chatDraft'
+import { formatDayTime, plural } from '@/lib/format'
+import type { PresentationTemplate } from '@/lib/replyParts'
 import { useSession } from '@/session'
 import { useTheme } from '@/theme'
-import { AppText, Button, Row } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Row } from '@/ui'
 
-const emptyThread = ''
-const offlineFooter = 'Модель сейчас недоступна, поэтому ответ собран без неё: факты взяты из расписания и материалов, связный текст — заготовка.'
 const prompts = [
   { text: 'Что у меня сегодня?', icon: 'calendar-outline' },
   { text: 'Что сдавать по JOIN?', icon: 'book-outline' },
   { text: 'Подготовь план занятия и задание по JOIN для ИС-21', label: 'Подготовить план и задание', icon: 'document-text-outline' },
 ] as const
-const unsent = new Map<string, Map<string, string>>()
-const lastThread = new Map<string, string>()
-const messageKey = (id: string) => ['chat', 'messages', id] as const
+
+const REVIEW_REQUEST = 'Проверь работу по критериям задания.'
+
+/**
+ * One message at a time per conversation and session, even for two taps in one frame (module-wide:
+ * a remount keeps it).
+ */
+const inFlight = new Set<string>()
+
+const isCourseRefused = (error: unknown) => error instanceof ApiError && error.code === 'course_forbidden'
+
+function unsentMessage(error: unknown, fromComposer: boolean): string {
+  const course = isCourseRefused(error) ? ' Выбор курса сброшен.' : ''
+  const next = fromComposer ? 'Текст сообщения остался в поле ввода.' : 'Можно выбрать ответ ещё раз.'
+  return `Ответ не получен. ${errorMessage(error)}${course} ${next}`
+}
+
+/**
+ * A reply is in: a new conversation opens only if the teacher is still on the new one; the text and
+ * the work sent from the composer leave it, unless the teacher has typed or attached something else
+ * meanwhile. Runs even when the screen is gone.
+ */
+function onReply(reply: AgentReply, message: SendMessage) {
+  const thread = message.conversationId ?? NEW_CONVERSATION
+  if (message.conversationId === null) {
+    if (message.courseId) chooseCourse(reply.conversation_id, message.courseId)
+    if (shownThread() === NEW_CONVERSATION) {
+      chooseCourse(NEW_CONVERSATION, null)
+      showThread(reply.conversation_id)
+    }
+  }
+  if (message.isFromComposer && composerText(thread).trim() === message.text) setComposerText(thread, '')
+  if (message.submission && attachedWork()?.id === message.submission.id) attachWork(null)
+}
 
 export default function ChatScreen() {
   const theme = useTheme()
   const { width, fontScale } = useWindowDimensions()
   const columns = width >= 340 && fontScale <= 1.4
-  const { teacher } = useSession()
-  const owner = teacher?.id ?? ''
-  const client = useQueryClient()
+  const { token } = useSession()
+  useChatDraft()
+  const id = shownThread()
   const me = useMe()
-  const attached = readAttachedWork(useLocalSearchParams())
-  const work = useSubmission(attached ?? '')
-  const [id, setId] = useState(() => lastThread.get(owner) ?? emptyThread)
-  const activeId = useRef(id)
-  const [text, setText] = useState(() => unsent.get(owner)?.get(id) ?? '')
+  const courses = me.data?.courses ?? []
   const [showThreads, setShowThreads] = useState(false)
-  const [template, setTemplate] = useState<ChatRequest['presentation_template']>('sage')
-  const [latest, setLatest] = useState<Record<string, { reply: AgentReply; index: number }>>({})
-  const pending = useRef(new Set<string>())
-  const [sending, setSending] = useState<Record<string, string>>({})
-  const [errors, setErrors] = useState<Record<string, string>>({})
+  const conversations = useConversations({ enabled: showThreads })
+  const history = useConversationMessages(id || null)
+  const live = useLiveConversation(id || null)
+  const [template, setTemplate] = useState<PresentationTemplate>('sage')
+  const [sheet, setSheet] = useState<ChatSheetItem | null>(null)
+  const [sendError, setSendError] = useState<{ thread: string; text: string } | null>(null)
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
   const stickToBottom = useRef(true)
 
-  const conversations = useQuery({
-    queryKey: ['chat', 'conversations'],
-    queryFn: () => api.get<ConversationsResponse>('/api/conversations'),
-    enabled: showThreads,
-  })
-  const history = useQuery({
-    queryKey: messageKey(id),
-    queryFn: () => api.get<MessagesResponse>(`/api/conversations/${encodeURIComponent(id)}/messages`),
-    enabled: Boolean(id),
-  })
+  // «Проверить» on «Работы» hands the work over in the route (`submissionId`); it goes into the
+  // composer once, named as the server names it. The route keeps it until the work is sent or
+  // removed.
+  const handedOver = readAttachedWork(useLocalSearchParams())
+  const handedOverWork = useSubmission(handedOver ?? '', { enabled: Boolean(handedOver) })
+  const takenOver = useRef<string | null>(null)
+  const handedOverNow = useRef(handedOver)
+  useEffect(() => {
+    handedOverNow.current = handedOver
+    if (!handedOver) {
+      takenOver.current = null
+      return
+    }
+    if (takenOver.current === handedOver) return
+    takenOver.current = handedOver
+    attachWork({ id: handedOver, name: attachedWork()?.id === handedOver ? attachedWork()!.name : handedOver })
+  }, [handedOver])
+  useEffect(() => {
+    const named = handedOverWork.data
+    const current = attachedWork()
+    if (named && current?.id === named.id && current.name !== named.name) attachWork({ id: named.id, name: named.name })
+  }, [handedOverWork.data])
+  const work = attachedWork()
+  const letGoOfWork = (submission: AttachedWork) => {
+    if (handedOverNow.current === submission.id) router.setParams({ [ATTACHED_WORK_PARAM]: '' })
+  }
 
-  function writeComposer(thread: string, value: string) {
-    const drafts = unsent.get(owner) ?? new Map<string, string>()
-    if (value) drafts.set(thread, value)
-    else drafts.delete(thread)
-    unsent.set(owner, drafts)
-    if (activeId.current === thread) setText(value)
+  const send = useSendMessage({ onReply })
+  // The message in flight for this conversation, sent in this session (a new one has no id yet).
+  const pending = useMutationState({
+    filters: { mutationKey: chatKeys.send, status: 'pending' },
+    select: mutation => mutation.state.variables as SendMessage,
+  }).find(message => (message.conversationId ?? NEW_CONVERSATION) === id && message.token === token)
+  const isBusy = Boolean(pending)
+
+  async function sendMessage(value: string, isFromComposer: boolean, submission: AttachedWork | null) {
+    const text = value.trim()
+    const thread = id
+    const slot = `${token}\n${thread}`
+    if (!text || !token || inFlight.has(slot) || isBusy) return
+    inFlight.add(slot)
+    stickToBottom.current = true
+    setSendError(null)
+    const message: SendMessage = {
+      conversationId: thread || null,
+      text,
+      courseId: chosenCourse(thread),
+      template,
+      submission,
+      isFromComposer,
+      token,
+    }
+    try {
+      await send.mutateAsync(message)
+      if (submission) letGoOfWork(submission)
+    } catch (error) {
+      if (isCourseRefused(error)) chooseCourse(thread, null)
+      // A 401 has signed the teacher out: the text waits in the composer for the next sign-in.
+      if (isCurrentSession(message) && !(error instanceof ApiError && error.status === 401)) {
+        setSendError({ thread, text: unsentMessage(error, isFromComposer) })
+      }
+    } finally {
+      inFlight.delete(slot)
+    }
   }
 
   function selectThread(thread: string) {
     stickToBottom.current = true
-    activeId.current = thread
-    lastThread.set(owner, thread)
-    setId(thread)
-    setText(unsent.get(owner)?.get(thread) ?? '')
+    if (thread === NEW_CONVERSATION) chooseCourse(NEW_CONVERSATION, null)
+    showThread(thread)
     setShowThreads(false)
   }
 
-  async function send(value: string, fromComposer = true) {
-    const question = value.trim()
-    const thread = activeId.current
-    if (!question || pending.current.has(thread)) return
-    const token = getAuthToken()
-    stickToBottom.current = true
-    pending.current.add(thread)
-    setSending(items => ({ ...items, [thread]: question }))
-    setErrors(previous => ({ ...previous, [thread]: '' }))
+  const quickReply = (text: string) => void sendMessage(text, false, null)
+  const liveTurns = live.data?.turns ?? []
+  const stored = history.data?.messages ?? []
+  const shownStored = live.data ? stored.slice(0, live.data.baseline) : stored
+  const hasContent = liveTurns.length > 0 || history.data !== undefined
+  const isEmpty = !id && !pending && !liveTurns.length
+  const isLoadingView = Boolean(id) && history.isPending && !liveTurns.length
+  const isErrorView = Boolean(history.error) && !hasContent
+  const text = composerText(id)
 
-    try {
-      const payload: ChatRequest = { text: question, presentation_template: template }
-      if (thread) payload.conversation_id = thread
-      if (fromComposer && attached) payload.submission_id = attached
-      const reply = await api.post<AgentReply>('/api/chat', payload)
-      if (getAuthToken() !== token) return
-
-      const replyId = reply.conversation_id
-      const key = messageKey(replyId)
-      await client.cancelQueries({ queryKey: key })
-      if (getAuthToken() !== token) return
-      const previous = client.getQueryData<MessagesResponse>(key)?.messages ?? []
-      const now = new Date().toISOString()
-      client.setQueryData<MessagesResponse>(key, {
-        messages: [...previous, { role: 'user', content: question, created_at: now },
-          { role: 'assistant', content: reply.text, created_at: now }],
-      })
-      setLatest(items => ({ ...items, [replyId]: { reply, index: previous.length + 1 } }))
-      if (fromComposer && unsent.get(owner)?.get(thread) === value) writeComposer(thread, '')
-      if (activeId.current === thread) {
-        if (!thread) selectThread(replyId)
-        if (fromComposer && attached) router.setParams({ submissionId: '' })
-        requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }))
-      }
-      for (const family of ['chat', 'drafts', 'previews', 'publications', 'audit', 'files', 'model']) {
-        void client.invalidateQueries({ queryKey: [family] })
-      }
-    } catch (error) {
-      if (getAuthToken() === token) setErrors(previous => ({ ...previous, [thread]: errorMessage(error) }))
-    } finally {
-      pending.current.delete(thread)
-      setSending(items => ({ ...items, [thread]: '' }))
-    }
+  let transcript
+  if (isEmpty) {
+    transcript = (
+      <View style={{ gap: theme.space.lg, paddingTop: theme.space.xxl }}>
+        <AssistantOrb size={56} />
+        <View style={{ gap: theme.space.xs }}>
+          <AppText variant="display">Чем помочь?</AppText>
+          <AppText tone="graphite">Спросите о занятиях или попросите подготовить материалы.</AppText>
+        </View>
+        <View style={{ gap: theme.space.sm }}>
+          <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon} background="lavender"
+            onPress={() => quickReply(prompts[0].text)} />
+          <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
+            <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon} background="mint" accent="stamp"
+              onPress={() => quickReply(prompts[1].text)} />
+            <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon} background="sand"
+              onPress={() => quickReply(prompts[2].text)} />
+          </View>
+        </View>
+      </View>
+    )
+  } else if (isLoadingView) {
+    transcript = <LoadingView label="Загружаю разговор" />
+  } else if (isErrorView && history.error) {
+    transcript =
+      history.error instanceof ApiError && history.error.code === 'conversation_not_found' ? (
+        <EmptyView icon="chatbubbles-outline" title="Разговор не найден" description="Возможно, стенд сбросили. Начните новый разговор."
+          action={{ label: 'Новый разговор', onPress: () => selectThread(NEW_CONVERSATION) }} />
+      ) : (
+        <ErrorView title="Разговор не загрузился" error={history.error} onRetry={() => void history.refetch()} isRetrying={history.isFetching} />
+      )
+  } else {
+    const lastStored = shownStored.length - 1
+    const lastLive = liveTurns.length - 1
+    transcript = (
+      <>
+        {history.error ? (
+          // A refresh failed but the conversation is here: it stays, and the failure is said quietly.
+          <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.sm }}>
+            <AppText variant="caption" tone="graphite" style={{ flex: 1 }}>
+              {`Разговор не обновился: ${errorMessage(history.error)}`}
+            </AppText>
+            <Button label="Повторить" variant="ghost" isLoading={history.isFetching} onPress={() => void history.refetch()} />
+          </View>
+        ) : null}
+        {shownStored.map((message, index) =>
+          message.role === 'user' ? (
+            <Question key={`s${index}`} text={message.content} />
+          ) : (
+            <StoredReply key={`s${index}`} message={message} courses={courses} isBusy={isBusy} onSend={quickReply}
+              isLatest={index === lastStored && !liveTurns.length && !isBusy} />
+          ),
+        )}
+        {liveTurns.map((turn, index) => (
+          <View key={turn.key} style={{ gap: theme.space.lg }}>
+            <Question text={turn.text} attachmentName={turn.attachmentName} />
+            <View style={{ gap: theme.space.sm }}>
+              <Speaker />
+              <ChatReply reply={turn.reply} replyKey={turn.key} isFresh isLatest={index === lastLive && !isBusy}
+                courses={courses} isBusy={isBusy} onSend={quickReply} onOpen={setSheet} />
+            </View>
+          </View>
+        ))}
+        {pending ? (
+          <>
+            <Question text={pending.text} attachmentName={pending.submission?.name ?? null} />
+            <Composing />
+          </>
+        ) : null}
+      </>
+    )
   }
-
-  const messages = history.data?.messages ?? []
-  const recent = latest[id]
-  const reply = recent?.reply
-  const choices = reply ? quickReplies(reply, me.data?.courses ?? []) : []
-  const pendingQuestion = sending[id]
-  const isSending = Boolean(pendingQuestion)
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Tabs.Screen options={{
-        title: showThreads ? 'История' : 'Чат',
+        title: showThreads ? 'Разговоры' : 'Чат',
         tabBarLabel: 'Чат',
         headerRight: () => (
           <View style={{ flexDirection: 'row' }}>
-            <ChatIcon icon={showThreads ? 'arrow-back' : 'time-outline'} label={showThreads ? 'Вернуться к чату' : 'История диалогов'}
+            <ChatIcon icon={showThreads ? 'arrow-back' : 'time-outline'} label={showThreads ? 'Вернуться к разговору' : 'Разговоры'}
               onPress={() => { stickToBottom.current = true; setShowThreads(value => !value) }} />
-            <ChatIcon icon="create-outline" label="Новый диалог" disabled={!id && isSending}
-              onPress={() => selectThread(emptyThread)} />
+            <ChatIcon icon="create-outline" label="Новый разговор" disabled={!id && isBusy}
+              onPress={() => selectThread(NEW_CONVERSATION)} />
           </View>
         ),
       }} />
-      <ScrollView key={showThreads ? 'history' : id} ref={scroll} style={{ flex: 1 }}
+      <ScrollView ref={scroll} style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        contentContainerStyle={{ gap: theme.space.lg, padding: theme.space.lg }}
+        contentContainerStyle={{ gap: theme.space.lg, padding: theme.space.lg, flexGrow: 1 }}
         scrollEventThrottle={32}
         onScroll={({ nativeEvent }) => {
           if (showThreads) return
@@ -156,85 +291,105 @@ export default function ChatScreen() {
         onContentSizeChange={() => {
           if (!showThreads && stickToBottom.current) scroll.current?.scrollToEnd({ animated: false })
         }}>
-        {showThreads ? (
-          <>
-            {conversations.isPending && <AppText>Загружаю диалоги…</AppText>}
-            {conversations.error && <Button label="Повторить загрузку диалогов" onPress={() => void conversations.refetch()} />}
-            {conversations.data?.conversations.length === 0 && <AppText>Диалогов пока нет</AppText>}
-            {conversations.data?.conversations.map(thread => (
-              <Row key={thread.id} title={thread.title || 'Диалог'} onPress={() => selectThread(thread.id)} />
-            ))}
-          </>
-        ) : (
-          <>
-            {!id && !isSending && (
-              <View style={{ gap: theme.space.lg, paddingTop: theme.space.xxl }}>
-                <View style={{ gap: theme.space.xs }}>
-                  <AppText variant="display">Чем помочь?</AppText>
-                  <AppText tone="graphite">Спросите о занятиях или попросите подготовить материалы.</AppText>
-                </View>
-                <View style={{ gap: theme.space.sm }}>
-                  <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon} background="lavender"
-                    onPress={() => void send(prompts[0].text, false)} />
-                  <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
-                    <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon} background="mint" accent="stamp"
-                      onPress={() => void send(prompts[1].text, false)} />
-                    <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon} background="sand"
-                      onPress={() => void send(prompts[2].text, false)} />
-                  </View>
-                </View>
-              </View>
-            )}
-            {id && history.isPending && <AppText>Загружаю сообщения…</AppText>}
-            {id && history.error && !history.data && <Button label="Повторить загрузку сообщений" onPress={() => void history.refetch()} />}
-            {messages.map((message, index) => {
-              if (message.role === 'user') return <Question key={index} text={message.content} />
-              const offline = message.content.endsWith(offlineFooter)
-              const content = offline ? message.content.slice(0, -offlineFooter.length).trimEnd() : message.content
-              return (
-                <View key={index} style={{ gap: theme.space.sm }}>
-                  <AppText variant="label" tone="blue">Помощник</AppText>
-                  <PlainText text={content} variant="body" />
-                  {reply && recent.index === index && message.content === reply.text
-                    ? <ChatReply reply={reply} />
-                    : offline && <AppText variant="caption" tone="graphite">Без модели</AppText>}
-                </View>
-              )
-            })}
-            {choices.map(choice => (
-              <Button key={choice.text} label={choice.text} variant="secondary" disabled={isSending}
-                onPress={() => void send(choice.text, false)} />
-            ))}
-            {isSending && (
-              <>
-                <Question text={pendingQuestion} />
-                <AppText variant="caption" tone="graphite" accessibilityLiveRegion="polite">Составляю ответ…</AppText>
-              </>
-            )}
-          </>
-        )}
+        {showThreads ? <Conversations currentId={id} onSelect={selectThread} query={conversations} /> : transcript}
       </ScrollView>
       {!showThreads && (
-        <ChatComposer key={id} text={text} onChangeText={value => writeComposer(id, value)}
-          onSend={() => void send(text)} busy={isSending}
-          disabled={!text.trim() || Boolean(id && history.isPending)} error={errors[id]}
-          attachment={attached ? work.data?.name ?? attached : undefined}
-          onRemoveAttachment={() => router.setParams({ submissionId: '' })}
-          onReviewAttachment={() => void send('Проверь работу по критериям задания.')}
-          template={template} onTemplateChange={setTemplate} />
+        <ChatComposer key={id} text={text} onChangeText={value => setComposerText(id, value)}
+          onSend={() => void sendMessage(text, true, work)} busy={isBusy}
+          disabled={!text.trim() || isLoadingView || isErrorView}
+          error={sendError?.thread === id ? sendError.text : undefined}
+          attachment={work?.name}
+          onRemoveAttachment={() => {
+            if (work) letGoOfWork(work)
+            attachWork(null)
+          }}
+          onReviewAttachment={() => void sendMessage(REVIEW_REQUEST, true, work)}
+          template={template} onTemplateChange={setTemplate}
+          courses={courses} courseId={chosenCourse(id)} onCourseChange={courseId => chooseCourse(id, courseId)} />
       )}
+      <ChatSheet item={sheet} onClose={() => setSheet(null)} />
     </KeyboardAvoidingView>
   )
 }
 
-function Question({ text }: { text: string }) {
+function Conversations({ currentId, onSelect, query }: {
+  currentId: string
+  onSelect: (id: string) => void
+  query: ReturnType<typeof useConversations>
+}) {
+  const theme = useTheme()
+  if (query.isPending) return <LoadingView label="Загружаю разговоры" />
+  if (query.error) {
+    return <ErrorView title="Разговоры не загрузились" error={query.error} onRetry={() => void query.refetch()} isRetrying={query.isFetching} />
+  }
+  const items = query.data.conversations
+  if (!items.length) {
+    return <EmptyView icon="chatbubbles-outline" title="Разговоров пока нет" description="Здесь появятся ваши разговоры."
+      action={{ label: 'Новый разговор', onPress: () => onSelect(NEW_CONVERSATION) }} />
+  }
+  return (
+    <View>
+      {items.map(item => {
+        const title = item.title || 'Без названия'
+        const subtitle = `${formatDayTime(item.created_at)}, ${item.messages} ${plural(item.messages, ['сообщение', 'сообщения', 'сообщений'])}`
+        const isCurrent = item.id === currentId
+        return (
+          <Row key={item.id} title={title} subtitle={subtitle} onPress={() => onSelect(item.id)}
+            accessibilityLabel={`${title}, ${subtitle}${isCurrent ? ', открыт' : ''}`}
+            trailing={isCurrent ? <Ionicons name="checkmark" size={20} color={theme.colors.blue} accessibilityElementsHidden /> : undefined} />
+        )
+      })}
+    </View>
+  )
+}
+
+/** Who speaks: the assistant's mark (the orb at rest) and its name, above each of its replies. */
+function Speaker() {
   const theme = useTheme()
   return (
-    <View style={{
-      alignSelf: 'flex-end', maxWidth: '88%', backgroundColor: theme.colors.surface,
-      borderRadius: theme.space.lg, paddingVertical: theme.space.sm, paddingHorizontal: theme.space.lg,
-    }}>
-      <AppText selectable>{text}</AppText>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.sm }}>
+      <AssistantOrb size={18} />
+      <AppText variant="label" tone="blue">Помощник</AppText>
+    </View>
+  )
+}
+
+/** A stored reply: its text as the history returns it, and quick replies when it is the last one. */
+function StoredReply({ message, courses, isBusy, isLatest, onSend }: {
+  message: StoredMessage
+  courses: readonly CourseInfo[]
+  isBusy: boolean
+  isLatest: boolean
+  onSend: (text: string) => void
+}) {
+  const theme = useTheme()
+  return (
+    <View style={{ gap: theme.space.sm }}>
+      <Speaker />
+      <ReplyText text={message.content} sources={[]} />
+      {isLatest ? <QuickReplies reply={{ text: message.content }} courses={courses} isBusy={isBusy} onSend={onSend} /> : null}
+    </View>
+  )
+}
+
+function Question({ text, attachmentName = null }: { text: string; attachmentName?: string | null }) {
+  const theme = useTheme()
+  return (
+    <View style={{ alignSelf: 'flex-end', maxWidth: '88%', gap: theme.space.xs, alignItems: 'flex-end' }}>
+      {attachmentName ? (
+        <View accessible accessibilityLabel={`Прикреплённая работа: ${attachmentName}`}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: theme.space.sm, paddingVertical: theme.space.xxs,
+            borderRadius: theme.radius.pill, borderWidth: 1, borderColor: theme.colors.hairline }}>
+          <Ionicons name="attach-outline" size={14} color={theme.colors.graphite} />
+          <AppText variant="caption" tone="graphite">{attachmentName}</AppText>
+        </View>
+      ) : null}
+      <View style={{
+        backgroundColor: theme.colors.surface,
+        borderRadius: theme.space.lg, paddingVertical: theme.space.sm, paddingHorizontal: theme.space.lg,
+      }}>
+        <AppText selectable>{text}</AppText>
+      </View>
     </View>
   )
 }
