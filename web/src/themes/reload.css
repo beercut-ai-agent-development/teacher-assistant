@@ -245,6 +245,11 @@
   border-radius: 1rem;
 }
 
+/* Hover takes the palette's tint, not Astryx's neutral grey overlay. */
+.reload-action:hover {
+  background: var(--reload-tint);
+}
+
 .reload-action-icon {
   width: var(--spacing-8);
   height: var(--spacing-8);
@@ -344,9 +349,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-.reload-citation:hover {
+.reload-citation:is(:hover, :has(:focus-visible)) {
   background: var(--reload-rail);
   color: var(--reload-on-rail);
+}
+
+/* The token's own button draws no ring of its own; the keyboard needs one on the chip. */
+.reload-citation:has(:focus-visible) {
+  outline: 2px solid var(--reload-focus);
+  outline-offset: 2px;
 }
 
 /* The line of the turn: what the server did, as a ledger strip under the text. */
@@ -441,6 +452,29 @@
 
 .reload-thinking {
   min-height: var(--spacing-12);
+}
+
+/* ---------- Lists and tokens ---------- */
+
+/* The theme file gives a selected row the old navy for its second line; the palette's muted. */
+[data-astryx-theme="kafedra"] :is(.astryx-item, .astryx-tree-list-item)[data-selected="selected"] {
+  --color-text-secondary: var(--reload-muted);
+}
+
+/* A row that waits (the versions while the editor is open) reads as quiet text, not a half-faded
+   row. */
+[data-astryx-theme="kafedra"] .astryx-list-item[aria-disabled="true"] > button {
+  opacity: 1;
+  color: var(--reload-quiet);
+  --color-text-primary: var(--reload-quiet);
+  --color-text-secondary: var(--reload-quiet);
+}
+
+/* The draft's version is a mark of the subject, like a source: the mint marker, not Astryx blue. */
+[data-astryx-theme="kafedra"] [data-token="version"] {
+  background: var(--reload-marker);
+  color: var(--reload-on-marker);
+  border-color: transparent;
 }
 
 /* ---------- Paper ---------- */
