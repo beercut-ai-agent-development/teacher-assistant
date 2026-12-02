@@ -462,3 +462,17 @@ def test_the_tree_is_read_once_before_the_first_scenario(tmp_path, monkeypatch):
     offline_run(out, ["S1", "S4"])
     assert commit_line(out) == "- Коммит: abc1234."
     assert len(calls) == 1
+
+
+def test_a_rename_into_the_output_directory_counts_as_a_change(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+    stub_git(monkeypatch, tmp_path, lambda n: "R  docs/protocol/notes.md\0app/notes.md\0")
+    offline_run(out, ["S1"])
+    assert commit_line(out) == "- Коммит: abc1234 (есть незакоммиченные изменения)."
+
+
+def test_a_rename_inside_the_output_directory_does_not(tmp_path, monkeypatch):
+    out = tmp_path / "docs" / "protocol"
+    stub_git(monkeypatch, tmp_path, lambda n: "R  docs/protocol/b.md\0docs/protocol/a.md\0")
+    offline_run(out, ["S1"])
+    assert commit_line(out) == "- Коммит: abc1234."
