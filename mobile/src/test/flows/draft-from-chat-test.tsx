@@ -137,7 +137,7 @@ describe('a draft opened from the chat: «Сохранить», then «Наза�
 })
 
 describe('a draft opened from «Ещё» → «Черновики»', () => {
-  it('«Назад» returns to the list', async () => {
+  it('«Назад» returns to the list, and from the list to «Ещё»', async () => {
     stubServer({
       ...SIGNED_IN_ROUTES,
       'GET /api/drafts': { body: { drafts: [DRAFT_ASSIGNMENT] } },
@@ -152,6 +152,9 @@ describe('a draft opened from «Ещё» → «Черновики»', () => {
     await user.press(await screen.findByRole('button', { name: 'Назад' }))
     await waitFor(() => expect(screen).toHavePathname('/drafts'))
     expect(await screen.findByText(DRAFT_ASSIGNMENT.current.title)).toBeOnTheScreen()
+    await user.press(await screen.findByRole('button', { name: 'Назад' }))
+    await waitFor(() => expect(screen).toHavePathname('/more'))
+    expect(screen.getByRole('button', { name: 'Черновики' })).toBeOnTheScreen()
   })
 })
 
