@@ -117,10 +117,12 @@ export default function ChatScreen() {
   const stickToBottom = useRef(true)
 
   // «Проверить» on «Работы» hands the work over in the route (`submissionId`); it goes into the
-  // composer once, named as the server names it. The route keeps it until the work is sent or
-  // removed.
+  // composer once, named as the server names it (never by its id: unnamed until read). The route
+  // keeps it until the work is sent or removed.
   const handedOver = readAttachedWork(useLocalSearchParams())
-  const handedOverWork = useSubmission(handedOver ?? '', { enabled: Boolean(handedOver) })
+  const work = draft.work
+  const unnamed = work && !work.name ? work.id : null
+  const namedWork = useSubmission(unnamed ?? '', { enabled: Boolean(unnamed) })
   const takenOver = useRef<string | null>(null)
   const handedOverNow = useRef(handedOver)
   useEffect(() => {
@@ -131,14 +133,13 @@ export default function ChatScreen() {
     }
     if (takenOver.current === handedOver) return
     takenOver.current = handedOver
-    attachWork({ id: handedOver, name: attachedWork()?.id === handedOver ? attachedWork()!.name : handedOver })
+    attachWork({ id: handedOver, name: attachedWork()?.id === handedOver ? attachedWork()!.name : null })
   }, [handedOver])
   useEffect(() => {
-    const named = handedOverWork.data
+    const named = namedWork.data
     const current = attachedWork()
     if (named && current?.id === named.id && current.name !== named.name) attachWork({ id: named.id, name: named.name })
-  }, [handedOverWork.data])
-  const work = draft.work
+  }, [namedWork.data])
   const letGoOfWork = (submission: AttachedWork) => {
     if (handedOverNow.current === submission.id) router.setParams({ [ATTACHED_WORK_PARAM]: '' })
   }
@@ -164,7 +165,8 @@ export default function ChatScreen() {
       text,
       courseId: chosenCourse(thread),
       template,
-      submission,
+      // The sent message shows the work's name, or a neutral word if it was never read.
+      submission: submission && { id: submission.id, name: submission.name ?? 'Работа' },
       isFromComposer,
       token,
       storedBefore: thread ? (history.data?.messages.length ?? 0) : 0,
@@ -309,12 +311,13 @@ export default function ChatScreen() {
           onSend={() => void sendMessage(text, true, work)} busy={isBusy}
           disabled={!text.trim() || isLoadingView || isErrorView}
           error={sendError?.thread === id ? sendError.text : undefined}
-          attachment={work?.name}
+          attachment={work ? { name: work.name, isUnavailable: namedWork.isError } : undefined}
           onRemoveAttachment={() => {
             if (work) letGoOfWork(work)
             attachWork(null)
           }}
           onReviewAttachment={() => void sendMessage(REVIEW_REQUEST, true, work)}
+          isReviewDisabled={isLoadingView || isErrorView}
           template={template} onTemplateChange={setTemplate}
           courses={courses} courseId={draft.courseId} onCourseChange={courseId => chooseCourse(id, courseId)} />
       )}

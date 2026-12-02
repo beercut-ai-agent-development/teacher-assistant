@@ -181,6 +181,50 @@ describe('the attached work', () => {
     await waitFor(() => expect(chatBodies(requests)).toHaveLength(1))
     expect(chatBodies(requests)[0]).not.toHaveProperty('submission_id')
   })
+
+  it('«Проверить по критериям» is not live while the conversation loads, nor once it failed to load', async () => {
+    showThread('cnv_gone')
+    const messages = held()
+    const { requests } = chatServer({
+      [`GET /api/submissions/${WORK.id}`]: { body: WORK },
+      'GET /api/conversations/cnv_gone/messages': async () => {
+        await messages.promise
+        return apiError(404, 'conversation_not_found', 'Разговор не найден.')
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
+    expect(await screen.findByText(`Прикреплена работа «${WORK.name}»`)).toBeOnTheScreen()
+    expect(screen.getByText('Загружаю разговор')).toBeOnTheScreen()
+    expect(screen.getByRole('button', { name: 'Проверить по критериям' })).toBeDisabled()
+    await act(async () => messages.release())
+    expect(await screen.findByText('Возможно, стенд сбросили. Начните новый разговор.')).toBeOnTheScreen()
+    expect(screen.getByRole('button', { name: 'Проверить по критериям' })).toBeDisabled()
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Проверить по критериям' })))
+    expect(chatBodies(requests)).toEqual([])
+  })
+
+  it('is never named by its id: a neutral line while it is read, then its name', async () => {
+    const work = held()
+    chatServer({
+      [`GET /api/submissions/${WORK.id}`]: async () => {
+        await work.promise
+        return { body: WORK }
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
+    expect(await screen.findByText('Прикреплена работа')).toBeOnTheScreen()
+    expect(screen.queryByText(new RegExp(WORK.id))).toBeNull()
+    await act(async () => work.release())
+    expect(await screen.findByText(`Прикреплена работа «${WORK.name}»`)).toBeOnTheScreen()
+  })
+
+  it('a work that cannot be read says so instead of its name, and its id never shows', async () => {
+    chatServer({ [`GET /api/submissions/${WORK.id}`]: apiError(404, 'submission_not_found', 'Работа не найдена.') })
+    await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
+    expect(await screen.findByText('Работа недоступна')).toBeOnTheScreen()
+    expect(screen.getByText('Прикреплена работа')).toBeOnTheScreen()
+    expect(screen.queryByText(new RegExp(WORK.id))).toBeNull()
+  })
 })
 
 describe('the chosen course', () => {

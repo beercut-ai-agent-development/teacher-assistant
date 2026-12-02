@@ -44,9 +44,12 @@ interface ChatComposerProps {
   busy: boolean
   disabled: boolean
   error?: string
-  attachment?: string
+  /** The work attached to the next message: its name once read (never its id), and whether reading it failed. */
+  attachment?: { name: string | null; isUnavailable: boolean }
   onRemoveAttachment: () => void
   onReviewAttachment: () => void
+  /** «Проверить по критериям» waits, like «Отправить», while the conversation loads or after it failed to. */
+  isReviewDisabled: boolean
   template: PresentationTemplate
   onTemplateChange: (template: PresentationTemplate) => void
   courses: readonly CourseInfo[]
@@ -56,8 +59,8 @@ interface ChatComposerProps {
 }
 
 export function ChatComposer({
-  text, onChangeText, onSend, busy, disabled, error, attachment, onRemoveAttachment, onReviewAttachment, template, onTemplateChange,
-  courses, courseId, onCourseChange,
+  text, onChangeText, onSend, busy, disabled, error, attachment, onRemoveAttachment, onReviewAttachment, isReviewDisabled, template,
+  onTemplateChange, courses, courseId, onCourseChange,
 }: ChatComposerProps) {
   const theme = useTheme()
   const [showActions, setShowActions] = useState(false)
@@ -69,11 +72,14 @@ export function ChatComposer({
       {attachment && (
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.colors.surface }}>
           <Ionicons name="attach-outline" size={18} color={theme.colors.graphite} accessibilityElementsHidden />
-          <AppText variant="caption" style={{ flex: 1, marginLeft: theme.space.xs }}>Прикреплена работа «{attachment}»</AppText>
+          <View style={{ flex: 1, marginLeft: theme.space.xs }}>
+            <AppText variant="caption">{attachment.name ? `Прикреплена работа «${attachment.name}»` : 'Прикреплена работа'}</AppText>
+            {attachment.isUnavailable && !attachment.name ? <AppText variant="caption" tone="redPen">Работа недоступна</AppText> : null}
+          </View>
           <ChatIcon icon="close" label="Убрать работу" onPress={onRemoveAttachment} />
         </View>
       )}
-      {attachment && <Button label="Проверить по критериям" variant="secondary" disabled={busy} onPress={onReviewAttachment} />}
+      {attachment && <Button label="Проверить по критериям" variant="secondary" disabled={busy || isReviewDisabled} onPress={onReviewAttachment} />}
       {showActions && (
         <View style={{ padding: theme.space.md, gap: theme.space.sm, borderRadius: theme.radius.card, backgroundColor: theme.colors.surface }}>
           <Button label="Выбрать работу" variant="secondary" icon="attach-outline" onPress={() => {

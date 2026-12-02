@@ -68,7 +68,8 @@ export function useLiveConversation(id: string | null) {
 /** The work attached to one message: its id goes as `submission_id`, its name is shown on the message. */
 export interface AttachedWork {
   id: string
-  name: string
+  /** As the server names the work; null until it has been read. */
+  name: string | null
 }
 
 export interface SendMessage {
