@@ -54,7 +54,8 @@ one commit `fix(mobile): …` with explicit paths, before your final checks.
 15. `claimEdits()` does not mutate module state during render.
 16. Route files hold screens only (move `DocumentEditor` and the stand's sections out of `src/app`).
 17. Tests: the third stand switch (`pdf_conflict`); the 64 KiB rule through pasted text; the `FormData`
-    part's `uri`, `name` and `type`; a second file refused while one is downloading.
+    parts — the picked `name` and the file at its `uri` (an expo-file-system `File`, see «State»); a second
+    file refused while one is downloading.
 18. The drafts filter row: chips are buttons, so the row is not a `tablist` (or make them real tabs with
     `accessibilityState`).
 19. No double bottom inset inside tab screens.
@@ -64,3 +65,31 @@ one commit `fix(mobile): …` with explicit paths, before your final checks.
 
 The 64 KiB rule shown as a counter with the server's sentence on refusal (no client-side refusal); the
 back control as a chevron with its accessible name; the reading text's size cap.
+
+## State (branch `feat/mobile-finish`, 2026-12-03)
+
+All twenty are closed. Checked item by item in the code and the tests, not from commit messages; 7ccd9fb
+is the wip commit that carried most of them. Tests are in `mobile/src/test/flows/` unless named otherwise.
+
+| # | State | Where, and the test |
+|---|---|---|
+| 1 | done in 7ccd9fb | `preview-states-test` «cancelling a preview» |
+| 2 | done in 7ccd9fb | `preview-states-test` «a preview the server has already settled» (confirmed, cancelled, stale; the 409 message after the refetch) |
+| 3 | done in 7ccd9fb | «Проверяю версию…» and a retry: `preview-states-test` «the confirmation waits for the draft version» (two tests) |
+| 4 | screen: 7ccd9fb; chat card: 50021aa | `PreviewCard` and `chat/ChatPreviewCard`; `preview-states-test`, `conversation-reply-test` ««Подготовить заново» on an outdated card…» |
+| 5 | done in 7ccd9fb | «Сохранить» in the header of both editors: `draft-editor-test` «keeps «Сохранить» in the header…», `working-screens-fix-test` «materials»; screenshots with the keyboard open: `.handoff/mobile-finish/shots/keyboard-draft-editor.png`, `keyboard-material-editor.png` |
+| 6 | picker `*/*` in 7ccd9fb; upload fixed in da9fcd5 | On the simulator the sample `.sql` was pickable (not greyed out), but every picked file failed with «Нет связи с сервером»: Expo's fetch, the global fetch since SDK 58, refuses React Native's `{uri, name, type}` part. It now goes as an expo-file-system `File` with the picked name as the `name` field (which the server prefers); the upload answered 201. `working-screens-fix-test` «the picker offers any file…» |
+| 7 | done in 7ccd9fb | `draft-editor-test` «does not save over a draft that changed elsewhere…» |
+| 8 | done in 7ccd9fb | `DraftSheet` uses `variant="heading"`; `ui/ui-test` «never lets a heading outgrow the screen title…» |
+| 9 | done in 7ccd9fb | `PlainText` is one selectable `AppText`; a work is one selectable mono text with its line numbers joined (`more-test` «shows the text of a work with line numbers») |
+| 10 | done in 7ccd9fb | `draft-editor-test` «a deadline written differently for the same instant is not a change» |
+| 11 | done in 7ccd9fb | `working-screens-fix-test` «files» (second download refused, share-sheet failure, sharing unavailable) and «a download in flight during sign-out» |
+| 12 | done in 7ccd9fb | `working-screens-fix-test` «says so when the picker itself fails» |
+| 13 | done in 7ccd9fb | `CountingNumber` uses `scheduleOnRN` from `react-native-worklets` 0.13 (`runOnJS` is the deprecated name there) |
+| 14 | done in 7ccd9fb | the comment of `usePutMaterial` now says the answer is not needed and why |
+| 15 | done in 7ccd9fb | `claimEdits()` is called in the session's restore and sign-in, not in a render |
+| 16 | done in 7ccd9fb | `components/DocumentEditor.tsx`, `components/stand/StandSections.tsx` |
+| 17 | done in 7ccd9fb; the `FormData` test rewritten in da9fcd5 | `working-screens-fix-test` (pdf_conflict, 64 KiB pasted, the parts, the second download) |
+| 18 | done in 7ccd9fb | the drafts filter row is plain `Chip` buttons, no `tablist` |
+| 19 | done in 7ccd9fb | no safe-area insets in tab screens (the header and the modal sheet only) |
+| 20 | done in 7ccd9fb | `ui/DiscardEditNotice.tsx`, used by `DocumentEditor` and `DraftEditor` |
