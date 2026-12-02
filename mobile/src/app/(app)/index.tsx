@@ -9,7 +9,8 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View, useWindowDimensions } from 'react-native'
+import { Platform, ScrollView, View, useWindowDimensions } from 'react-native'
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 
 import { ApiError, errorMessage } from '@/api/client'
 import {
@@ -266,7 +267,7 @@ export default function ChatScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" automaticOffset>
       <Tabs.Screen options={{
         title: showThreads ? 'Разговоры' : 'Чат',
         tabBarLabel: 'Чат',
