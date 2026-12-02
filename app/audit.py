@@ -8,6 +8,7 @@ from typing import Literal, get_args
 from pydantic import BaseModel
 
 from app.clock import Clock
+from app.db.connection import write_transaction
 
 AuditStatus = Literal["ok", "error", "denied", "rejected", "unavailable"]
 _STATUSES = frozenset(get_args(AuditStatus))
@@ -56,8 +57,8 @@ class AuditLog:
             raise ValueError("invalid audit status")
         if detail_code is not None:
             _check("detail_code", detail_code, _DETAIL_CODE_RE)
-        # `with conn` commits on success and rolls back on failure: no transaction is left open.
-        with self._conn:
+        # Commits on success and rolls back on failure: no transaction is left open.
+        with write_transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO audit_log"
                 " (ts, request_id, trace_id, teacher_id, tool, status, detail_code)"

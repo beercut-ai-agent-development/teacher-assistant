@@ -1,5 +1,7 @@
 """Uniform error responses: `{"error": {"code", "message", "details"}}` with Russian messages."""
 
+import logging
+import sqlite3
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -37,6 +39,7 @@ MESSAGES: dict[str, str] = {
     "group_required": "Не указана учебная группа.",
     "not_publishable": "Этот тип черновика не публикуется.",
     "source_unavailable": "Источник данных временно недоступен.",
+    "database_busy": "Стенд сейчас занят другим запросом. Повторите через несколько секунд.",
     "validation_error": "Некорректный запрос.",
     "not_found": "Ресурс не найден.",
     "method_not_allowed": "Метод не поддерживается.",
@@ -50,6 +53,7 @@ _PUBLICATION_STATUS = {
     "already_published": 409,
 }
 _HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
+logger = logging.getLogger("app.api")
 _SOURCE_UNAVAILABLE = {
     "schedule": render.SCHEDULE_UNAVAILABLE,
     "materials": render.MATERIALS_UNAVAILABLE,
@@ -120,6 +124,17 @@ async def _source_unavailable(_: Request, exc: Exception) -> JSONResponse:
     return error_response(503, "source_unavailable", message, {"source": exc.source})
 
 
+async def _operational_error(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, sqlite3.OperationalError)
+    # Only "still locked after the whole busy timeout" is retryable; any other is a 500.
+    if exc.sqlite_errorcode is None or exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
+        raise exc
+    # Only the class name is logged: exception text may contain user data.
+    request_id = getattr(request.state, "request_id", "")
+    logger.warning("busy %s request_id=%s", type(exc).__name__, request_id)
+    return error_response(503, "database_busy")
+
+
 async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
     # Field locations and error types only: the rejected input is never echoed back.
@@ -147,6 +162,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SubmissionNotFound, _submission_not_found)
     app.add_exception_handler(FileNotFound, _file_not_found)
     app.add_exception_handler(SourceUnavailable, _source_unavailable)
+    app.add_exception_handler(sqlite3.OperationalError, _operational_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(Exception, _internal_error)

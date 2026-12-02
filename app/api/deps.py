@@ -72,7 +72,8 @@ def get_request_id(request: Request) -> str:
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
-    conn = connect(request.app.state.settings.db_path)
+    settings = request.app.state.settings
+    conn = connect(settings.db_path, settings.db_busy_timeout_ms)
     try:
         yield conn
     finally:

@@ -6,16 +6,19 @@ from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+DEFAULT_BUSY_TIMEOUT_MS = 5000
 
 
-def connect(db_path: Path | str) -> sqlite3.Connection:
+def connect(
+    db_path: Path | str, busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS
+) -> sqlite3.Connection:
     is_memory = str(db_path) == ":memory:"
     if not is_memory:
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
     if not is_memory:
         conn.execute("PRAGMA journal_mode = WAL")
     return conn
@@ -50,3 +53,29 @@ def immediate_transaction(conn: sqlite3.Connection) -> Iterator[None]:
     except BaseException:
         conn.rollback()
         raise
+
+
+@contextmanager
+def write_transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """Run the block atomically, holding the write lock from its first statement.
+
+    With no transaction open, the block runs in `immediate_transaction`: a concurrent writer
+    makes it wait up to the busy timeout. (A deferred transaction that reads first, and the
+    first FTS5 statement on a fresh connection always reads first, asks for the write lock
+    while holding a read lock; SQLite then fails it at once with SQLITE_BUSY or
+    SQLITE_BUSY_SNAPSHOT instead of waiting.) Inside a caller's open transaction the block
+    is a savepoint: it is undone on failure, and the caller commits; that transaction must
+    already hold the write lock, as `write_transaction` and `immediate_transaction` do.
+    """
+    if not conn.in_transaction:
+        with immediate_transaction(conn):
+            yield
+        return
+    conn.execute("SAVEPOINT write_transaction")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK TO write_transaction")
+        conn.execute("RELEASE write_transaction")
+        raise
+    conn.execute("RELEASE write_transaction")

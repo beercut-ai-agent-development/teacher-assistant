@@ -8,6 +8,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from app.clock import Clock
+from app.db.connection import write_transaction
 from app.demo.flags import get_demo_flag
 from app.sources.schedule import SourceUnavailable
 from app.sources.text import STEM_VERSION, slugify, stem_tokens
@@ -138,9 +139,8 @@ class MaterialsStore:
         sections = _split_sections(markdown, title)
         anchors = [f"{course_id}/{slug}#{s.slug}" for s in sections]
         conn = self._conn
-        # A savepoint keeps the replacement atomic and nests inside a caller's transaction.
-        conn.execute("SAVEPOINT upsert_document")
-        try:
+        # Atomic on its own, and nests inside a caller's transaction as a savepoint.
+        with write_transaction(conn):
             conn.execute(
                 "DELETE FROM sections_fts WHERE anchor IN"
                 " (SELECT anchor FROM sections WHERE course_id = ? AND document_slug = ?)",
@@ -173,11 +173,6 @@ class MaterialsStore:
                         " ".join(stem_tokens(section.text)),
                     ),
                 )
-        except BaseException:
-            conn.execute("ROLLBACK TO upsert_document")
-            conn.execute("RELEASE upsert_document")
-            raise
-        conn.execute("RELEASE upsert_document")
         return anchors
 
     def rebuild_index_if_stale(self) -> bool:
@@ -187,7 +182,7 @@ class MaterialsStore:
         ).fetchone()
         if row is not None and row["value"] == STEM_VERSION:
             return False
-        with self._conn:
+        with write_transaction(self._conn):
             self._conn.execute("DELETE FROM sections_fts")
             for section in self._conn.execute(
                 "SELECT anchor, course_id, title, text FROM sections"
@@ -212,8 +207,7 @@ class MaterialsStore:
     def delete_document(self, *, course_id: str, slug: str) -> None:
         """Remove the document with its sections and their full-text rows; no-op if absent."""
         conn = self._conn
-        conn.execute("SAVEPOINT delete_document")
-        try:
+        with write_transaction(conn):
             conn.execute(
                 "DELETE FROM sections_fts WHERE anchor IN"
                 " (SELECT anchor FROM sections WHERE course_id = ? AND document_slug = ?)",
@@ -225,17 +219,12 @@ class MaterialsStore:
             conn.execute(
                 "DELETE FROM documents WHERE course_id = ? AND slug = ?", (course_id, slug)
             )
-        except BaseException:
-            conn.execute("ROLLBACK TO delete_document")
-            conn.execute("RELEASE delete_document")
-            raise
-        conn.execute("RELEASE delete_document")
 
     def put_document(
         self, *, course_id: str, slug: str, title: str, kind: str, markdown: str
     ) -> list[str]:
         """Create or replace the document in its own committed transaction."""
-        with self._conn:
+        with write_transaction(self._conn):
             return self.upsert_document(
                 course_id=course_id, slug=slug, title=title, kind=kind, markdown=markdown
             )

@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from app.clock import Clock
+from app.db.connection import write_transaction
 from app.ids import new_id
 
 
@@ -30,7 +31,7 @@ _COLUMNS = "id, name, kind, length(content) AS size, course_id, created_at"
 
 
 class FileStore:
-    """Every write commits before returning (`with conn`), so no transaction is left open."""
+    """Every write commits before returning (`write_transaction`), so none is left open."""
 
     def __init__(self, conn: sqlite3.Connection, clock: Clock) -> None:
         self._conn = conn
@@ -40,7 +41,7 @@ class FileStore:
         self, *, teacher_id: str, course_id: str, name: str, kind: str, content: bytes
     ) -> StoredFile:
         file_id = new_id("file")
-        with self._conn:
+        with write_transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO files (id, teacher_id, course_id, name, kind, content, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",

@@ -2,10 +2,12 @@
 
 import sqlite3
 
+from app.db.connection import write_transaction
+
 
 def set_demo_flag(conn: sqlite3.Connection, key: str, value: bool) -> None:
-    # `with conn` commits on success and rolls back on failure: no transaction is left open.
-    with conn:
+    # Commits on success and rolls back on failure: no transaction is left open.
+    with write_transaction(conn):
         conn.execute(
             "INSERT INTO demo_flags (key, value) VALUES (?, ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

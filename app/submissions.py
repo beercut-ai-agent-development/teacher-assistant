@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from app.clock import Clock
+from app.db.connection import write_transaction
 from app.ids import new_id
 
 
@@ -25,7 +26,7 @@ class SubmissionNotFound(Exception):
 
 
 class SubmissionStore:
-    """Every write commits before returning (`with conn`), so no transaction is left open."""
+    """Every write commits before returning (`write_transaction`), so none is left open."""
 
     def __init__(self, conn: sqlite3.Connection, clock: Clock) -> None:
         self._conn = conn
@@ -33,7 +34,7 @@ class SubmissionStore:
 
     def create(self, *, teacher_id: str, name: str, text: str) -> Submission:
         submission_id = new_id("sub")
-        with self._conn:
+        with write_transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO submissions (id, teacher_id, name, text, created_at)"
                 " VALUES (?, ?, ?, ?, ?)",

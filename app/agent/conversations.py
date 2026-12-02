@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from app.clock import Clock
+from app.db.connection import write_transaction
 from app.ids import new_id
 from app.llm.client import ChatMessage
 
@@ -44,7 +45,7 @@ class StoredMessage(BaseModel):
 
 
 class ConversationStore:
-    """Every write commits before returning (`with conn`), so no transaction is left open."""
+    """Every write commits before returning (`write_transaction`), so none is left open."""
 
     def __init__(self, conn: sqlite3.Connection, clock: Clock) -> None:
         self._conn = conn
@@ -52,7 +53,7 @@ class ConversationStore:
 
     def create(self, teacher_id: str) -> str:
         conversation_id = new_id("cnv")
-        with self._conn:
+        with write_transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO conversations (id, teacher_id, state_json, created_at)"
                 " VALUES (?, ?, '{}', ?)",
@@ -70,7 +71,7 @@ class ConversationStore:
     def append(
         self, conversation_id: str, role: Literal["user", "assistant"], content: str
     ) -> None:
-        with self._conn:
+        with write_transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO messages (conversation_id, role, content, created_at)"
                 " VALUES (?, ?, ?, ?)",
@@ -130,7 +131,7 @@ class ConversationStore:
         unknown = set(values) - STATE_KEYS
         if unknown:
             raise ValueError(f"unknown conversation state keys: {sorted(unknown)}")
-        with self._conn:
+        with write_transaction(self._conn):
             state = {**self.get_state(conversation_id), **values}
             state = {key: value for key, value in state.items() if value is not None}
             self._conn.execute(
