@@ -257,13 +257,13 @@ restore_database() {
         run mv -f -- "$tmp" "$dst"
 }
 
-# Build the new image, tag the stand's image :previous, copy the database, start the new
-# container and wait for its health check. If it does not become healthy: stop it, put the
-# database copy back, start :previous again and fail.
+# Hold the stand's image with a tag, build the new image, make the held one :previous, copy
+# the database, start the new container and wait for its health check. If it does not become
+# healthy: stop it, put the database copy back, start :previous again and fail.
 release() {
     local dir=$1 network=$2
     local image=teacher-assistant-app wait=120 existing count superseded old_image="" new_image
-    local stamp copied="" ok=1 db_note
+    local stamp copied="" ok=1 db_note held=0 lost=0
     local compose=(env "PROXY_NETWORK=$network" docker compose -p teacher-assistant
         --project-directory "$dir" -f "$dir/deploy/compose.server.yml")
     # Stopped and restarting containers count too: such a stand is not a first rollout.
@@ -276,17 +276,38 @@ release() {
     superseded=$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null || true)
     if [ -n "$existing" ]; then
         old_image=$(docker inspect --format '{{.Image}}' "$existing")
+        if docker image inspect --format '{{.Id}}' "$old_image" >/dev/null 2>&1; then
+            # The containerd image store deletes an image the moment it loses its last tag,
+            # and the build moves :latest off this one: hold it with a tag of its own first.
+            if ! run docker image tag "$old_image" "$image:rollback-pending"; then
+                printf 'could not hold the stand'"'"'s image with a tag: nothing was changed\n' >&2
+                return 1
+            fi
+            held=1
+        else
+            # Already gone (a store that dropped it, or :latest retagged by hand): the
+            # container runs from its snapshot, but there is no image to go back to.
+            lost=1
+            old_image=""
+            printf 'the stand'"'"'s container runs an image that is no longer in the image store: if the new container does not become healthy, there will be no previous image to go back to\n' >&2
+        fi
     fi
 
     # nice lowers the compose client only; the build itself runs in the Docker daemon.
     if ! run nice -n 19 "${compose[@]}" build app; then
+        # The holding tag stays: harmless, and the next rollout overwrites it.
         printf 'build failed: the stand is unchanged\n' >&2
         return 1
     fi
     new_image=$(docker image inspect --format '{{.Id}}' "$image:latest")
     # Only after a successful build, so a failed one leaves the old :previous in place.
-    if [ -n "$old_image" ]; then
-        run docker image tag "$old_image" "$image:previous"
+    if [ "$held" = 1 ]; then
+        if ! run docker image tag "$image:rollback-pending" "$image:previous"; then
+            printf 'could not tag the stand'"'"'s image :previous: nothing was swapped\n' >&2
+            return 1
+        fi
+        # Untag only: :previous keeps the image.
+        run docker image rm "$image:rollback-pending" || true
     fi
 
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -302,9 +323,11 @@ release() {
 
     if run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app; then
         printf 'the new container is healthy\n'
+        # The store may have dropped it already when :previous moved: then nothing to remove.
         if [ -n "$superseded" ] &&
             [ "$superseded" != "$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null)" ] &&
-            [ "$superseded" != "$new_image" ]; then
+            [ "$superseded" != "$new_image" ] &&
+            docker image inspect --format '{{.Id}}' "$superseded" >/dev/null 2>&1; then
             run docker rmi "$superseded" || true
         fi
         return 0
@@ -332,10 +355,17 @@ release() {
         ok=0
         db_note="the database could NOT be restored from $dir/data/backup/$copied/app.db"
     fi
+    if [ "$lost" = 1 ]; then
+        printf 'ROLLBACK FAILED: there was no previous image to go back to (the stand'"'"'s image had left the image store); %s\n' \
+            "$db_note" >&2
+        return 1
+    fi
     run docker image tag "$image:previous" "$image:latest" || ok=0
     run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app || ok=0
-    # The failed new image, by its id: never a prune, never the image now serving.
+    # The failed new image, by its id: never a prune, never the image now serving, and not
+    # when the store has already dropped it with its last tag.
     if [ "$new_image" != "$old_image" ] &&
+        docker image inspect --format '{{.Id}}' "$new_image" >/dev/null 2>&1 &&
         [ "$new_image" != "$(docker image inspect --format '{{.Id}}' "$image:latest" 2>/dev/null)" ] &&
         [ "$new_image" != "$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null)" ]; then
         run docker rmi "$new_image" || true
