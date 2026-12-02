@@ -36,7 +36,7 @@ export function ThemeModeProvider({ children }: { children: (mode: ThemeMode) =>
   useEffect(() => {
     const root = document.documentElement
     root.style.colorScheme = appearance
-    root.style.backgroundColor = palette[appearance].paper
+    root.style.backgroundColor = palette[appearance].canvas
   }, [appearance])
 
   const setMode = useCallback((next: ThemeMode) => {

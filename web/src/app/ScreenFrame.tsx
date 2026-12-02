@@ -34,7 +34,7 @@ export function ScreenFrame({
       height="fill"
       contentWidth={contentWidth}
       header={
-        <LayoutHeader hasDivider padding={6} paddingBlockEnd={toolbar ? 0 : 6}>
+        <LayoutHeader className="reload-screen-header" hasDivider padding={6} paddingBlockEnd={toolbar ? 0 : 6}>
           <VStack gap={4}>
             <HStack wrap="wrap" gap={3} vAlign="center">
               <StackItem size="fill">

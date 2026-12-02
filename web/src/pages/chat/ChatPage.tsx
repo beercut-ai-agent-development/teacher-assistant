@@ -342,7 +342,11 @@ export function ChatPage() {
                 </>
               )}
               <StackItem size="fill">
-                <VStack className="reload-chat-surface" data-thinking={isBusy ? '' : undefined} height="100%">
+                <VStack
+                  className="reload-chat-surface"
+                  data-view={isEmpty ? 'landing' : 'transcript'}
+                  data-thinking={isBusy ? '' : undefined}
+                  height="100%">
                   <ChatHeader
                     title={title}
                     courses={courses}

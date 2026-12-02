@@ -22,6 +22,15 @@ import { useStampEntrance } from '../../motion/stamp'
 import { PHONE_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 import { criterionPoints } from './review'
 
+/** The kind of a card, as an icon on a mint tile. */
+function CardIcon({ icon }: { icon: typeof DocumentTextIcon }) {
+  return (
+    <HStack className="reload-card-icon" hAlign="center" vAlign="center" aria-hidden="true">
+      <Icon icon={icon} color="inherit" />
+    </HStack>
+  )
+}
+
 /** A card's row: what it is beside its action; on a phone the action goes under it at full size. */
 function CardRow({ icon, children, action }: { icon: ReactNode; children: ReactNode; action: ReactNode }) {
   const isPhone = useMediaPreference(PHONE_QUERY)
@@ -43,9 +52,9 @@ function CardRow({ icon, children, action }: { icon: ReactNode; children: ReactN
 
 function DraftCardFrame({ title, kindLine, onOpen }: { title: ReactNode; kindLine: ReactNode; onOpen: () => void }) {
   return (
-    <Card padding={3} width="100%" role="group" aria-label="Черновик">
+    <Card className="reload-card" padding={3} width="100%" role="group" aria-label="Черновик">
       <CardRow
-        icon={<Icon icon={DocumentTextIcon} color="secondary" aria-hidden="true" />}
+        icon={<CardIcon icon={DocumentTextIcon} />}
         action={<Button label="Открыть" size="sm" onClick={onOpen} />}>
         <VStack gap={0.5}>
           <Text type="supporting" color="secondary">
@@ -101,7 +110,7 @@ function FileRow({ file }: { file: ReplyFile }) {
   return (
     <VStack gap={1}>
       <CardRow
-        icon={<Icon icon={PresentationChartBarIcon} color="secondary" aria-hidden="true" />}
+        icon={<CardIcon icon={PresentationChartBarIcon} />}
         action={
           <Button
             label="Скачать"
@@ -127,7 +136,7 @@ function FileRow({ file }: { file: ReplyFile }) {
 
 export function FilesCard({ files }: { files: readonly ReplyFile[] }) {
   return (
-    <Card padding={3} width="100%" role="group" aria-label="Файлы">
+    <Card className="reload-card" padding={3} width="100%" role="group" aria-label="Файлы">
       <VStack gap={3}>
         {files.map(file => (
           <FileRow key={file.id} file={file} />
@@ -197,7 +206,7 @@ export function ReviewTable({ review, isDetailed = false }: { review: ReviewRepl
 
 export function ReviewCard({ review, onOpen }: { review: ReviewReply; onOpen: () => void }) {
   return (
-    <Card padding={3} width="100%" role="group" aria-label="Отзыв на работу">
+    <Card className="reload-card" padding={3} width="100%" role="group" aria-label="Отзыв на работу">
       <VStack gap={3}>
         <ReviewTable review={review} />
         <HStack gap={2} wrap="wrap" vAlign="center">

@@ -335,7 +335,7 @@ export function PreviewCard({
                 isInline
                 // One burst per confirmation: a second click while it is in flight sparks nothing.
                 disabled={isReduced || isBusy}
-                sparkColor={[colors.stamp, colors.ballpoint]}
+                sparkColor={[colors.done, colors.rail]}
                 sparkCount={10}
                 sparkRadius={24}
                 duration={450}>

@@ -1,8 +1,9 @@
+/* Controls of the look (selects, inputs, menus, tabs, dialogs): their palette first, then rules. */
 [data-astryx-theme="kafedra"] {
   --reload-control: light-dark(#fff, #191d20);
   --reload-control-border: light-dark(#c6d3d4, #465256);
   --reload-control-hover: light-dark(#eaf2f1, #2a3539);
-  --reload-control-focus: light-dark(#24726a, #89ded0);
+  --reload-control-focus: var(--reload-focus);
   --reload-menu: light-dark(#fcfefe, #1d2326);
   --reload-menu-option: light-dark(#dceee9, #244941);
   --reload-menu-on-option: light-dark(#164f43, #d6fff1);
@@ -10,6 +11,7 @@
   --reload-control-radius: .75rem;
   --reload-menu-radius: 1rem;
 }
+/* palette:end */
 
 [data-astryx-theme="kafedra"] :is(
   .astryx-selector, .astryx-text-input, .astryx-text-area, .astryx-date-time-input
