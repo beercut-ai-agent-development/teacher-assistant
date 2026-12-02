@@ -188,6 +188,12 @@ describe('the chosen course', () => {
 })
 
 describe('the composer\'s text', () => {
+  it('grows with the system text size only as far as any other field (×2), so the placeholder still fits', async () => {
+    chatServer({})
+    await renderRouter('./src/app', { initialUrl: '/' })
+    expect((await screen.findByLabelText('Сообщение')).props.maxFontSizeMultiplier).toBe(2)
+  })
+
   it('stays after a failed send, with the reason; a busy stand is said in its own sentence and not retried', async () => {
     const { requests } = chatServer({ 'POST /api/chat': apiError(503, 'database_busy', BUSY) })
     await renderRouter('./src/app', { initialUrl: '/' })

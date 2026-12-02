@@ -114,7 +114,7 @@ export function ChatComposer({
         <ChatIcon icon={showActions ? 'close' : 'add'} label={showActions ? 'Закрыть действия' : 'Дополнительные действия'}
           onPress={() => setShowActions(value => !value)} />
         <TextInput accessibilityLabel="Сообщение" placeholder="Напишите сообщение" placeholderTextColor={theme.colors.graphite}
-          multiline value={text} onChangeText={onChangeText} maxLength={4000}
+          multiline value={text} onChangeText={onChangeText} maxLength={4000} maxFontSizeMultiplier={2}
           style={[theme.type.body, { flex: 1, color: theme.colors.ink, minHeight: theme.touchTarget, maxHeight: 120, paddingVertical: theme.space.sm }]} />
         <ChatIcon icon="arrow-up" label="Отправить" busyLabel="Помощник отвечает" primary onPress={onSend} busy={busy} disabled={disabled} />
       </View>
