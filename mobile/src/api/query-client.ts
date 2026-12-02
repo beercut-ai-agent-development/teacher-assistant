@@ -43,6 +43,8 @@ function keepFailedReadsWhileReadAgain(queryClient: QueryClient) {
     const { query, action } = event
     if (action.type === 'error' && !isCancelledError(action.error)) failures.set(query, action.error)
     else if (action.type === 'success') failures.delete(query)
+    // A reset (or any state set from outside) that leaves no error: the next read is a first one.
+    else if (action.type === 'setState' && query.state.status !== 'error') failures.delete(query)
     else if (action.type === 'fetch' && query.state.status === 'pending' && failures.has(query)) {
       query.setState({ status: 'error', error: failures.get(query) })
     }
