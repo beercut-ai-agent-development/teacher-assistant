@@ -235,6 +235,26 @@ describe('the composer\'s text', () => {
     await waitFor(() => expect(composerValue()).toBe('План занятия по JOIN'))
   })
 
+  it('typed into a new conversation while its first reply runs, it stays in the conversation that opens', async () => {
+    const reply = held()
+    chatServer({
+      'POST /api/chat': async () => {
+        await reply.promise
+        return { body: REPLY_S1 }
+      },
+      [`GET /api/conversations/${REPLY_S1.conversation_id}/messages`]: { body: { messages: [] } },
+    })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await type('Что у меня сегодня?')
+    await pressSend()
+    await screen.findByText('Составляю ответ…')
+    // While the assistant composes, the teacher types the next question.
+    await type('А завтра?')
+    await act(async () => reply.release())
+    await screen.findByTestId('reply-text')
+    expect(composerValue()).toBe('А завтра?')
+  })
+
   it('is cleared after a reply to it, and kept per conversation', async () => {
     chatServer({
       'POST /api/chat': { body: REPLY_S1 },

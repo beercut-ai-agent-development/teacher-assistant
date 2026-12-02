@@ -84,6 +84,12 @@ function onReply(reply: AgentReply, message: SendMessage) {
     if (message.courseId) chooseCourse(reply.conversation_id, message.courseId)
     if (shownThread() === NEW_CONVERSATION) {
       chooseCourse(NEW_CONVERSATION, null)
+      // What the teacher typed while the first reply ran goes with them into the conversation.
+      const typed = composerText(NEW_CONVERSATION)
+      if (typed && !(message.isFromComposer && typed.trim() === message.text)) {
+        setComposerText(reply.conversation_id, typed)
+        setComposerText(NEW_CONVERSATION, '')
+      }
       showThread(reply.conversation_id)
     }
   }
