@@ -225,8 +225,6 @@ def test_a_busy_error_while_opening_the_connection_answers_503(api, monkeypatch)
     client, _ = api(db_busy_timeout_ms=SHORT_TIMEOUT_MS)
     headers = login(client)
     db_path = client.app.state.settings.db_path
-    holder = connect(db_path)
-    holder.execute("BEGIN IMMEDIATE")
 
     def busy_connect(path, busy_timeout_ms):
         conn = connect(path, busy_timeout_ms)
@@ -238,13 +236,44 @@ def test_a_busy_error_while_opening_the_connection_answers_503(api, monkeypatch)
         raise AssertionError("the write lock was expected to be held")
 
     monkeypatch.setattr("app.api.deps.connect", busy_connect)
+    holder = connect(db_path)
     try:
+        holder.execute("BEGIN IMMEDIATE")
         response = _put_over_http(client, headers)
     finally:
-        holder.rollback()
+        if holder.in_transaction:
+            holder.rollback()
         holder.close()
     assert response.status_code == 503, response.text
     assert response.json()["error"]["code"] == "database_busy"
+
+
+def test_a_busy_error_from_a_route_without_the_request_connection_stays_a_500(api):
+    """Without `get_conn` nothing records what the request changed: the safe 500 it is."""
+    client, _ = api(db_busy_timeout_ms=SHORT_TIMEOUT_MS)
+    db_path = client.app.state.settings.db_path
+
+    def busy_without_get_conn():
+        conn = sqlite3.connect(db_path, timeout=0)
+        try:
+            conn.execute("BEGIN IMMEDIATE")  # a real SQLITE_BUSY, raised by SQLite itself
+        finally:
+            conn.close()
+        raise AssertionError("the write lock was expected to be held")
+
+    # Mounted on this test's app only, ahead of the web client's catch-all mount.
+    client.app.add_api_route("/api/test-busy", busy_without_get_conn, methods=["POST"])
+    client.app.router.routes.insert(0, client.app.router.routes.pop())
+    holder = connect(db_path)
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        response = client.post("/api/test-busy")
+    finally:
+        if holder.in_transaction:
+            holder.rollback()
+        holder.close()
+    assert response.status_code == 500, response.text
+    assert response.json()["error"]["code"] == "internal_error"
 
 
 def _assert_logged_as_unhandled_operational_error(caplog):
@@ -439,10 +468,24 @@ class _BrokenClock:
         raise RuntimeError("clock failed")
 
 
-def test_a_failure_inside_the_upsert_transaction_rolls_everything_back(conn):
+def test_a_failure_inside_upsert_rolls_its_own_transaction_back(conn):
+    """`upsert_document` with no transaction open: `immediate_transaction` is the only layer."""
     before = _materials_state(conn)
     assert before[1] and before[2]  # the document has sections and index rows to lose
+    assert not conn.in_transaction
     # `now()` is called after the deletes of sections and index rows have run.
+    with pytest.raises(RuntimeError, match="clock failed"):
+        MaterialsStore(conn, _BrokenClock()).upsert_document(
+            course_id="db", slug="metodichka", title="Методичка", kind="note", markdown=NEW_MARKDOWN
+        )
+    assert not conn.in_transaction
+    assert _materials_state(conn) == before
+
+
+def test_a_failure_inside_put_document_undoes_the_nested_upsert(conn):
+    """Through `put_document`: the upsert is a savepoint inside the put's own transaction."""
+    before = _materials_state(conn)
+    assert before[1] and before[2]
     with pytest.raises(RuntimeError, match="clock failed"):
         _put(conn, _BrokenClock())
     assert not conn.in_transaction
