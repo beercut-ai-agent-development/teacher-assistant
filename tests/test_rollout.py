@@ -92,17 +92,46 @@ def _stub_path(
     plant_on_stop: Path | None = None,
     ps: str = "cid-old",
     has_previous: bool = True,
+    store: str = "classic",
+    old_in_store: bool = True,
+    pending: str | None = None,
+    build_same: bool = False,
+    fail_call: str | None = None,
+    fail_message: str = "Error response from daemon: refused by the test",
 ) -> dict[str, str]:
-    """A PATH whose ssh runs the payload locally and whose docker only records its calls."""
+    """A PATH whose ssh runs the payload locally and whose docker keeps a table of tags.
+
+    The stand's container cid-old runs sha256:old; a build moves teacher-assistant-app:latest
+    to sha256:new. STORE "classic" keeps every image it has seen; "containerd" keeps only
+    images some tag points to, as Docker's containerd image store does. With OLD_IN_STORE
+    false the container's image is already gone and :latest points elsewhere. PENDING is a
+    :rollback-pending tag left by an earlier run; BUILD_SAME makes a build that leaves :latest
+    where it was; FAIL_CALL is one exact argument string that fails with FAIL_MESSAGE.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log, ups = tmp_path / "docker.log", tmp_path / "ups"
-    tagged, latest = tmp_path / "tagged", tmp_path / "latest-is-previous"
+    tags, known = tmp_path / "tags", tmp_path / "known"
+    tags.mkdir()
+    (tags / "teacher-assistant-app:latest").write_text(
+        "sha256:old\n" if old_in_store else "sha256:stray\n"
+    )
+    if has_previous:
+        (tags / "teacher-assistant-app:previous").write_text("sha256:older\n")
+    known.write_text(("sha256:old\n" if old_in_store else "sha256:stray\n") + "sha256:older\n")
+    if pending:
+        (tags / "teacher-assistant-app:rollback-pending").write_text(pending + "\n")
+        with known.open("a") as f:
+            f.write(pending + "\n")
+    fail = tmp_path / "fail-call"
+    if fail_call:
+        fail.write_text(fail_call)
+        (tmp_path / "fail-message").write_text(fail_message + "\n")
+    new_id = "sha256:old" if build_same else "sha256:new"
     ups.write_text(" ".join(str(code) for code in up_results))
     (tmp_path / "ps").write_text(ps)
     _tool(bin_dir, "ssh", SSH_STUB)
     _tool(bin_dir, "chown", f'echo "chown $*" >> "{log}"\n')
-    previous = "echo sha256:older" if has_previous else "exit 1"
     plant = (
         f'rm -f "{srv}/data/app.db"; ln -s "{plant_on_stop}" "{srv}/data/app.db"'
         if plant_on_stop
@@ -112,27 +141,67 @@ def _stub_path(
         bin_dir,
         "docker",
         f"""echo "$*" >> "{log}"
+if [ -f "{fail}" ] && [ "$*" = "$(cat "{fail}")" ]; then
+  cat "{tmp_path / "fail-message"}" >&2; exit 1
+fi
+T="{tags}" K="{known}"
+exists() {{
+  if [ {store} = classic ]; then grep -qx "$1" "$K"; return; fi
+  for f in "$T"/*; do [ -f "$f" ] && [ "$(cat "$f")" = "$1" ] && return 0; done
+  return 1
+}}
+resolve() {{
+  case $1 in
+    sha256:*) exists "$1" && echo "$1" && return 0 ;;
+    *) [ -f "$T/$1" ] && cat "$T/$1" && return 0 ;;
+  esac
+  echo "Error response from daemon: No such image: $1" >&2
+  return 1
+}}
 case "$*" in
   *" ps -a -q app") cat "{tmp_path / "ps"}" ;;
   "inspect --format {{{{.Image}}}} cid-old") echo sha256:old ;;
-  "image inspect --format {{{{.Id}}}} teacher-assistant-app:previous")
-    if [ -e "{tagged}" ]; then cat "{tagged}"; else {previous}; fi ;;
-  "image inspect --format {{{{.Id}}}} teacher-assistant-app:latest")
-    if [ -e "{latest}" ]; then cat "{tagged}"; else echo sha256:new; fi ;;
-  "image tag teacher-assistant-app:previous teacher-assistant-app:latest") touch "{latest}" ;;
-  "image tag "*" teacher-assistant-app:previous") echo "$3" > "{tagged}" ;;
-  *" build app") exit {build_result} ;;
+  "image inspect "*) for ref; do :; done; resolve "$ref" ;;
+  "image tag "*) id=$(resolve "$3") || exit 1; echo "$id" > "$T/$4" ;;
+  "image rm "* | "rmi "*)
+    for ref; do :; done
+    case $ref in
+      sha256:*)
+        resolve "$ref" >/dev/null || exit 1
+        for f in "$T"/*; do [ -f "$f" ] && [ "$(cat "$f")" = "$ref" ] && rm -f "$f"; done
+        grep -vx "$ref" "$K" > "$K.new"; mv "$K.new" "$K" ;;
+      *)
+        [ -f "$T/$ref" ] || {{ echo "No such image: $ref" >&2; exit 1; }}
+        rm -f "$T/$ref" ;;
+    esac ;;
+  *" build app")
+    [ {build_result} = 0 ] || exit {build_result}
+    echo {new_id} > "$T/teacher-assistant-app:latest"; echo {new_id} >> "$K" ;;
   "run --rm "*)
     if [ {copy_result} != 0 ]; then echo "docker: Error response from daemon: boom" >&2; exit 1; fi
+    for a; do case $a in sha256:*) img=$a ;; esac; done
+    resolve "$img" >/dev/null || exit 125
     for out; do :; done
     out="{srv}/data${{out#/app/data}}"; mkdir "$out"; echo backup > "$out/app.db" ;;
   *" stop app") {plant}; exit {stop_result} ;;
   *" up "*)
-    read -r first rest < "{ups}"; echo "$rest" > "{ups}"; exit "$first" ;;
+    read -r first rest < "{ups}"; echo "$rest" > "{ups}"
+    [ "$first" = 0 ] || exit "$first"
+    resolve teacher-assistant-app:latest > "{tmp_path / "serving"}" || exit 1 ;;
 esac
 """,
     )
     return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+def _tag(tmp_path: Path, name: str) -> str | None:
+    path = tmp_path / "tags" / f"teacher-assistant-app:{name}"
+    return path.read_text().strip() if path.exists() else None
+
+
+def _serving(tmp_path: Path) -> str | None:
+    path = tmp_path / "serving"
+    return path.read_text().strip() if path.exists() else None
 
 
 def _docker_calls(tmp_path: Path) -> list[str]:
@@ -164,29 +233,33 @@ def _first(calls: list[str], test) -> int:
     return next(i for i, call in enumerate(calls) if test(call))
 
 
-def test_unhealthy_release_restores_the_previous_image_and_database(tmp_path, live):
-    r = _release(tmp_path, live, up_results=[1, 0])
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+def test_unhealthy_release_restores_the_previous_image_and_database(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[1, 0], store=store)
     assert r.returncode == 1
     assert "ROLLED BACK" in r.stderr and "restored from" in r.stderr
     calls = _docker_calls(tmp_path)
     tags = [c for c in calls if c.startswith("image tag")]
     assert tags == [
-        "image tag sha256:old teacher-assistant-app:previous",
+        "image tag sha256:old teacher-assistant-app:rollback-pending",
+        "image tag teacher-assistant-app:rollback-pending teacher-assistant-app:previous",
         "image tag teacher-assistant-app:previous teacher-assistant-app:latest",
     ]
     ups = [c for c in calls if " up " in c]
     assert len(ups) == 2
     assert all("--wait" in c and "--no-build" in c and "-p teacher-assistant" in c for c in ups)
     order = [
-        _first(calls, lambda c: c.endswith(" build app")),
         _first(calls, lambda c: c == tags[0]),
+        _first(calls, lambda c: c.endswith(" build app")),
+        _first(calls, lambda c: c == tags[1]),
+        _first(calls, lambda c: c == "image rm teacher-assistant-app:rollback-pending"),
         _first(calls, lambda c: c.startswith("run --rm --network none")),
         _first(calls, lambda c: " up " in c),
         _first(calls, lambda c: c.endswith(" stop app")),
-        _first(calls, lambda c: c == tags[1]),
+        _first(calls, lambda c: c == tags[2]),
     ]
     assert order == sorted(order)
-    copy = calls[order[2]]
+    copy = calls[order[4]]
     assert "sha256:old" in copy and f"-v {live}/data:/app/data" in copy
     for flag in (
         "--network none",
@@ -199,7 +272,10 @@ def test_unhealthy_release_restores_the_previous_image_and_database(tmp_path, li
     assert (live / "data" / "app.db").read_text() == "backup\n"
     assert not (live / "data" / "app.db-wal").exists()
     # The failed new image is removed by its id, the superseded :previous is kept.
-    assert [c for c in calls if c.startswith("rmi")] == ["rmi sha256:new"]
+    # On the containerd store the failed image left with its last tag: nothing to remove.
+    expected = ["rmi sha256:new"] if store == "classic" else []
+    assert [c for c in calls if c.startswith("rmi")] == expected
+    assert _tag(tmp_path, "previous") == _tag(tmp_path, "latest") == "sha256:old"
 
 
 def test_failed_build_leaves_the_stand_alone(tmp_path, live):
@@ -207,13 +283,19 @@ def test_failed_build_leaves_the_stand_alone(tmp_path, live):
     assert r.returncode == 1
     assert "the stand is unchanged" in r.stderr
     calls = _docker_calls(tmp_path)
-    assert not [c for c in calls if " up " in c or c.startswith(("run", "rmi", "image tag"))]
+    assert not [c for c in calls if " up " in c or c.startswith(("run", "rmi", "image rm"))]
+    # Only the holding tag, before the build; :previous is not touched.
+    assert [c for c in calls if c.startswith("image tag")] == [
+        "image tag sha256:old teacher-assistant-app:rollback-pending"
+    ]
+    assert _tag(tmp_path, "previous") == "sha256:older"
 
 
-def test_healthy_release_keeps_three_copies_and_removes_the_superseded_image(tmp_path, live):
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+def test_healthy_release_keeps_three_copies_and_removes_the_superseded_image(tmp_path, live, store):
     for stamp in ("20261101T000000Z", "20261102T000000Z", "20261103T000000Z"):
         (live / "data" / "backup" / stamp).mkdir(parents=True)
-    r = _release(tmp_path, live, up_results=[0])
+    r = _release(tmp_path, live, up_results=[0], store=store)
     assert r.returncode == 0, r.stderr
     calls = _docker_calls(tmp_path)
     assert "image tag teacher-assistant-app:previous teacher-assistant-app:latest" not in calls
@@ -221,7 +303,10 @@ def test_healthy_release_keeps_three_copies_and_removes_the_superseded_image(tmp
     assert len(copies) == 3 and "20261101T000000Z" not in copies
     assert (live / "data" / "backup" / copies[-1] / "app.db").read_text() == "backup\n"
     assert stat.S_IMODE((live / "data" / "backup").stat().st_mode) == 0o700
-    assert [c for c in calls if c.startswith("rmi")] == ["rmi sha256:older"]
+    # On the containerd store the superseded image left when :previous moved off it.
+    expected = ["rmi sha256:older"] if store == "classic" else []
+    assert [c for c in calls if c.startswith("rmi")] == expected
+    assert _tag(tmp_path, "previous") == "sha256:old"
     assert any(
         c.startswith("compose -p teacher-assistant") and c.endswith(" build app") for c in calls
     )
@@ -981,3 +1066,184 @@ def test_backup_closes_only_the_directory_the_kernel_is_in(tmp_path, live):
     assert stat.S_IMODE(decoy.stat().st_mode) == 0o755
     assert "+ chmod" not in r.stdout
     assert not _docker_calls(tmp_path)
+
+
+# ---- The image store: Docker's containerd store deletes an image that lost its last tag ----
+
+STORES = ["classic", "containerd"]
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_healthy_rollout_keeps_the_stands_image_as_previous(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[0], store=store)
+    assert r.returncode == 0, r.stderr
+    assert "No such image" not in r.stdout + r.stderr
+    assert _tag(tmp_path, "previous") == "sha256:old"
+    assert _tag(tmp_path, "latest") == _serving(tmp_path) == "sha256:new"
+    assert _tag(tmp_path, "rollback-pending") is None
+    calls = _docker_calls(tmp_path)
+    hold = _first(
+        calls, lambda c: c == "image tag sha256:old teacher-assistant-app:rollback-pending"
+    )
+    assert hold < _first(calls, lambda c: c.endswith(" build app"))
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_an_unhealthy_rollout_goes_back_to_the_stands_image(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[1, 0], store=store)
+    assert r.returncode == 1
+    assert "No such image" not in r.stdout + r.stderr
+    assert r.stderr.splitlines()[-1].startswith("ROLLED BACK"), r.stderr
+    assert _tag(tmp_path, "latest") == _tag(tmp_path, "previous") == "sha256:old"
+    assert _serving(tmp_path) == "sha256:old"
+    assert (live / "data" / "app.db").read_text() == "backup\n"
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_failed_build_leaves_the_former_previous_in_place(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[0], build_result=1, store=store)
+    assert r.returncode == 1 and "the stand is unchanged" in r.stderr
+    assert _tag(tmp_path, "previous") == "sha256:older"
+    assert _tag(tmp_path, "latest") == "sha256:old"
+    assert _serving(tmp_path) is None
+
+
+def _release_merged(tmp_path: Path, srv: Path, **stub):
+    """The release with stderr merged into stdout, to see what is said before what."""
+    env = _stub_path(tmp_path, srv, **stub)
+    return _bash(AS_ME + 'remote release "$1" proxy-net 2>&1', str(srv), env=env)
+
+
+MISSING = "no longer in the image store"
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_stand_image_gone_from_the_store_is_said_and_the_rollout_goes_on(tmp_path, live, store):
+    r = _release_merged(tmp_path, live, up_results=[0], store=store, old_in_store=False)
+    assert r.returncode == 0, r.stdout
+    out = r.stdout
+    assert out.count(MISSING) == 1 and "no previous image to go back to" in out
+    assert out.index(MISSING) < out.index(" build app")
+    calls = _docker_calls(tmp_path)
+    copy = calls[_first(calls, lambda c: c.startswith("run --rm"))]
+    assert "sha256:new" in copy and "sha256:old" not in copy
+    assert not [c for c in calls if c.startswith("image tag")]
+    assert _tag(tmp_path, "previous") == "sha256:older"
+    assert _serving(tmp_path) == "sha256:new"
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_without_the_stand_image_an_unhealthy_rollout_is_a_truthful_failure(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[1, 0], store=store, old_in_store=False)
+    assert r.returncode == 1
+    last = r.stderr.splitlines()[-1]
+    assert last.startswith("ROLLBACK FAILED:") and "no previous image" in last, r.stderr
+    assert "restored from" in last
+    assert (live / "data" / "app.db").read_text() == "backup\n"
+    calls = _docker_calls(tmp_path)
+    assert len([c for c in calls if " up " in c]) == 1, "no previous image is started"
+    assert len([c for c in calls if c.endswith(" stop app")]) == 1
+    assert not [c for c in calls if c.startswith(("image tag", "rmi"))]
+
+
+# ---- Review round 2: paths the first round tested only in scratch ----
+
+HOLD = "image tag sha256:old teacher-assistant-app:rollback-pending"
+PROMOTE = "image tag teacher-assistant-app:rollback-pending teacher-assistant-app:previous"
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_docker_that_does_not_answer_is_not_a_lost_image(tmp_path, live, store):
+    # m3: only "No such image" means the image left the store.
+    r = _release(
+        tmp_path,
+        live,
+        up_results=[0],
+        store=store,
+        fail_call="image inspect --format {{.Id}} sha256:old",
+        fail_message="Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+    )
+    assert r.returncode == 1
+    assert "Cannot connect to the Docker daemon" in r.stderr
+    assert r.stderr.splitlines()[-1] == (
+        "could not ask Docker about the stand's image: nothing was changed"
+    )
+    assert MISSING not in r.stderr
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if c.endswith(" build app") or c.startswith("image tag")]
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_holding_tag_that_cannot_be_set_changes_nothing(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[0], store=store, fail_call=HOLD)
+    assert r.returncode == 1
+    assert r.stderr.splitlines()[-1] == (
+        "could not hold the stand's image with a tag: nothing was changed"
+    )
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if c.endswith(" build app") or " up " in c]
+    assert _tag(tmp_path, "latest") == "sha256:old"
+    assert _tag(tmp_path, "previous") == "sha256:older"
+    assert _tag(tmp_path, "rollback-pending") is None
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_failed_promotion_swaps_nothing(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[0], store=store, fail_call=PROMOTE)
+    assert r.returncode == 1
+    assert r.stderr.splitlines()[-1] == (
+        "could not tag the stand's image :previous: nothing was swapped"
+    )
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if " up " in c or c.endswith(" stop app")]
+    assert not [c for c in calls if c.startswith(("run --rm", "rmi"))]
+    assert _tag(tmp_path, "previous") == "sha256:older"
+    assert _tag(tmp_path, "rollback-pending") == "sha256:old", "the stand's image stays held"
+    assert (live / "data" / "app.db").read_text() == "migrated by the new image"
+
+
+@pytest.mark.parametrize("store", STORES)
+@pytest.mark.parametrize("left", ["sha256:old", "sha256:stale"])
+def test_a_leftover_holding_tag_is_taken_over(tmp_path, live, store, left):
+    r = _release(tmp_path, live, up_results=[0], store=store, pending=left)
+    assert r.returncode == 0, r.stderr
+    assert _tag(tmp_path, "previous") == "sha256:old"
+    assert _tag(tmp_path, "rollback-pending") is None
+    assert _serving(tmp_path) == "sha256:new"
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_without_the_stand_image_a_stop_failure_is_said_truthfully(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[1], store=store, old_in_store=False, stop_result=1)
+    assert r.returncode == 1
+    last = r.stderr.splitlines()[-1]
+    assert last.startswith("ROLLBACK FAILED:") and "no previous image" in last
+    assert "the database was not restored: the new container could not be stopped" in last
+    assert (live / "data" / "app.db").read_text() == "migrated by the new image"
+    assert len([c for c in _docker_calls(tmp_path) if " up " in c]) == 1
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_without_the_stand_image_or_a_database_the_note_is_true(tmp_path, store):
+    srv = _stand(tmp_path, database=False)
+    r = _release(tmp_path, srv, up_results=[1], store=store, old_in_store=False)
+    assert r.returncode == 1
+    assert "no database file yet: nothing to copy" in r.stdout
+    last = r.stderr.splitlines()[-1]
+    assert last.startswith("ROLLBACK FAILED:") and "no previous image" in last
+    assert "the database was not touched (there was no copy)" in last
+    calls = _docker_calls(tmp_path)
+    assert not [c for c in calls if c.startswith("run --rm")]
+    assert not (srv / "data" / "app.db").exists()
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_a_build_that_gives_the_running_image_keeps_it(tmp_path, live, store):
+    r = _release(tmp_path, live, up_results=[0], store=store, build_same=True)
+    assert r.returncode == 0, r.stderr
+    assert _tag(tmp_path, "latest") == _tag(tmp_path, "previous") == "sha256:old"
+    assert _serving(tmp_path) == "sha256:old"
+    assert _tag(tmp_path, "rollback-pending") is None
+    rmis = [c for c in _docker_calls(tmp_path) if c.startswith("rmi")]
+    assert "rmi sha256:old" not in rmis
+    assert rmis == (["rmi sha256:older"] if store == "classic" else [])
