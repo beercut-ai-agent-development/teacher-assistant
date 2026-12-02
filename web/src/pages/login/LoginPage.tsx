@@ -122,7 +122,7 @@ export function LoginPage() {
           <Heading level={1} type="display-2">
             {reduceMotion ? PRODUCT_NAME : <BlurText as="span" text={PRODUCT_NAME} trigger="load" delay={90} />}
           </Heading>
-          <Text type="large">
+          <Text type="large" className="reload-login-intro">
             Готовит планы занятий, задания, объявления и слайды по материалам ваших курсов и публикует их только
             после вашего подтверждения.
           </Text>

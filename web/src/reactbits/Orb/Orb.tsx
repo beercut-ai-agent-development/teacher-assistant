@@ -1,5 +1,6 @@
 // React Bits «Orb» (TS-CSS), from https://reactbits.dev/r/Orb-TS-CSS.json; see ../LICENSE.md.
-// Added for this project: the global class names carry an «rb-» prefix so they cannot collide.
+// Added for this project: the global class names carry an «rb-» prefix so they cannot collide, and
+// `onFail` reports a WebGL that will not draw after all (no context, a program that does not link).
 import { useEffect, useRef, type CSSProperties } from 'react';
 import './Orb.css';
 
@@ -27,6 +28,7 @@ export interface OrbProps {
   dpr?: number;
   className?: string;
   style?: CSSProperties;
+  onFail?: () => void;
 }
 
 type Settings = {
@@ -270,7 +272,8 @@ const Orb = ({
   paused = false,
   dpr,
   className = '',
-  style
+  style,
+  onFail
 }: OrbProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -301,6 +304,8 @@ const Orb = ({
   };
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const onFailRef = useRef(onFail);
+  onFailRef.current = onFail;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -312,10 +317,18 @@ const Orb = ({
       depth: false,
       stencil: false
     });
-    if (!container || !canvas || !gl) return undefined;
+    if (!container || !canvas) return undefined;
+    if (!gl) {
+      onFailRef.current?.();
+      return undefined;
+    }
 
     const program = link(gl);
-    if (!program) return undefined;
+    if (!program) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      onFailRef.current?.();
+      return undefined;
+    }
     const u = program.uniforms;
 
     const buffer = gl.createBuffer();

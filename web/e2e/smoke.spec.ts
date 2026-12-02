@@ -196,12 +196,26 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.goto('/login')
     const signIn = page.getByRole('button', { name: 'Войти', exact: true })
     await expect(signIn).toBeVisible()
+    // The card rises into place on entry; read the box where it settles, not mid-rise.
+    await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)))
     const box = await signIn.boundingBox()
     expect(box).not.toBeNull()
     expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
   })
 }
+
+test('на маленьком экране 360×740 до «Войти» можно дойти, ничего не обрезано', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.goto('/login')
+  const signIn = page.getByRole('button', { name: 'Войти', exact: true })
+  await expect(signIn).toBeVisible()
+  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)))
+  await signIn.scrollIntoViewIfNeeded()
+  await expect(signIn).toBeInViewport()
+  expect(await signIn.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+})
 
 test('новый чат использует выбранный курс и оживляет сферу только во время запроса', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })

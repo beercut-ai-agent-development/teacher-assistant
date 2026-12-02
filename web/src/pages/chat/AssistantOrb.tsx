@@ -4,7 +4,7 @@
 // where it cannot or should not run — reduced motion, no WebGL, a lost context, or another orb
 // already drawing on the page — the static CSS disc stands in. The orb is decoration: it is
 // hidden from assistive technology, and it never waits on anything nor holds up the reply.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useThemeMode } from '../../app/theme-mode'
 import { palette } from '../../motion/palette'
 import { usePrefersReducedMotion } from '../../motion/useMediaPreference'
@@ -32,17 +32,19 @@ export function AssistantOrb({ role, className }: { role: OrbRole; className?: s
   const colors = palette[appearance]
   const frame = useRef<HTMLSpanElement>(null)
 
+  const giveUp = useCallback(() => setIsLost(true), [])
+
   // A lost context (the GPU reset, too many contexts) leaves the disc; nothing tries to restore it.
   useEffect(() => {
     const element = frame.current
     if (!element || !isLive) return
     const onLost = (event: Event) => {
       event.preventDefault()
-      setIsLost(true)
+      giveUp()
     }
     element.addEventListener('webglcontextlost', onLost, true)
     return () => element.removeEventListener('webglcontextlost', onLost, true)
-  }, [isLive])
+  }, [isLive, giveUp])
 
   const tuning = TUNING[role]
   return (
@@ -66,6 +68,9 @@ export function AssistantOrb({ role, className }: { role: OrbRole; className?: s
           rotateOnHover
           clickPulse={false}
           intro={role === 'hero'}
+          // WebGL that fails after the probe said yes (no context, a program that does not link)
+          // puts the disc back rather than leave a blank hole where the orb should be.
+          onFail={giveUp}
         />
       )}
     </span>
@@ -80,14 +85,17 @@ const settled = new Set<string>()
  * thinking lives on in the mark for a moment and then comes to rest as the disc.
  */
 export function AssistantMark({ settleKey = null }: { settleKey?: string | null }) {
-  const [isSettling, setIsSettling] = useState(() => settleKey !== null && !settled.has(settleKey))
+  // Whether the mark is alive follows the key alone: a key that goes away (the reply is no longer
+  // the fresh one) brings it to rest at once and hands back the page's one canvas.
+  const [, rest] = useReducer((count: number) => count + 1, 0)
+  const isSettling = settleKey !== null && !settled.has(settleKey)
   useEffect(() => {
-    if (!isSettling || settleKey === null) return
+    if (settleKey === null || settled.has(settleKey)) return
     const timer = window.setTimeout(() => {
       settled.add(settleKey)
-      setIsSettling(false)
+      rest()
     }, SETTLE_MS)
     return () => window.clearTimeout(timer)
-  }, [isSettling, settleKey])
+  }, [settleKey])
   return isSettling ? <AssistantOrb role="settling" className="reload-mark" /> : <span className="reload-orb reload-mark" aria-hidden="true" />
 }

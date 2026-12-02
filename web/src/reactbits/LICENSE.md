@@ -18,7 +18,7 @@ Vendored here, each in its own folder with its CSS:
 | `ShinyText` | «Составляю ответ…» while a reply is in flight |
 | `SpotlightCard` | the landing's three action cards and the two demo roles on sign-in |
 
-Global class names of `Orb` and `SpotlightCard` carry an `rb-` prefix (a local change).
+Global class names of `Orb` and `SpotlightCard` carry an `rb-` prefix (a local change). `Orb` also takes `onFail`, called when WebGL will not draw after all (a local change).
 
 The licence of React Bits, copied from the repository:
 

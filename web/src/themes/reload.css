@@ -46,6 +46,8 @@
   --reload-orb-teal: light-dark(#2ec4a6, #3ad8b8);
   --reload-orb-blue: light-dark(#3d8be0, #4f9ef0);
   --reload-orb-mint: light-dark(#c3fff4, #b8fff0);
+  /* The ground under the live orb: on white it needs the deep night it has on dark to glow against */
+  --reload-orb-ground: light-dark(#0e3b4f, #0e3b4f00);
 }
 /* palette:end */
 
@@ -219,6 +221,14 @@
   box-shadow: 0 1px 2px var(--reload-shadow);
 }
 
+/* The spotlight frame clips its content (the light must not spill), so the inner card's own focus
+   outline is cut off. The frame carries the keyboard ring instead, a step outside its edge so it
+   still reads on a selected role, whose border is already the focus colour. */
+.rb-spotlight-card:has(:focus-visible) {
+  outline: 2px solid var(--reload-focus);
+  outline-offset: 2px;
+}
+
 .reload-action {
   height: 100%;
   background: transparent;
@@ -390,6 +400,16 @@
   margin: calc(var(--reload-orb-size, var(--spacing-8)) * -.3);
 }
 
+/* The live orb draws light on a transparent canvas: on dark paper it glows, on white it would be a
+   pale ring. A deep disc under it, in the light theme only, gives it the same night to glow in. */
+.reload-orb[data-live]::before {
+  content: "";
+  position: absolute;
+  inset: 10%;
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, var(--reload-orb-ground) 84%, transparent);
+}
+
 .reload-orb:not([data-live]) {
   background:
     radial-gradient(circle at 34% 28%, var(--reload-orb-mint), transparent 28%),
@@ -439,11 +459,53 @@
   height: calc(var(--spacing-12) + var(--spacing-6));
 }
 
+/* No backdrop blur: the card sits over the live aurora, so a blur would be recomputed every frame.
+   The glass is opaque enough on its own. */
 .reload-login-card {
   background: var(--reload-glass);
   border: 1px solid var(--reload-edge);
   border-radius: 1.25rem;
-  backdrop-filter: blur(.8rem);
+}
+
+/* A phone: «Войти» has to be on the first screen with room to spare (Linux fonts run taller than
+   macOS ones). The height comes from what a teacher does not need to sign in: the mark, the size
+   of the title and of the intro, the gaps and the card's padding. Controls keep their 44 px. */
+@media (max-width: 40rem) {
+  .reload-login.reload-login {
+    padding: var(--spacing-4) var(--spacing-3);
+  }
+  .reload-login > .astryx-stack.astryx-stack {
+    gap: var(--spacing-4);
+  }
+  .reload-login-heading.reload-login-heading {
+    gap: var(--spacing-2);
+  }
+  .reload-login-icon {
+    width: var(--spacing-11);
+    height: var(--spacing-11);
+  }
+  .reload-login-heading h1.astryx-heading {
+    font-size: 1.75rem;
+    line-height: 1.15;
+  }
+  .reload-login-intro.reload-login-intro {
+    font-size: var(--text-supporting-size);
+    line-height: 1.4;
+  }
+  .reload-login-card.reload-login-card {
+    padding: var(--spacing-4);
+  }
+  .reload-login-card > .astryx-stack.astryx-stack {
+    gap: var(--spacing-4);
+  }
+}
+
+/* A short screen (a small Android phone, a landscape tablet): the intro goes; the title says
+   what this is. */
+@media (max-height: 47.5rem) {
+  .reload-login-intro.reload-login-intro {
+    display: none;
+  }
 }
 
 .rb-spotlight-card.reload-role-light {
