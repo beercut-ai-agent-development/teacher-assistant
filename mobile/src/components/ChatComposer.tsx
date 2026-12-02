@@ -1,12 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { router } from 'expo-router'
-import { useState, type ComponentProps } from 'react'
-import { ActivityIndicator, Pressable, TextInput, View } from 'react-native'
+import { useEffect, useState, type ComponentProps } from 'react'
+import { AccessibilityInfo, ActivityIndicator, Pressable, TextInput, View } from 'react-native'
 
 import type { CourseInfo } from '@/api/types'
 import { TEMPLATE_LABELS, type PresentationTemplate } from '@/lib/replyParts'
 import { useTheme } from '@/theme'
 import { AppText, Button, Chip } from '@/ui'
+
+const WORK_UNAVAILABLE = 'Работа недоступна'
 
 export function ChatIcon({
   icon, label, onPress, primary = false, disabled = false, busy = false, busyLabel,
@@ -64,6 +66,12 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const theme = useTheme()
   const [showActions, setShowActions] = useState(false)
+  const isWorkUnavailable = !!attachment?.isUnavailable && !attachment.name
+  // The line appears after a read fails, not after the teacher's own action, so VoiceOver is told:
+  // iOS has no live regions, and the alert role is read only once the line has the focus.
+  useEffect(() => {
+    if (isWorkUnavailable) AccessibilityInfo.announceForAccessibility(WORK_UNAVAILABLE)
+  }, [isWorkUnavailable])
   const course = courses.find(item => item.id === courseId) ?? null
   const choices = [course ? `Курс: ${course.title}` : null, template !== 'sage' ? `Шаблон слайдов: ${TEMPLATE_LABELS[template]}` : null].filter(Boolean)
   return (
@@ -74,7 +82,11 @@ export function ChatComposer({
           <Ionicons name="attach-outline" size={18} color={theme.colors.graphite} accessibilityElementsHidden />
           <View style={{ flex: 1, marginLeft: theme.space.xs }}>
             <AppText variant="caption">{attachment.name ? `Прикреплена работа «${attachment.name}»` : 'Прикреплена работа'}</AppText>
-            {attachment.isUnavailable && !attachment.name ? <AppText variant="caption" tone="redPen">Работа недоступна</AppText> : null}
+            {isWorkUnavailable ? (
+              <AppText variant="caption" tone="redPen" accessibilityRole="alert" accessibilityLiveRegion="polite">
+                {WORK_UNAVAILABLE}
+              </AppText>
+            ) : null}
           </View>
           <ChatIcon icon="close" label="Убрать работу" onPress={onRemoveAttachment} />
         </View>

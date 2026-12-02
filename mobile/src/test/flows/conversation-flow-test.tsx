@@ -5,6 +5,7 @@
 import { focusManager, QueryClient } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 import * as Reanimated from 'react-native-reanimated'
 
 import { chatKeys, refreshAfterTurn } from '@/api/queries'
@@ -224,6 +225,24 @@ describe('the attached work', () => {
     expect(await screen.findByText('Работа недоступна')).toBeOnTheScreen()
     expect(screen.getByText('Прикреплена работа')).toBeOnTheScreen()
     expect(screen.queryByText(new RegExp(WORK.id))).toBeNull()
+  })
+
+  it('a work that cannot be read is told to VoiceOver when the line appears, not only shown', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+    const work = held()
+    chatServer({
+      [`GET /api/submissions/${WORK.id}`]: async () => {
+        await work.promise
+        return apiError(404, 'submission_not_found', 'Работа не найдена.')
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: `/?submissionId=${WORK.id}` })
+    expect(await screen.findByText('Прикреплена работа')).toBeOnTheScreen()
+    // While the work is read nothing is said about it.
+    expect(announce).not.toHaveBeenCalledWith('Работа недоступна')
+    await act(async () => work.release())
+    expect(await screen.findByRole('alert', { name: 'Работа недоступна' })).toBeOnTheScreen()
+    expect(announce.mock.calls.filter(([message]) => message === 'Работа недоступна')).toHaveLength(1)
   })
 })
 
