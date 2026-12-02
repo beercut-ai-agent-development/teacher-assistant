@@ -2,10 +2,13 @@
 # Roll the stand out: build the web client here, copy the release to the server,
 # build the image there and swap the container, keeping the previous one on failure.
 #
-#   deploy/rollout.sh [--dry-run] [--public-url https://...] HOST [DIR]
+#   deploy/rollout.sh [--dry-run] [--allow-dirty] [--public-url https://...] HOST [DIR]
 #
 # HOST is an ssh destination (user@host); DIR defaults to /opt/teacher-assistant.
-# Every command is printed before it runs; the server's .env is never copied or printed.
+# Uncommitted changes under app/, web/ or deploy/ are refused unless --allow-dirty is given.
+# Every command that changes something is printed before it runs; read-only queries (git,
+# docker inspect and ps, file tests on the server) are not. The script never reads, copies
+# or prints the server's .env.
 # Local side: macOS or Linux (bash 3.2+, npm, rsync, ssh). Server side: Linux, bash, flock, Docker.
 set -euo pipefail
 
@@ -18,7 +21,7 @@ APP_UID=10001
 APP_GID=10001
 
 usage() {
-    sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-2}"
 }
 
@@ -53,23 +56,34 @@ ssh_to() {
 # write: every path is quoted, built from DIR and fixed or validated names, and links planted
 # there are never followed.
 
-# The proxy network must exist; DIR must be ours (absent, empty or marked), so a wrong DIR
-# is never synced into with --delete; ./data must belong to the image's user.
-prepare_server() {
-    local dir=$1 network=$2
+# Read-only, run before anything is built: DIR must be ours (absent, empty or holding the
+# marker as a regular file), so a wrong DIR is never synced into with --delete.
+check_target() {
+    local dir=$1
     local marker="$dir/.teacher-assistant"
-    run docker network inspect --format '{{.Name}}' "$network"
     if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
         printf 'refusing %s: not a directory; nothing was changed\n' "$dir" >&2
         return 1
     fi
-    if [ ! -e "$marker" ]; then
-        if [ -d "$dir" ] && [ -n "$(ls -A -- "$dir")" ]; then
-            printf 'refusing %s: not empty and without the marker %s; nothing was changed\n' \
-                "$dir" "$marker" >&2
-            return 1
-        fi
-        # The directory and its marker first, before anything else is made in it.
+    if [ -d "$dir" ] && { [ -L "$marker" ] || [ ! -f "$marker" ]; } &&
+        [ -n "$(ls -A -- "$dir")" ]; then
+        printf 'refusing %s: not empty and without the marker file %s; nothing was changed\n' \
+            "$dir" "$marker" >&2
+        printf 'if this directory is the stand, mark it once and run the rollout again:\n' >&2
+        printf '    ssh %s touch %s\n' "${HOST:-HOST}" "$marker" >&2
+        return 1
+    fi
+}
+
+# The proxy network must exist; DIR must be ours (check_target); ./data must belong to the
+# image's user.
+prepare_server() {
+    local dir=$1 network=$2
+    local marker="$dir/.teacher-assistant"
+    run docker network inspect --format '{{.Name}}' "$network"
+    check_target "$dir" || return 1
+    if [ -L "$marker" ] || [ ! -f "$marker" ]; then
+        # Absent or empty: the directory and its marker first, before anything else in it.
         run mkdir -p -- "$dir"
         run touch -- "$marker"
     fi
@@ -126,6 +140,10 @@ create_settings() {
 backup_database() {
     local dir=$1 stamp=$2 image=$3
     local db="$dir/data/app.db" backups="$dir/data/backup"
+    if [ -L "$dir/data" ]; then
+        printf 'refusing: %s is a symbolic link; nothing was swapped\n' "$dir/data" >&2
+        return 1
+    fi
     if [ ! -e "$db" ] && [ ! -L "$db" ]; then
         printf 'no database file yet: nothing to copy\n'
         return 0
@@ -138,8 +156,19 @@ backup_database() {
         printf 'refusing: %s is not a directory; nothing was swapped\n' "$backups" >&2
         return 1
     fi
-    run install -d -m 700 -o "$APP_UID" -g "$APP_GID" "$backups"
-    if ! run docker run --rm --network none --user "$APP_UID:$APP_GID" \
+    # mkdir fails on a link planted since the check above; chown -h never follows one.
+    if [ ! -d "$backups" ]; then
+        run mkdir -m 700 -- "$backups" || return 1
+        run chown -h -- "$APP_UID:$APP_GID" "$backups" || return 1
+    fi
+    # An existing one is closed from inside: `.` is the directory entered, never a link.
+    if ! (cd -P -- "$dir" && top=$PWD && cd -P -- data/backup && [ "$PWD" = "$top/data/backup" ] &&
+        run chmod -- 700 .); then
+        printf 'refusing: %s is not a real directory; nothing was swapped\n' "$backups" >&2
+        return 1
+    fi
+    if ! run docker run --rm --network none --user "$APP_UID:$APP_GID" --memory 256m \
+        --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges \
         -v "$dir/data:/app/data" "$image" python -c 'import os, sqlite3, sys; src, out = sys.argv[1:3]; os.makedirs(out); copy = sqlite3.connect(os.path.join(out, "app.db")); sqlite3.connect(src).backup(copy); copy.close()' \
         /app/data/app.db "/app/data/backup/$stamp"; then
         printf 'database copy failed (Docker said why above): nothing was swapped\n' >&2
@@ -156,19 +185,12 @@ backup_database() {
 # Keep the newest three copies. Only real directories whose name is exactly a stamp this
 # script writes are ever removed; anything else under data/backup is left alone.
 prune_backups() (
-    local dir backups="$1/data/backup" path name others=0 count=0 i=0
+    local dir backups="$1/data/backup" keep="${2-}" path name others=0 count=0 need
     local LC_ALL=C stamps=()
-    if [ -L "$1/data" ] || [ -L "$backups" ] || { [ -e "$backups" ] && [ ! -d "$backups" ]; }; then
-        printf 'refusing to prune: %s is not a real directory\n' "$backups" >&2
-        return 1
-    fi
-    [ -d "$backups" ] || return 0
-    # Delete relative to the verified directory. A rename or replacement of its path cannot
-    # redirect a later deletion to another directory.
-    cd -P -- "$1" || return 1
-    dir=$PWD
-    cd -P -- data/backup || return 1
-    if [ "$PWD" != "$dir/data/backup" ]; then
+    [ -e "$backups" ] || [ -L "$backups" ] || return 0
+    # Delete relative to the directory entered here and compared with its real path: a link
+    # in place of data or data/backup, or a rename of either, cannot redirect a deletion.
+    if ! { cd -P -- "$1" && dir=$PWD && cd -P -- data/backup && [ "$PWD" = "$dir/data/backup" ]; }; then
         printf 'refusing to prune: %s is not a real directory\n' "$backups" >&2
         return 1
     fi
@@ -189,10 +211,16 @@ prune_backups() (
         fi
     done
     others=$((others - count))
-    while [ $((count - i)) -gt 3 ]; do
-        run rm -rf -- "./${stamps[i]}" || return 1
-        i=$((i + 1))
-    done
+    # The copy this rollout has just made (KEEP) is never removed, whatever its name sorts as.
+    need=$((count - 3))
+    if [ "$need" -gt 0 ]; then
+        for name in "${stamps[@]}"; do
+            [ "$need" -le 0 ] && break
+            [ "$name" = "$keep" ] && continue
+            run rm -rf -- "./$name" || return 1
+            need=$((need - 1))
+        done
+    fi
     if [ "$others" -gt 0 ]; then
         printf 'left alone in %s: %s entries that are not copies made by this script\n' \
             "$backups" "$others"
@@ -204,8 +232,8 @@ prune_backups() (
 restore_database() {
     local dir=$1 stamp=$2
     local src="$dir/data/backup/$stamp/app.db" dst="$dir/data/app.db"
-    if [ -L "$dir/data/backup" ] || [ -L "$dir/data/backup/$stamp" ] || [ -L "$src" ] ||
-        [ ! -f "$src" ]; then
+    if [ -L "$dir/data" ] || [ -L "$dir/data/backup" ] || [ -L "$dir/data/backup/$stamp" ] ||
+        [ -L "$src" ] || [ ! -f "$src" ]; then
         printf 'refusing to restore: %s is not a regular file\n' "$src" >&2
         return 1
     fi
@@ -213,11 +241,16 @@ restore_database() {
         printf 'refusing to restore: %s is not a regular file\n' "$dst" >&2
         return 1
     fi
-    run rm -f -- "$dst" "$dst-wal" "$dst-shm" &&
-        run install -m 644 -o "$APP_UID" -g "$APP_GID" "$src" "$dst"
+    # Through a temporary file moved over the live one last: a failure on the way leaves
+    # data/app.db as it was.
+    local tmp="$dst.restore"
+    run rm -f -- "$tmp" &&
+        run install -m 644 -o "$APP_UID" -g "$APP_GID" "$src" "$tmp" &&
+        run rm -f -- "$dst-wal" "$dst-shm" &&
+        run mv -f -- "$tmp" "$dst"
 }
 
-# Tag the stand's image :previous, build the new one, copy the database, start the new
+# Build the new image, tag the stand's image :previous, copy the database, start the new
 # container and wait for its health check. If it does not become healthy: stop it, put the
 # database copy back, start :previous again and fail.
 release() {
@@ -236,21 +269,29 @@ release() {
     superseded=$(docker image inspect --format '{{.Id}}' "$image:previous" 2>/dev/null || true)
     if [ -n "$existing" ]; then
         old_image=$(docker inspect --format '{{.Image}}' "$existing")
-        run docker image tag "$old_image" "$image:previous"
     fi
 
+    # nice lowers the compose client only; the build itself runs in the Docker daemon.
     if ! run nice -n 19 "${compose[@]}" build app; then
         printf 'build failed: the stand is unchanged\n' >&2
         return 1
     fi
     new_image=$(docker image inspect --format '{{.Id}}' "$image:latest")
+    # Only after a successful build, so a failed one leaves the old :previous in place.
+    if [ -n "$old_image" ]; then
+        run docker image tag "$old_image" "$image:previous"
+    fi
 
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     backup_database "$dir" "$stamp" "${old_image:-$new_image}" || return 1
     if [ -f "$dir/data/backup/$stamp/app.db" ]; then
         copied=$stamp
     fi
-    prune_backups "$dir" || return 1
+    prune_backups "$dir" "$copied" || return 1
+    if [ -n "$copied" ] && [ ! -f "$dir/data/backup/$copied/app.db" ]; then
+        printf 'the new database copy is gone after pruning: nothing was swapped\n' >&2
+        return 1
+    fi
 
     if run "${compose[@]}" up -d --no-build --wait --wait-timeout "$wait" app; then
         printf 'the new container is healthy\n'
@@ -265,7 +306,12 @@ release() {
     printf 'the new container did not become healthy within %s s\n' "$wait" >&2
     run "${compose[@]}" logs --no-color --tail 40 app >&2 || true
     if [ -z "$existing" ]; then
-        printf 'first rollout: there is no previous image to go back to\n' >&2
+        # Not left restarting on the shared proxy network.
+        if run "${compose[@]}" stop app; then
+            printf 'first rollout: there is no previous image to go back to; the new container was stopped\n' >&2
+        else
+            printf 'first rollout: there is no previous image to go back to; the new container could NOT be stopped\n' >&2
+        fi
         return 1
     fi
     if ! run "${compose[@]}" stop app; then
@@ -302,15 +348,17 @@ remote() {
     printf '\n'
     if [ "$DRY_RUN" = 1 ]; then
         case $1 in
+            prepare_server) declare -f check_target prepare_server ;;
             release) declare -f backup_database prune_backups restore_database release ;;
             *) declare -f "$1" ;;
         esac | sed 's/^/    | /'
         return 0
     fi
     {
-        printf 'set -euo pipefail\nDRY_RUN=0\nAPP_UID=%s\nAPP_GID=%s\n' "$APP_UID" "$APP_GID"
-        declare -f run prepare_server create_settings backup_database prune_backups \
-            restore_database release
+        printf 'set -euo pipefail\nDRY_RUN=0\nAPP_UID=%s\nAPP_GID=%s\nHOST=%q\n' \
+            "$APP_UID" "$APP_GID" "$HOST"
+        declare -f run check_target prepare_server create_settings backup_database \
+            prune_backups restore_database release
         printf '%q ' "$@"
         printf '\n'
     } | ssh_to "$HOST" bash -s
@@ -380,11 +428,12 @@ copy_release() {
 }
 
 main() {
-    local dir="/opt/teacher-assistant" public_url="" dir_given=0
+    local dir="/opt/teacher-assistant" public_url="" dir_given=0 allow_dirty=0 commit changes
     local network="${PROXY_NETWORK:-chinatradeco-site_default}"
     while [ $# -gt 0 ]; do
         case $1 in
             --dry-run) DRY_RUN=1 ;;
+            --allow-dirty) allow_dirty=1 ;;
             --public-url)
                 [ $# -ge 2 ] || die "--public-url needs a value"
                 public_url=$2
@@ -433,6 +482,21 @@ main() {
             command -v "$tool" >/dev/null || die "$tool is not installed"
         done
     fi
+
+    # rsync copies the tree, not the commit: say which commit, and refuse anything else.
+    say "What is rolled out"
+    commit=$(git rev-parse --verify HEAD) || die "cannot tell the commit: not a git checkout?"
+    changes=$(git status --porcelain -- app web deploy) || die "git status failed"
+    if [ -n "$changes" ]; then
+        printf '%s\n' "$changes" | sed 's/^/    /'
+        if [ "$DRY_RUN" = 0 ] && [ "$allow_dirty" = 0 ]; then
+            die "uncommitted changes under app/, web/ or deploy/ (listed above): commit them, or pass --allow-dirty to roll out the tree as it is"
+        fi
+    fi
+    printf 'rolling out commit %s%s\n' "$commit" "${changes:+ with the uncommitted changes listed above}"
+
+    say "Check $HOST:$dir (read-only)"
+    remote check_target "$dir"
 
     say "Build the web client here"
     run npm --prefix web ci
