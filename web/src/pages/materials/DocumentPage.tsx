@@ -1,7 +1,7 @@
 // One course document: the reading view (Markdown on a sheet), its section anchors, and the
 // editor of its Markdown. A link to `#section` scrolls to that section and marks it with the
 // highlighter; leaving the editor with unsaved changes asks first.
-import { Children, isValidElement, useEffect, useState, type ReactNode } from 'react'
+import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -24,7 +24,7 @@ import { ScreenFrame } from '../../app/ScreenFrame'
 import { courseTitle } from '../../app/courses'
 import { documentKindLabel } from '../../app/labels'
 import { Sheet } from '../../components/Sheet'
-import { useUnsavedChanges } from '../../components/useUnsavedChanges'
+import { useUnsavedChanges, type EditState } from '../../components/useUnsavedChanges'
 import { NARROW_QUERY, useMediaPreference } from '../../motion/useMediaPreference'
 import { sectionAnchors, sectionFromHash, type SectionAnchor } from './anchors'
 
@@ -76,7 +76,18 @@ function DocumentEditor({
   const [markdown, setMarkdown] = useState(document.markdown)
   const [error, setError] = useState<string | null>(null)
   const put = usePutMaterial()
-  const { guard, dialog } = useUnsavedChanges(markdown !== document.markdown && !put.isSuccess)
+  // What was saved, held for one commit: the editor first renders the save as landed, so a route
+  // change that waited for it goes on, and only then reports it (`onSaved` closes the editor).
+  const [saved, setSaved] = useState<{ anchors: string[]; markdown: string } | null>(null)
+  const editState: EditState = saved ? 'clean' : put.isPending ? 'saving' : markdown !== document.markdown ? 'dirty' : 'clean'
+  const { guard, dialog } = useUnsavedChanges(editState)
+  const latestOnSaved = useRef(onSaved)
+  useEffect(() => {
+    latestOnSaved.current = onSaved
+  })
+  useEffect(() => {
+    if (saved) latestOnSaved.current(saved.anchors, saved.markdown)
+  }, [saved])
 
   const save = () => {
     if (markdown === document.markdown) {
@@ -86,7 +97,7 @@ function DocumentEditor({
     setError(null)
     put.mutate(
       { courseId: document.course_id, slug: document.slug, body: { markdown } },
-      { onSuccess: response => onSaved(response.anchors, markdown), onError: e => setError(e.message) },
+      { onSuccess: response => setSaved({ anchors: response.anchors, markdown }), onError: e => setError(e.message) },
     )
   }
 
