@@ -1,0 +1,142 @@
+{
+  "conversation_id": "cnv_3e862e7e8987",
+  "request_id": "req_28bc2eb90d26",
+  "trace_id": "trc_a06b39241046",
+  "status": "ok",
+  "draft_id": "drf_a88e3c43d02b",
+  "trace": [
+    {
+      "tool": "get_schedule",
+      "status": "ok",
+      "detail_code": null,
+      "sources": []
+    },
+    {
+      "tool": "search_course",
+      "status": "ok",
+      "detail_code": null,
+      "sources": [
+        {
+          "anchor": "db/praktika-4#zadanie",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Задание"
+        },
+        {
+          "anchor": "db/metodichka#ocenivanie",
+          "title": "Методические указания по курсу «Базы данных» — Оценивание"
+        },
+        {
+          "anchor": "db/metodichka#sroki",
+          "title": "Методические указания по курсу «Базы данных» — Сроки"
+        },
+        {
+          "anchor": "db/praktika-4#intro",
+          "title": "Практика 4. Соединения таблиц (JOIN)"
+        },
+        {
+          "anchor": "db/metodichka#praktiki-po-sql-join",
+          "title": "Методические указания по курсу «Базы данных» — Практики по SQL JOIN"
+        }
+      ]
+    },
+    {
+      "tool": "save_draft",
+      "status": "ok",
+      "detail_code": null,
+      "sources": [
+        {
+          "anchor": "db/praktika-4#intro",
+          "title": "Практика 4. Соединения таблиц (JOIN)"
+        },
+        {
+          "anchor": "db/praktika-4#celi",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Цели"
+        },
+        {
+          "anchor": "db/praktika-4#uchebnaya-baza",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Учебная база"
+        },
+        {
+          "anchor": "db/praktika-4#zadanie",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Задание"
+        },
+        {
+          "anchor": "db/praktika-4#format-sdachi",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Формат сдачи"
+        },
+        {
+          "anchor": "db/praktika-4#kriterii-i-shkala",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
+        },
+        {
+          "anchor": "db/metodichka#ocenivanie",
+          "title": "Методические указания по курсу «Базы данных» — Оценивание"
+        },
+        {
+          "anchor": "db/metodichka#sroki",
+          "title": "Методические указания по курсу «Базы данных» — Сроки"
+        },
+        {
+          "anchor": "db/metodichka#praktiki-po-sql-join",
+          "title": "Методические указания по курсу «Базы данных» — Практики по SQL JOIN"
+        }
+      ]
+    },
+    {
+      "tool": "save_draft",
+      "status": "ok",
+      "detail_code": null,
+      "sources": [
+        {
+          "anchor": "db/praktika-4#zadanie",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Задание"
+        },
+        {
+          "anchor": "db/praktika-4#format-sdachi",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Формат сдачи"
+        },
+        {
+          "anchor": "db/praktika-4#kriterii-i-shkala",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "anchor": "db/praktika-4#intro",
+      "title": "Практика 4. Соединения таблиц (JOIN)"
+    },
+    {
+      "anchor": "db/praktika-4#celi",
+      "title": "Практика 4. Соединения таблиц (JOIN) — Цели"
+    },
+    {
+      "anchor": "db/praktika-4#uchebnaya-baza",
+      "title": "Практика 4. Соединения таблиц (JOIN) — Учебная база"
+    },
+    {
+      "anchor": "db/praktika-4#zadanie",
+      "title": "Практика 4. Соединения таблиц (JOIN) — Задание"
+    },
+    {
+      "anchor": "db/praktika-4#format-sdachi",
+      "title": "Практика 4. Соединения таблиц (JOIN) — Формат сдачи"
+    },
+    {
+      "anchor": "db/praktika-4#kriterii-i-shkala",
+      "title": "Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
+    },
+    {
+      "anchor": "db/metodichka#ocenivanie",
+      "title": "Методические указания по курсу «Базы данных» — Оценивание"
+    },
+    {
+      "anchor": "db/metodichka#sroki",
+      "title": "Методические указания по курсу «Базы данных» — Сроки"
+    },
+    {
+      "anchor": "db/metodichka#praktiki-po-sql-join",
+      "title": "Методические указания по курсу «Базы данных» — Практики по SQL JOIN"
+    }
+  ]
+}

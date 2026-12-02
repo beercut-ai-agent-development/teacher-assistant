@@ -1,14 +1,13 @@
 // «Вход»: the choice of a demo role, the access code and «Войти». Built from the Astryx
 // `login-card` page template (a centred column with the form in a card) over the React Bits
-// Aurora background, which is not mounted at all when the user prefers reduced motion.
+// Aurora background in the palette's mint and sky, which is not mounted at all when the user
+// prefers reduced motion. A light follows the pointer over the two roles (React Bits SpotlightCard).
 import { useState, type CSSProperties } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { Center } from '@astryxdesign/core/Center'
 import { Card } from '@astryxdesign/core/Card'
 import { Grid } from '@astryxdesign/core/Grid'
 import { Heading } from '@astryxdesign/core/Heading'
-import { Icon } from '@astryxdesign/core/Icon'
-import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { SelectableCard } from '@astryxdesign/core/SelectableCard'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
@@ -16,7 +15,6 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { Button } from '@astryxdesign/core/Button'
 import { Banner } from '@astryxdesign/core/Banner'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
-import { AcademicCapIcon } from '@heroicons/react/24/outline'
 import { ApiError } from '../../api/client'
 import { useHealth } from '../../api/queries'
 import { formatStandTime } from '../../app/format'
@@ -26,6 +24,7 @@ import { auroraStops } from '../../motion/palette'
 import { usePrefersReducedMotion } from '../../motion/useMediaPreference'
 import Aurora from '../../reactbits/Aurora/Aurora'
 import BlurText from '../../reactbits/BlurText/BlurText'
+import SpotlightCard from '../../reactbits/SpotlightCard/SpotlightCard'
 import { DEMO_ROLES } from './roles'
 
 const PRODUCT_NAME = 'Помощник преподавателя'
@@ -36,6 +35,13 @@ const pageStyle: CSSProperties = {
   backgroundColor: 'var(--color-background-body)',
   isolation: 'isolate',
 }
+
+/** The spotlight's own surface and border, from the palette (React Bits takes them inline). */
+const spotlightFrame = {
+  '--rb-spotlight-card-surface': 'transparent',
+  '--rb-spotlight-card-border': 'transparent',
+  '--rb-spotlight-card-shadow': 'none',
+} as CSSProperties
 
 function StandStatus() {
   const health = useHealth()
@@ -96,7 +102,7 @@ export function LoginPage() {
   }
 
   return (
-    <Center role="main" axis="both" padding={6} minHeight="100dvh" style={pageStyle}>
+    <Center className="reload-shell reload-login" data-appearance={appearance} role="main" axis="both" padding={6} minHeight="100dvh" style={pageStyle}>
       {!reduceMotion && (
         <Aurora
           className="aurora-backdrop"
@@ -111,18 +117,18 @@ export function LoginPage() {
         />
       )}
       <VStack gap={6} width="100%" maxWidth={560}>
-        <VStack gap={3}>
-          <NavIcon icon={<Icon icon={AcademicCapIcon} size="sm" />} />
+        <VStack gap={3} hAlign="center" className="reload-login-heading">
+          <img className="reload-login-icon" src="/brand/icon.svg" alt="" />
           <Heading level={1} type="display-2">
             {reduceMotion ? PRODUCT_NAME : <BlurText as="span" text={PRODUCT_NAME} trigger="load" delay={90} />}
           </Heading>
-          <Text type="large">
+          <Text type="large" className="reload-login-intro">
             Готовит планы занятий, задания, объявления и слайды по материалам ваших курсов и публикует их только
             после вашего подтверждения.
           </Text>
         </VStack>
 
-        <Card padding={6} width="100%" elevation="med">
+        <Card className="reload-login-card" padding={6} width="100%" elevation="med">
           <VStack gap={5}>
             <VStack gap={3} role="group" aria-labelledby="demo-role-title">
               <VStack gap={1}>
@@ -133,8 +139,9 @@ export function LoginPage() {
               </VStack>
               <Grid columns={{ minWidth: 220, repeat: 'fit' }} gap={3} align="stretch">
                 {DEMO_ROLES.map(role => (
+                  <SpotlightCard key={role.id} className="reload-role-light" theme={appearance}
+                    spotlightColor="var(--reload-focus)" intensity={0.45} borderGlow={0.7} spotlightSize={200} style={spotlightFrame}>
                   <SelectableCard
-                    key={role.id}
                     label={role.title}
                     isSelected={roleId === role.id}
                     onChange={isSelected => {
@@ -159,6 +166,7 @@ export function LoginPage() {
                       </HStack>
                     </VStack>
                   </SelectableCard>
+                  </SpotlightCard>
                 ))}
               </Grid>
             </VStack>

@@ -2,13 +2,13 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/brand/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="Помощник преподавателя: планы занятий, задания, объявления и слайды по материалам курса" />
     <title>Помощник преподавателя</title>
     <script>
       // Paint the chosen appearance before the app loads, so a dark choice gets no white flash.
-      // Same key and values as src/app/theme-mode.tsx; colours are the theme's page background.
+      // Same key and values as src/app/theme-mode.tsx; colours are --reload-canvas (src/motion/palette.ts).
       ;(function () {
         var mode = 'system'
         try {
@@ -17,7 +17,7 @@
         var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
         var root = document.documentElement
         root.style.colorScheme = dark ? 'dark' : 'light'
-        root.style.backgroundColor = dark ? '#11151E' : '#FAFBFD'
+        root.style.backgroundColor = dark ? '#0b0f10' : '#f2f5f4'
       })()
     </script>
   </head>

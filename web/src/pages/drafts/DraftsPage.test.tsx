@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { apiError, draft, draftVersion, feedbackDraft, preview, publication } from '../../test/fixtures'
 import { expectAnnounced, findVisibleText, notInLiveRegion } from '../../test/a11y'
-import { json, renderSignedIn, testProfile } from '../../test/render'
+import { deferred, json, renderSignedIn, testProfile } from '../../test/render'
+import { collectConsoleErrors, nativeClick, withBrowserScheduling } from '../../test/browserScheduling'
 
 const assignment = draft()
 const versions = [draftVersion(), draftVersion({ version: 1, title: 'Практика 4 (первый вариант)', body: 'Первый текст задания.', content_hash: 'hash-v1', created_at: '2026-12-02T07:50:00+09:00' })]
@@ -214,6 +215,40 @@ describe('DraftSheet on the draft page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/drafts'))
   })
 
+  async function leaveDuringSave(patch: Promise<Response>) {
+    const user = userEvent.setup()
+    const rendered = renderSignedIn('/drafts/drf_assign', {
+      ...sheetStubs({ 'PATCH /api/drafts/drf_assign': () => patch }),
+      'GET /api/drafts': () => json(200, { drafts: [assignment] }),
+    })
+    await user.click(await screen.findByRole('button', { name: 'Изменить' }))
+    await user.type(screen.getByRole('textbox', { name: 'Заголовок' }), ' (черновик)')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    // A route change while the save is in flight waits for it; it does not ask.
+    await user.click(screen.getByRole('link', { name: 'Все черновики' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(rendered.router.state.location.pathname).toBe('/drafts/drf_assign')
+    return rendered
+  }
+
+  it('goes on with a route change made during a save once the save lands', async () => {
+    const patch = deferred()
+    const { router } = await leaveDuringSave(patch.promise)
+    patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (черновик)', content_hash: 'hash-v3' })))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/drafts'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('drops a route change made during a save when the save fails', async () => {
+    const patch = deferred()
+    const { router } = await leaveDuringSave(patch.promise)
+    patch.resolve(json(422, apiError('validation_error', 'Сервер не принял правку.')))
+    expect(await screen.findByText('Сервер не принял правку.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(router.state.location.pathname).toBe('/drafts/drf_assign')
+    expect(screen.getByRole('textbox', { name: 'Заголовок' })).toHaveValue('Практика 4. Соединения таблиц (JOIN) (черновик)')
+  })
+
   it('prepares a publication from the sheet and confirms it through the shared preview card', async () => {
     const user = userEvent.setup()
     const { fetchMock } = renderSignedIn(
@@ -293,5 +328,107 @@ describe('DraftSheet on the draft page', () => {
 
     expect(await screen.findByText('Отзывы на работы не публикуются: отзыв остаётся у преподавателя.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Подготовить публикацию' })).toBeNull()
+  })
+})
+
+// Leaving the editor, under both orderings a click can have: Testing Library's `act` (React commits
+// the router's `proceeding` state before the navigation's microtasks run) and a browser's (the
+// navigation finishes before React commits). Each case checks the screen it lands on, that no route
+// error page is shown, and that nothing reports an invalid blocker transition, unmount included.
+describe.each(['act', 'browser'] as const)('leaving the draft editor (%s scheduling)', scheduling => {
+  const run = (steps: () => Promise<void>) => (scheduling === 'browser' ? withBrowserScheduling(steps) : steps())
+  const click = async (element: HTMLElement) => {
+    if (scheduling === 'browser') nativeClick(element)
+    else await userEvent.click(element)
+  }
+
+  function renderDraft(path: string, patch?: () => Promise<Response>) {
+    return renderSignedIn(path, {
+      ...sheetStubs(patch ? { 'PATCH /api/drafts/drf_assign': patch } : {}),
+      'GET /api/drafts': () => json(200, { drafts: [assignment] }),
+    })
+  }
+
+  async function edit() {
+    await userEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Заголовок' }), ' (черновик)')
+  }
+
+  async function expectDraftList() {
+    expect(await screen.findByRole('link', { name: 'Практика 4. Соединения таблиц (JOIN)' })).toBeInTheDocument()
+    expect(screen.queryByText('На этом экране что-то пошло не так')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  }
+
+  it('«Уйти без сохранения» on a link lands on the list', async () => {
+    const errors = collectConsoleErrors()
+    const { router, unmount } = renderDraft('/drafts/drf_assign')
+    await edit()
+    await run(async () => {
+      await click(screen.getByRole('link', { name: 'Все черновики' }))
+      await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
+  })
+
+  it('«Уйти без сохранения» on browser Back lands on the list', async () => {
+    const errors = collectConsoleErrors()
+    const { router, unmount } = renderDraft('/drafts')
+    await userEvent.click(await screen.findByRole('link', { name: 'Практика 4. Соединения таблиц (JOIN)' }))
+    await edit()
+    await run(async () => {
+      void router.navigate(-1)
+      await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
+  })
+
+  it('a link clicked during a save goes on once the save lands, without asking', async () => {
+    const errors = collectConsoleErrors()
+    const patch = deferred()
+    const { router, unmount } = renderDraft('/drafts/drf_assign', () => patch.promise)
+    await edit()
+    await run(async () => {
+      await click(screen.getByRole('button', { name: 'Сохранить' }))
+      await click(screen.getByRole('link', { name: 'Все черновики' }))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(router.state.location.pathname).toBe('/drafts/drf_assign')
+      patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (черновик)', content_hash: 'hash-v3' })))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
+  })
+
+  it('a link clicked during a save is dropped when the save fails, and the next link works', async () => {
+    const errors = collectConsoleErrors()
+    const patch = deferred()
+    const { router, unmount } = renderDraft('/drafts/drf_assign', () => patch.promise)
+    await edit()
+    await run(async () => {
+      await click(screen.getByRole('button', { name: 'Сохранить' }))
+      await click(screen.getByRole('link', { name: 'Все черновики' }))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      patch.resolve(json(422, apiError('validation_error', 'Сервер не принял правку.')))
+      expect(await screen.findByText('Сервер не принял правку.')).toBeInTheDocument()
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(router.state.location.pathname).toBe('/drafts/drf_assign')
+      expect([...router.state.blockers.values()].map(blocker => blocker.state)).not.toContain('blocked')
+      // Unsaved and nothing in flight: the next leave asks, and «Уйти без сохранения» goes.
+      await click(screen.getByRole('link', { name: 'Все черновики' }))
+      await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+      await expectDraftList()
+    })
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
   })
 })

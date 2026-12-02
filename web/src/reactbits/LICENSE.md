@@ -6,6 +6,20 @@ https://github.com/DavidHDev/react-bits, through its public registry
 published component. Local changes are marked in the code with
 "Added for this project". They are used only as part of this application.
 
+Vendored here, each in its own folder with its CSS:
+
+| Component | Used for |
+| --- | --- |
+| `Aurora` | the sign-in background, in the palette's mint and sky |
+| `BlurText` | the sign-in headline and the landing headline, once per view |
+| `ClickSpark` | «Подтвердить публикацию» |
+| `CountUp` | the counters of the working screens |
+| `Orb` | the assistant: the landing's hero, the thinking orb, a fresh reply's settling mark |
+| `ShinyText` | «Составляю ответ…» while a reply is in flight |
+| `SpotlightCard` | the landing's three action cards and the two demo roles on sign-in |
+
+Global class names of `Orb` and `SpotlightCard` carry an `rb-` prefix (a local change). `Orb` also takes `onFail`, called when WebGL will not draw after all (a local change). `Orb` also takes `body`: the ring is filled with a glass sphere of aurora ribbons flowing in the palette's colours (`sphereBody` in the fragment shader, after the project's earlier AuroraOrb), with breathing; a local change.
+
 The licence of React Bits, copied from the repository:
 
 ---

@@ -482,6 +482,11 @@ export interface components {
             sources: components["schemas"]["SourceRef"][];
             /** Draft Id */
             draft_id?: string | null;
+            /**
+             * Drafts
+             * @default []
+             */
+            drafts: components["schemas"]["ReplyDraft"][];
             preview?: components["schemas"]["PublicationPreview"] | null;
             publication?: components["schemas"]["Publication"] | null;
             /**
@@ -534,6 +539,8 @@ export interface components {
             conversation_id?: string | null;
             /** Text */
             text: string;
+            /** Course Id */
+            course_id?: string | null;
             /**
              * Presentation Template
              * @default sage
@@ -873,6 +880,20 @@ export interface components {
             publications: components["schemas"]["Publication"][];
             /** Total */
             total: number;
+        };
+        /**
+         * ReplyDraft
+         * @description A draft the turn saved or changed, at the version the turn left it.
+         */
+        ReplyDraft: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: number;
         };
         /**
          * ReplyFile

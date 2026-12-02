@@ -17,9 +17,10 @@ export function useDrafts(kind: DraftKind | null = null) {
   })
 }
 
-export function useDraft(id: string) {
+export function useDraft(id: string, enabled = true) {
   return useQuery({
     queryKey: draftKeys.detail(id),
+    enabled,
     queryFn: () => api.get<Draft>(`/api/drafts/${encodeURIComponent(id)}`),
   })
 }

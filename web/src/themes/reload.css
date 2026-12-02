@@ -1,0 +1,666 @@
+/*
+ * The look of «Помощник преподавателя»: mint glass over a calm teacher's desk.
+ *
+ * 1. Palette — every colour of the look, light and dark side by side (light-dark()), set on the
+ *    theme's root so the sign-in screen, the shell and the dialogs that leave it share one palette.
+ *    Literal colours live here and nowhere else (src/themes/tokens.test.ts checks it); the WebGL
+ *    pieces, which cannot read CSS, get the same values from src/motion/palette.ts.
+ * 2. The palette handed to Astryx's semantic tokens, and the type roles.
+ * 3. Rules, screen by screen; motion last.
+ */
+
+[data-astryx-theme="kafedra"] {
+  /* Ground and surfaces */
+  --reload-canvas: light-dark(#f2f5f4, #0b0f10);
+  --reload-paper: light-dark(#ffffff, #111718);
+  --reload-sheet: light-dark(#ffffff, #172022);
+  --reload-glass: light-dark(#ffffffd9, #151c1ee6);
+  --reload-tint: light-dark(#e9efed, #1c2527);
+  --reload-tint-hover: light-dark(#dde8e5, #24302f);
+  --reload-edge: light-dark(#d4dedc, #2a3739);
+  --reload-edge-strong: light-dark(#b3c4c1, #3e5053);
+  --reload-shadow: light-dark(#1e3a3614, #00000066);
+
+  /* Ambient light: the mint and sky of the brand, used only as light, never under body text */
+  --reload-mint: light-dark(#c2f5e4, #1f5a4e66);
+  --reload-sky: light-dark(#c9e6ff, #1e4a6a66);
+  --reload-halo: light-dark(#82cfdf38, #2bbfc22e);
+  /* The quiet ground the sign-in title and intro keep over the aurora (the dark aurora is bright) */
+  --reload-veil: light-dark(#f2f5f400, #0b0f10cc);
+
+  /* Ink */
+  --reload-ink: light-dark(#161b1c, #eef3f2);
+  --reload-muted: light-dark(#4d5859, #a7b3b3);
+  /* Placeholder and disabled text: quieter than muted, still 4.5:1 on paper and on the tint */
+  --reload-quiet: light-dark(#5f6b6c, #8f9b9c);
+
+  /* Action, focus, and the two marks of the subject: the marker on a source, the turn's rail */
+  --reload-action: light-dark(#174b43, #ddf3ec);
+  --reload-on-action: light-dark(#ffffff, #0e1715);
+  --reload-focus: light-dark(#1e6e60, #7fe3cd);
+  --reload-focus-soft: light-dark(#1e6e602e, #7fe3cd33);
+  --reload-marker: light-dark(#d3f1e6, #1d4740);
+  --reload-on-marker: light-dark(#13463d, #c2f5e6);
+  --reload-rail: light-dark(#8adfc9, #3fa58e);
+  --reload-on-rail: light-dark(#161b1c, #0b0f10);
+  --reload-done: light-dark(#1b7f63, #5fd3b0);
+
+  /* The assistant's mark: the orb at rest (a CSS disc where no WebGL runs) */
+  --reload-orb-core: light-dark(#0e3b4f, #0a2a39);
+  --reload-orb-teal: light-dark(#2ec4a6, #3ad8b8);
+  --reload-orb-blue: light-dark(#3d8be0, #4f9ef0);
+  --reload-orb-mint: light-dark(#c3fff4, #b8fff0);
+  --reload-orb-violet: light-dark(#5743ee, #6656f0);
+  /* What the sphere casts on the page: a soft blue shadow on paper, a teal glow on the dark ground */
+  --reload-orb-shadow: light-dark(#2f5fb82e, #2bbfc238);
+  /* The highlight on the still sphere's glass */
+  --reload-orb-gloss: light-dark(#ffffffcc, #ffffffb3);
+}
+/* palette:end */
+
+[data-astryx-theme="kafedra"] {
+  --color-background-body: var(--reload-canvas);
+  --color-background-surface: var(--reload-paper);
+  --color-background-card: var(--reload-paper);
+  --color-background-popover: var(--reload-paper);
+  --color-background-muted: var(--reload-tint);
+  --color-text-primary: var(--reload-ink);
+  --color-text-secondary: var(--reload-muted);
+  --color-text-disabled: var(--reload-quiet);
+  --color-icon-primary: var(--reload-ink);
+  --color-icon-secondary: var(--reload-muted);
+  --color-accent: var(--reload-action);
+  --color-on-accent: var(--reload-on-action);
+  --color-accent-muted: var(--reload-focus-soft);
+  --color-text-accent: var(--reload-focus);
+  --color-icon-accent: var(--reload-focus);
+  --color-border: var(--reload-edge);
+  --color-border-emphasized: var(--reload-edge-strong);
+  --focus-outline-color: var(--reload-focus);
+
+  /* Type roles: Golos Text is the interface's voice, headings included; Literata is the voice of
+     paper and appears only on a sheet (the theme's low-elevation card keeps it). */
+  --font-family-heading: var(--font-family-body);
+  --text-display-2-weight: 640;
+  --text-heading-1-weight: 640;
+  --text-heading-2-weight: 600;
+  --text-heading-3-weight: 600;
+  background: var(--reload-canvas);
+}
+
+[data-astryx-theme="kafedra"] .astryx-heading:is([data-level="1"], [data-level="2"]) {
+  letter-spacing: -.02em;
+}
+
+:is(.reload-shell, .reload-login) :focus-visible {
+  outline-color: var(--reload-focus);
+}
+
+/* ---------- Shell ---------- */
+
+.reload-shell {
+  background: var(--reload-canvas);
+}
+
+.reload-nav {
+  background: var(--reload-canvas);
+}
+
+.reload-brand {
+  display: block;
+  width: min(100%, 12rem);
+  height: auto;
+}
+
+.reload-logo-icon {
+  width: var(--spacing-7);
+  height: var(--spacing-7);
+}
+
+/* ---------- Chat surface ---------- */
+
+.reload-chat {
+  padding: var(--spacing-2);
+}
+
+/* The conversation lies on paper. The brand's mint and sky are light falling on its top edge: on
+   the landing they reach the hero, in a conversation they fade out above the first line of text. */
+.reload-chat-surface {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--reload-edge);
+  border-radius: 1.15rem;
+  background:
+    radial-gradient(ellipse 60% 100% at 72% 0, var(--reload-mint), transparent) 0 0 / 100% 34rem no-repeat,
+    radial-gradient(ellipse 55% 100% at 22% 0, var(--reload-sky), transparent) 0 0 / 100% 34rem no-repeat,
+    var(--reload-paper);
+  box-shadow: 0 1px 2px var(--reload-shadow);
+}
+
+/* In a conversation the light falls on the header alone: below its divider the text, the
+   teacher's bubble included, lies on plain paper. */
+.reload-chat-surface[data-view="transcript"] {
+  background: var(--reload-paper);
+}
+
+.reload-chat-surface[data-view="transcript"] .reload-chat-header-frame {
+  background:
+    radial-gradient(ellipse 55% 160% at 74% 0, var(--reload-mint), transparent),
+    radial-gradient(ellipse 50% 160% at 24% 0, var(--reload-sky), transparent),
+    var(--reload-paper);
+}
+
+.reload-chat-header {
+  min-height: var(--spacing-12);
+}
+
+/* In a conversation the header is divided from the text that scrolls below it. */
+.reload-chat-surface[data-view="transcript"] .reload-chat-header-frame {
+  border-bottom: 1px solid var(--reload-edge);
+}
+
+.reload-toolbar-select.reload-course-select {
+  max-width: min(17rem, 100%);
+}
+
+/* «Новые сообщения»: a pill on paper, so it reads as a control over the text, not part of it. */
+.reload-chat .astryx-chat-layout-scroll-button .astryx-button {
+  background: var(--reload-paper);
+  border: 1px solid var(--reload-edge);
+  box-shadow: 0 .3rem 1rem var(--reload-shadow);
+}
+
+/* While the pill shows, the text scrolling under its row fades into the paper, so the pill never
+   sits on a line of text. */
+.reload-chat .astryx-chat-layout > * > :has(> .astryx-chat-layout-scroll-button:not([inert])) {
+  background: linear-gradient(to bottom, transparent, var(--reload-paper) 70%);
+}
+
+/* ---------- Landing ---------- */
+
+.reload-landing {
+  width: min(100%, 53rem);
+  margin-inline: auto;
+  padding: clamp(1.5rem, 8vh, 5.5rem) 0 var(--spacing-8);
+}
+
+.reload-greeting {
+  text-align: center;
+  margin-bottom: clamp(1.25rem, 6vh, 4rem);
+}
+
+.reload-greeting h1 {
+  font-family: var(--font-family-body);
+  font-weight: 640;
+  font-size: clamp(2rem, 4vw, 3.4rem);
+  letter-spacing: -.045em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.reload-greeting p {
+  max-width: 28rem;
+}
+
+/* BlurText lays its words out in a wrapping flex row: centred like the text around it. */
+:is(.reload-greeting, .reload-login-heading) h1 > span {
+  justify-content: center;
+}
+
+.reload-composer-frame {
+  background: var(--reload-glass);
+  border: 1px solid var(--reload-edge);
+  box-shadow: 0 0 2.7rem var(--reload-halo);
+  border-radius: 1.4rem;
+  padding: var(--spacing-2);
+}
+
+.reload-chat .reload-prompt {
+  border-radius: var(--spacing-12);
+}
+
+/* The three things to prepare: as many columns as the column's own width holds, up to three. */
+.reload-chat .reload-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+/* An action card: the React Bits spotlight frame around Astryx's clickable card. */
+.rb-spotlight-card.reload-action-light {
+  height: 100%;
+  padding: 0;
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px var(--reload-shadow);
+}
+
+/* The spotlight frame clips its content (the light must not spill), so the inner card's own focus
+   outline is cut off. The frame carries the keyboard ring instead, a step outside its edge so it
+   still reads on a selected role, whose border is already the focus colour. */
+.rb-spotlight-card:has(:focus-visible) {
+  outline: 2px solid var(--reload-focus);
+  outline-offset: 2px;
+}
+
+.reload-action {
+  height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 1rem;
+}
+
+/* Hover takes the palette's tint, not Astryx's neutral grey overlay. */
+.reload-action:hover {
+  background: var(--reload-tint);
+}
+
+.reload-action-icon {
+  width: var(--spacing-8);
+  height: var(--spacing-8);
+  border-radius: .6rem;
+  background: var(--reload-marker);
+  color: var(--reload-on-marker);
+}
+
+/* ---------- Composer ---------- */
+
+.reload-composer {
+  background: var(--reload-paper);
+  border: 1px solid var(--reload-edge);
+  border-radius: 1rem;
+}
+
+.reload-composer [role="textbox"] {
+  min-height: var(--spacing-12);
+}
+
+/* One focus colour: the composer's ring is the palette's focus, not the theme's old blue. */
+.reload-composer:focus-within {
+  border-color: var(--reload-focus);
+  box-shadow: 0 0 0 .2rem var(--reload-focus-soft);
+}
+
+/* On the landing the frame is the one border: the composer inside is an inset field. */
+.reload-composer-frame .reload-composer {
+  border-color: transparent;
+  background: var(--reload-paper);
+}
+
+.reload-composer-frame:focus-within {
+  border-color: var(--reload-focus);
+  box-shadow: 0 0 0 .2rem var(--reload-focus-soft), 0 0 2.7rem var(--reload-halo);
+}
+
+.reload-composer-frame .reload-composer:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.reload-composer > * {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.reload-composer:focus-within > * {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.reload-chat .astryx-chat-layout .reload-composer {
+  width: 100%;
+  max-width: 56rem;
+  margin-inline: auto;
+}
+
+/* ---------- Transcript ---------- */
+
+.reload-chat .astryx-chat-message-list {
+  width: 100%;
+  max-width: 56rem;
+  margin-inline: auto;
+}
+
+.reload-chat .astryx-chat-message-bubble[data-sender="user"] {
+  background: var(--reload-tint);
+  border: 1px solid var(--reload-edge);
+  border-radius: 1.1rem 1.1rem .35rem 1.1rem;
+}
+
+/* The assistant's text starts under its mark, not indented by a bubble it does not have. */
+.reload-chat .astryx-chat-message-bubble[data-variant="ghost"] {
+  padding-inline: 0;
+}
+
+.reload-speaker {
+  font-size: var(--text-supporting-size);
+  font-weight: 600;
+  letter-spacing: .01em;
+  color: var(--reload-muted);
+}
+
+/* The reply's text: a reading measure of about 72 characters. */
+.reload-reply-text {
+  max-width: 72ch;
+  line-height: 1.6;
+}
+
+/* A citation: the server's «[n]» under a mint marker stroke, quiet beside the text it supports. */
+.reload-citation {
+  background: var(--reload-marker);
+  color: var(--reload-on-marker);
+  border-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+.reload-citation:is(:hover, :has(:focus-visible)) {
+  background: var(--reload-rail);
+  color: var(--reload-on-rail);
+}
+
+/* The token's own button draws no ring of its own; the keyboard needs one on the chip. */
+.reload-citation:has(:focus-visible) {
+  outline: 2px solid var(--reload-focus);
+  outline-offset: 2px;
+}
+
+/* The line of the turn: what the server did, as a ledger strip under the text. */
+.reload-turn {
+  width: 100%;
+  padding: var(--spacing-3) var(--spacing-4);
+  border: 1px solid var(--reload-edge);
+  border-radius: .9rem;
+  background:
+    linear-gradient(90deg, var(--reload-mint), transparent 32%) 0 0 / 100% 100% no-repeat,
+    var(--reload-paper);
+}
+
+.reload-turn [data-turn-line] hr {
+  border-color: var(--reload-rail);
+  border-top-width: 2px;
+}
+
+.reload-turn [data-turn-line="down"] hr {
+  border-top-width: 0;
+  border-inline-start: 2px solid var(--reload-rail);
+}
+
+.reload-turn [data-turn-step="ok"] .astryx-icon {
+  color: var(--reload-done);
+}
+
+/* Cards of a reply: a document chip — an icon tile, what it is, its action. */
+.reload-card {
+  background: var(--reload-paper);
+  border: 1px solid var(--reload-edge);
+  border-radius: .9rem;
+  box-shadow: 0 1px 2px var(--reload-shadow);
+}
+
+.reload-card-icon {
+  flex: none;
+  width: var(--spacing-10);
+  height: var(--spacing-10);
+  border-radius: .65rem;
+  background: var(--reload-marker);
+  color: var(--reload-on-marker);
+}
+
+/* ---------- The assistant: orb, thinking, mark ---------- */
+
+/* The static disc: the orb at rest. It stands in for the live orb under reduced motion or without
+   WebGL, and, small, it marks every reply as the assistant's. */
+.reload-orb {
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--reload-orb-size, var(--spacing-8));
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+
+.reload-orb[data-live] {
+  width: calc(var(--reload-orb-size, var(--spacing-8)) * 1.6);
+  margin: calc(var(--reload-orb-size, var(--spacing-8)) * -.3);
+}
+
+/* The sphere sits on the page: a soft coloured shadow under the live canvas, still (the canvas
+   draws the sphere, its rim and its halo; nothing here animates). */
+.reload-orb[data-live]::before {
+  content: "";
+  position: absolute;
+  inset: 24% 22% 14%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--reload-orb-shadow), transparent);
+  translate: 0 12%;
+}
+
+/* The still orb (the mark beside a finished reply, and every fallback): the same sphere in CSS —
+   a highlight on the glass, a mint ribbon across a blue body, violet depth at the limb, a teal rim. */
+.reload-orb:not([data-live]) {
+  background:
+    radial-gradient(circle at 33% 27%, var(--reload-orb-gloss), transparent 17%),
+    radial-gradient(ellipse 78% 26% at 52% 52%, var(--reload-orb-teal), transparent 72%),
+    radial-gradient(ellipse 62% 20% at 40% 68%, var(--reload-orb-mint), transparent 70%),
+    radial-gradient(circle at 42% 36%, var(--reload-orb-blue), var(--reload-orb-core) 68%, var(--reload-orb-violet) 100%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--reload-orb-teal) 70%, transparent),
+    inset 0 calc(var(--reload-orb-size, var(--spacing-8)) * -.08) calc(var(--reload-orb-size, var(--spacing-8)) * .16) color-mix(in srgb, var(--reload-orb-violet) 55%, transparent),
+    0 calc(var(--reload-orb-size, var(--spacing-8)) * .08) calc(var(--reload-orb-size, var(--spacing-8)) * .3) var(--reload-orb-shadow);
+}
+
+.reload-greeting .reload-orb {
+  --reload-orb-size: clamp(5rem, 9vw, 6.5rem);
+}
+
+.reload-thinking .reload-orb {
+  --reload-orb-size: calc(var(--spacing-11) - var(--spacing-0-5));
+}
+
+.reload-mark {
+  --reload-orb-size: var(--spacing-5);
+}
+
+.reload-thinking {
+  min-height: var(--spacing-12);
+}
+
+/* ---------- Lists and tokens ---------- */
+
+/* The theme file gives a selected row the old navy for its second line; the palette's muted. */
+[data-astryx-theme="kafedra"] :is(.astryx-item, .astryx-tree-list-item)[data-selected="selected"] {
+  --color-text-secondary: var(--reload-muted);
+}
+
+/* A row that waits (the versions while the editor is open) reads as quiet text, not a half-faded
+   row. */
+[data-astryx-theme="kafedra"] .astryx-list-item[aria-disabled="true"] > button {
+  opacity: 1;
+  color: var(--reload-quiet);
+  --color-text-primary: var(--reload-quiet);
+  --color-text-secondary: var(--reload-quiet);
+}
+
+/* The draft's version is a mark of the subject, like a source: the mint marker, not Astryx blue. */
+[data-astryx-theme="kafedra"] [data-token="version"] {
+  background: var(--reload-marker);
+  color: var(--reload-on-marker);
+  border-color: transparent;
+}
+
+/* ---------- Paper ---------- */
+
+/* A sheet (draft, preview, publication, material) is paper in both themes: one step above the
+   surface around it, never the old navy. */
+[data-astryx-theme="kafedra"] .astryx-card[data-elevation="low"] {
+  background-color: var(--reload-sheet);
+  border: 1px solid var(--reload-edge);
+  box-shadow: 0 1px 2px var(--reload-shadow), 0 .8rem 1.6rem -1.2rem var(--reload-shadow);
+}
+
+/* ---------- Sign-in ---------- */
+
+.reload-login {
+  background: var(--reload-canvas);
+}
+
+.reload-login-heading {
+  text-align: center;
+  /* The aurora moves; whatever it does, the title and intro keep a quiet ground under them. */
+  background: radial-gradient(farthest-side, var(--reload-veil) 60%, transparent);
+}
+
+.reload-login-icon {
+  width: calc(var(--spacing-12) + var(--spacing-6));
+  height: calc(var(--spacing-12) + var(--spacing-6));
+}
+
+/* No backdrop blur: the card sits over the live aurora, so a blur would be recomputed every frame.
+   The glass is opaque enough on its own. */
+.reload-login-card {
+  background: var(--reload-glass);
+  border: 1px solid var(--reload-edge);
+  border-radius: 1.25rem;
+}
+
+/* A phone: «Войти» has to be on the first screen with room to spare (Linux fonts run taller than
+   macOS ones). The height comes from what a teacher does not need to sign in: the mark, the size
+   of the title and of the intro, the gaps and the card's padding. Controls keep their 44 px. */
+@media (max-width: 40rem) {
+  .reload-login.reload-login {
+    padding: var(--spacing-4) var(--spacing-3);
+  }
+  .reload-login > .astryx-stack.astryx-stack {
+    gap: var(--spacing-4);
+  }
+  .reload-login-heading.reload-login-heading {
+    gap: var(--spacing-2);
+  }
+  .reload-login-icon {
+    width: var(--spacing-11);
+    height: var(--spacing-11);
+  }
+  .reload-login-heading h1.astryx-heading {
+    font-size: 1.75rem;
+    line-height: 1.15;
+  }
+  .reload-login-intro.reload-login-intro {
+    font-size: var(--text-supporting-size);
+    line-height: 1.4;
+  }
+  .reload-login-card.reload-login-card {
+    padding: var(--spacing-4);
+  }
+  .reload-login-card > .astryx-stack.astryx-stack {
+    gap: var(--spacing-4);
+  }
+}
+
+/* A short phone (a small Android): the intro goes; the title says what this is. A short laptop
+   window (1366×768) is wide enough to keep it. */
+@media (max-width: 40rem) and (max-height: 47.5rem) {
+  .reload-login-intro.reload-login-intro {
+    display: none;
+  }
+}
+
+.rb-spotlight-card.reload-role-light {
+  height: 100%;
+  padding: 0;
+  border-radius: var(--radius-container);
+}
+
+.reload-role-light .astryx-selectable-card {
+  background: transparent;
+}
+
+/* ---------- Working screens ---------- */
+
+/* The same sheet as the chat: paper inset from the desk, a hairline edge, light on the top edge. */
+.reload-screen-frame {
+  padding: var(--spacing-2);
+}
+
+.reload-screen {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--reload-edge);
+  border-radius: 1.15rem;
+  background: var(--reload-paper);
+  box-shadow: 0 1px 2px var(--reload-shadow);
+}
+
+.reload-screen-header {
+  background:
+    radial-gradient(ellipse 50% 160% at 82% 0, var(--reload-mint), transparent) 0 0 / 100% 100% no-repeat,
+    radial-gradient(ellipse 40% 140% at 20% 0, var(--reload-sky), transparent) 0 0 / 100% 100% no-repeat,
+    var(--reload-paper);
+}
+
+.reload-shell .reload-screen .astryx-table tbody tr:hover {
+  background: var(--reload-tint);
+}
+
+.reload-shell .astryx-table thead th {
+  font-size: var(--text-supporting-size);
+  color: var(--reload-muted);
+  font-weight: 600;
+}
+
+/* ---------- Motion ---------- */
+
+.reload-greeting, .reload-composer-frame, .reload-actions,
+.reload-login-heading, .reload-login-card, .reload-chat [data-reply] {
+  --reload-enter-from: .6rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reload-greeting, .reload-composer-frame, .reload-actions,
+  .reload-login-heading, .reload-login-card, .reload-chat [data-reply], .reload-thinking {
+    animation: reload-rise .34s cubic-bezier(.2, .65, .25, 1) both;
+  }
+  .reload-composer-frame, .reload-login-card { animation-delay: .07s; }
+  .reload-actions { animation-delay: .14s; }
+  /* Hover never moves a control: a box that shifts under the pointer can leave it, fall back and
+     shift again (a hover jitter that also kept the smoke test from finding a stable link). Hover
+     changes colour and shadow only; a press scales while the button is held. */
+  .reload-action-light, .reload-prompt, .reload-chat-header button,
+  .reload-composer button, .reload-login button, .reload-card {
+    transition: scale .16s ease, border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
+  }
+  .reload-action-light:hover, .reload-action-light:focus-within, .reload-prompt:hover {
+    box-shadow: 0 .45rem 1.3rem var(--reload-halo);
+  }
+  .reload-action-light:active, .reload-prompt:active, .reload-composer button:not(:disabled):active,
+  .reload-chat-header button:not(:disabled):active, .reload-login button:not(:disabled):active {
+    translate: 0;
+    scale: .97;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reload-greeting, .reload-composer-frame, .reload-actions,
+  .reload-login-heading, .reload-login-card, .reload-chat [data-reply], .reload-thinking {
+    animation: reload-fade .15s linear both;
+  }
+}
+
+@keyframes reload-rise {
+  from { opacity: 0; translate: 0 var(--reload-enter-from, .3rem); }
+  to { opacity: 1; translate: 0; }
+}
+
+@keyframes reload-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- Narrow ---------- */
+
+@media (max-width: 39.99rem) {
+  .reload-chat { padding: var(--spacing-1); }
+  .reload-landing { padding-top: var(--spacing-5); }
+  .reload-greeting { margin-bottom: var(--spacing-3); }
+  .reload-greeting p { max-width: 19rem; }
+  .reload-turn { padding: var(--spacing-2) var(--spacing-3); }
+  .reload-screen-frame { padding: var(--spacing-1); }
+}

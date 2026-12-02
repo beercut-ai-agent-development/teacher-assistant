@@ -6,13 +6,15 @@ import { draftKeys } from './drafts'
 
 export const publicationKeys = {
   all: ['publications'] as const,
+  previews: ['previews'] as const,
   preview: (id: string) => ['previews', id] as const,
 }
 
-export function usePublications() {
+export function usePublications(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: publicationKeys.all,
     queryFn: () => api.get<PublicationsResponse>('/api/publications'),
+    enabled: options.enabled ?? true,
   })
 }
 
@@ -25,13 +27,16 @@ export function useConfirmPreview() {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: publicationKeys.all })
       void queryClient.invalidateQueries({ queryKey: draftKeys.all })
+      void queryClient.invalidateQueries({ queryKey: publicationKeys.previews })
     },
   })
 }
 
 /** `POST /api/previews/{id}/cancel`: the preview is cancelled, nothing is published. */
 export function useCancelPreview() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (previewId: string) => api.post<Preview>(`/api/previews/${encodeURIComponent(previewId)}/cancel`),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: publicationKeys.previews }),
   })
 }

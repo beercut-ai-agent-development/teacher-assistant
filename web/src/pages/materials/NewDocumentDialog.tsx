@@ -71,6 +71,7 @@ export function NewDocumentDialog({
           <LayoutContent>
             <VStack gap={4}>
               <Selector
+                indicatorPosition="start"
                 label="Курс"
                 options={courses.map(c => ({ value: c.id, label: c.title }))}
                 value={course}
@@ -112,4 +113,3 @@ export function NewDocumentDialog({
     </Dialog>
   )
 }
-

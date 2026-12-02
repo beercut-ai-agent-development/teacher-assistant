@@ -478,3 +478,46 @@ README (`AgentReply` table) and `docs/ARCHITECTURE.md` (the reply's fields; the 
 
 Finish: the full suite once, both ruff commands, the offline scenario run 13 of 13 (never without
 `--offline`).
+
+---
+
+### Task 10: The slide's example is about the topic
+
+The first run of the scenarios against the real model passed 13 of 13, but its S9 deck («Сделай слайды по
+JOIN для ИС-21») shows on the slide «Объяснение с примером» a query from the section «Практика по
+агрегации» (`SELECT customer_id, COUNT(*) … GROUP BY … HAVING …`) — no JOIN in it — and the scenario's check
+«есть пример: SQL-запрос с JOIN» passed all the same. Two defects; one `fix:` commit, tests first.
+
+**Files:**
+- Modify: `app/agent/drafting.py` (`slides_plan`), `app/agent/turn_creation.py` (`_slides`, the lookup),
+  `scripts/run_scenarios.py` (S9's example check), `docs/ARCHITECTURE.md` (the slides section)
+- Test: `tests/test_drafting.py`, `tests/test_agent.py`, `tests/test_scenario_checks.py`,
+  `tests/test_scenarios_offline.py`
+
+1. **The example is chosen by the topic.** Today `slides_plan` takes the first fenced code block among the
+   context sections, whatever it is about. After: the words of the deck's topic (the plan's search and the
+   lesson's topic, as `slides_plan` already receives them; words of three letters or more, compared without
+   case) decide — the example is the first code block, in the order of the context sections, whose CODE
+   contains one of those words; if no such block is among the context sections, the server makes one more
+   local lookup in the course (the topic as the query, through the store, no extra trace step — like the
+   format lookup) and takes the first section whose code contains a topic word; only if the course has no
+   such code does the deck take the first code block of the context, and with no code at all it has no
+   example (as today). The section the example came from is among the sources, as today.
+   Tests: context sections «Практика по агрегации» (a `GROUP BY` query) then «Лекция 4 — INNER JOIN» (a
+   JOIN query) with the topic «SQL JOIN» → the JOIN query and the lecture as the source; context with only
+   the aggregation section, the lecture found by the lookup → the JOIN query; a course without any JOIN
+   code → the first block; through `Agent.handle` with the seeded demo set and a scripted plan whose search
+   is the one of the real run (see the protocol copy below) → the deck's example contains `JOIN`.
+2. **The scenario's check reads the example itself.** S9's «есть пример: SQL-запрос с JOIN» must take the
+   example's own text box (the monospace block the builder writes — find it the way the PPTX tests do) and
+   require that its text starts with an SQL keyword and contains `JOIN`; a deck whose example is the
+   aggregation query must FAIL the check. Unit test with exactly that deck:
+   `.superpowers/sdd/2026-11-28-coursework-backend/real-run-1/s9-slides.pptx` is the real file — copy it into
+   `tests/fixtures/` under a clear name and assert the check fails on it.
+
+The copy of the real run's protocol for reference (do not commit it):
+`.superpowers/sdd/2026-11-28-coursework-backend/real-run-1/protocol.md` — its S9 block shows the sources of
+that turn.
+
+Finish: the full suite once, both ruff commands, the offline scenario run 13 of 13 (never without
+`--offline`).

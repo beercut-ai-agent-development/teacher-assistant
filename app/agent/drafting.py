@@ -13,6 +13,7 @@ from pydantic import BaseModel, field_validator
 
 from app.export.pptx import BULLET_CHARS, PresentationPlan
 from app.sources.materials import Section, SectionHit
+from app.sources.text import stem_tokens
 
 STAGE_TITLES = (
     "Организационный момент и цели",
@@ -282,6 +283,37 @@ def first_sentence(text: str) -> str:
     return _bullet(found[0] if found else text)
 
 
+_WORD = re.compile(r"\w{3,}")
+
+
+def topic_words(*texts: str) -> list[str]:
+    """The words of three letters or more of the texts, lower-cased, each once, in order."""
+    return list(dict.fromkeys(w.lower() for text in texts for w in _WORD.findall(text)))
+
+
+def _topical_code(sections: Sequence[Section], words: Sequence[str]) -> tuple[Section, str] | None:
+    """The code block, with its section, whose code holds the most distinct words as whole
+    words (case aside); a tie keeps the first in order; None when no block holds one."""
+    patterns = [re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.IGNORECASE) for word in words]
+    best: tuple[Section, str] | None = None
+    most = 0
+    for section in sections:
+        for block in _CODE_BLOCK.finditer(section.text):
+            count = sum(1 for pattern in patterns if pattern.search(block[1]))
+            if count > most:
+                best, most = (section, block[1]), count
+    return best
+
+
+def _titled_code(sections: Sequence[Section], stems: set[str]) -> tuple[Section, str] | None:
+    """The first code block of the first section whose title shares a stem with `stems`."""
+    for section in sections:
+        if stems & set(stem_tokens(section.section_title)):
+            if block := _CODE_BLOCK.search(section.text):
+                return section, block[1]
+    return None
+
+
 def slides_plan(
     *,
     topic: str,
@@ -291,12 +323,20 @@ def slides_plan(
     context: Sequence[Section],
     points: Sequence[str],
     format_override: Section | None = None,
+    search: str = "",
+    lookup: Callable[[str], Sequence[Section | SectionHit]] | None = None,
 ) -> tuple[PresentationPlan, list[Section]]:
     """The deck and the sections quoted on it, in slide order and each once.
 
     Everything is quoted from the materials except the model's points; an empty section, or no
     point left, falls back to the next rule, so no slide is ever empty. `format_override` is the
     format section the teacher chose over the base one (D5).
+
+    The example is the code block of the context whose code holds the most words of the topic
+    and of the plan's `search` as whole words (a tie: the first); without one, the same among
+    the sections `lookup` finds for those words (no words, no lookup); without one, the first
+    block of a section whose title shares a stem with those words, in the context, then among
+    the looked-up sections; without one, the first code block of the context; else none.
     """
     title = _bullet(topic) or DEFAULT_TOPIC
     quoted: list[Section] = []
@@ -310,12 +350,22 @@ def slides_plan(
         quoted.append(intro)
     else:
         goals = [_bullet(f"Тема занятия: {title}")]
+    words = topic_words(topic, search)
+    stems = set(stem_tokens(" ".join(words)))
+    found = _topical_code(context, words)
+    looked_up: list[Section] = []
+    if found is None and lookup is not None and words:
+        looked_up = [_as_section(s) for s in lookup(" ".join(words))]
+        found = _topical_code(looked_up, words)
+    found = found or _titled_code(context, stems) or _titled_code(looked_up, stems)
+    if found is None:
+        found = next(
+            ((s, m[1]) for s in context if (m := _CODE_BLOCK.search(s.text)) is not None), None
+        )
     example: str | None = None
-    for section in context:
-        if found := _CODE_BLOCK.search(section.text):
-            example = found[1]
-            quoted.append(section)
-            break
+    if found is not None:
+        section, example = found
+        quoted.append(section)
     by_role = _by_role(base_sections)
     if format_override is not None:
         by_role["format"] = format_override

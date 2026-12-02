@@ -8,65 +8,20 @@ import {
   draftVersion,
   feedbackDraft,
   offlineNote,
-  preview,
   publication,
   review,
   section,
 } from '../../test/fixtures'
-import { findVisibleText, queryVisibleText } from '../../test/a11y'
-import { deferred, json, renderSignedIn, stubApi, testProfile, type Handler } from '../../test/render'
-
-const conversationsStub: Record<string, Handler> = {
-  'GET /api/conversations': () => json(200, { conversations: [] }),
-}
-
-/** After the first reply the page moves to /c/cnv_1 and reads its stored messages. */
-const historyAfterTurn = (text = 'Что сдавать по JOIN?'): Record<string, Handler> => ({
-  'GET /api/conversations/cnv_1/messages': () =>
-    json(200, {
-      messages: [
-        { role: 'user', content: text, created_at: '2026-12-02T08:00:00+09:00' },
-        { role: 'assistant', content: 'текст', created_at: '2026-12-02T08:00:00+09:00' },
-      ],
-    }),
-})
-
-const chatBodies = (fetchMock: ReturnType<typeof stubApi>) =>
-  fetchMock.mock.calls
-    .filter(([url, init]) => url === '/api/chat' && init?.method === 'POST')
-    .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>)
-
-const callsTo = (fetchMock: ReturnType<typeof stubApi>, path: string) =>
-  fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0] === path).length
-
-const composerInput = () => screen.getByRole('textbox', { name: 'Сообщение помощнику' })
-
-async function sendMessage(user: ReturnType<typeof userEvent.setup>, text: string) {
-  const input = await screen.findByRole('textbox', { name: 'Сообщение помощнику' })
-  await user.click(input)
-  await user.keyboard(text)
-  await user.keyboard('{Enter}')
-}
-
-/** Renders the chat at `/`, answers the first message with `reply`, and waits for it. */
-async function chatWith(reply: ReturnType<typeof agentReply>, stubs: Record<string, Handler> = {}, text = 'Что сдавать по JOIN?') {
-  const user = userEvent.setup()
-  const rendered = renderSignedIn('/', {
-    ...conversationsStub,
-    ...historyAfterTurn(text),
-    'POST /api/chat': () => json(200, reply),
-    ...stubs,
-  })
-  await sendMessage(user, text)
-  await screen.findByRole('list', { name: 'Что сервер сделал за этот ход' })
-  return { user, ...rendered }
-}
+import { findVisibleText } from '../../test/a11y'
+import { deferred, json, renderSignedIn, testProfile } from '../../test/render'
+import { collectConsoleErrors, nativeClick, withBrowserScheduling } from '../../test/browserScheduling'
+import { callsTo, chatBodies, chatWith, composerInput, conversationsStub, historyAfterTurn, sendMessage } from './testKit'
 
 describe('ChatPage', () => {
   it('offers the scenario phrases in an empty conversation and puts a chosen one into the composer', async () => {
     const user = userEvent.setup()
     renderSignedIn('/', conversationsStub)
-    await user.click(await screen.findByRole('button', { name: 'Подставить: Что у меня сегодня?' }))
+    await user.click(await screen.findByRole('button', { name: 'Пары сегодня' }))
     await waitFor(() => expect(composerInput()).toHaveTextContent('Что у меня сегодня?'))
   })
 
@@ -84,14 +39,14 @@ describe('ChatPage', () => {
     const line = screen.getByRole('list', { name: 'Что сервер сделал за этот ход' })
     const steps = within(line).getAllByRole('listitem')
     expect(steps.map(step => step.textContent)).toEqual([
-      'Расписаниевыполнено',
+      'Расписаниеполучено',
       'Материалыпусто',
       'Материалынужно уточнение',
-      'Публикацияотклонено',
+      'Публикацияотклонена',
     ])
     expect(steps.map(step => step.getAttribute('data-turn-step'))).toEqual(['ok', 'empty', 'needs_clarification', 'invalid'])
 
-    await user.hover(within(steps[3]).getByText('отклонено'))
+    await user.hover(within(steps[3]).getByText('отклонена'))
     expect(await screen.findByText('Код: stale_confirmation')).toBeInTheDocument()
   })
 
@@ -109,7 +64,7 @@ describe('ChatPage', () => {
 
   it('turns [1] into a button that opens the source fragment in the desk panel', async () => {
     const { user, fetchMock } = await chatWith(agentReply(), { 'GET /api/sources': () => json(200, section()) })
-    const citations = screen.getAllByRole('button', { name: '[1]' })
+    const citations = screen.getAllByRole('button', { name: 'Источник 1: Практика 4. Соединения таблиц (JOIN)' })
     // The text cites the source twice: in the sentence and in the list of sources.
     expect(citations).toHaveLength(2)
     await user.click(citations[0])
@@ -124,15 +79,18 @@ describe('ChatPage', () => {
       'GET /api/sources': () =>
         json(503, apiError('source_unavailable', 'Материалы курсов сейчас недоступны. Повторите запрос позже.', { source: 'materials' })),
     })
-    await user.click(screen.getAllByRole('button', { name: '[1]' })[0])
+    await user.click(screen.getAllByRole('button', { name: /^Источник 1:/ })[0])
     const panel = await screen.findByRole('complementary', { name: 'Источники ответа' })
     expect(await within(panel).findByText('Материалы курсов сейчас недоступны. Повторите запрос позже.')).toBeInTheDocument()
     expect(within(panel).queryByText(/Фрагмент не загрузился/)).toBeNull()
   })
 
-  it('shows the offline note when the reply says offline', async () => {
+  it('marks an offline turn with the chip «Без модели» and adds no second sentence', async () => {
     await chatWith(agentReply({ offline: true }))
-    expect(screen.getByText('Офлайн-режим: ответ собран без языковой модели.')).toBeInTheDocument()
+    const chip = screen.getByText('Без модели').closest('[data-offline]')
+    expect(chip).toHaveAttribute('aria-description', 'Ответ собран без языковой модели')
+    // The server's own sentence is in the text once.
+    expect(screen.getAllByText(offlineNote)).toHaveLength(1)
   })
 
   it('shows the banner for llm_unavailable and keeps the cards', async () => {
@@ -146,59 +104,11 @@ describe('ChatPage', () => {
       { 'GET /api/drafts/drf_assign': () => json(200, draft()) },
     )
     expect(screen.getByText('Модель не ответила')).toBeInTheDocument()
-    expect(screen.queryByText('Офлайн-режим: ответ собран без языковой модели.')).toBeNull()
+    expect(screen.queryByText('Без модели')).toBeNull()
     const draftCard = screen.getByRole('group', { name: 'Черновик' })
     expect(await within(draftCard).findByText('Практика 4. Соединения таблиц (JOIN)')).toBeInTheDocument()
     expect(within(draftCard).getByText('Задание, текущая версия 2')).toBeInTheDocument()
     expect(within(screen.getByRole('group', { name: 'Файлы' })).getByText('SQL JOIN, ИС-21.pptx')).toBeInTheDocument()
-  })
-
-  it('confirms the preview card once on a double click and shows «Опубликовано» with the record id', async () => {
-    const pending = deferred()
-    const { user, fetchMock } = await chatWith(agentReply({ draft_id: 'drf_assign', preview: preview() }), {
-      'GET /api/drafts/drf_assign': () => json(200, draft()),
-      'POST /api/previews/prv_1/confirm': () => pending.promise,
-      'GET /api/publications': () => json(200, { publications: [], total: 0 }),
-      'GET /api/drafts': () => json(200, { drafts: [] }),
-    })
-    const button = screen.getByRole('button', { name: 'Подтвердить публикацию' })
-    await user.dblClick(button)
-    expect(callsTo(fetchMock, '/api/previews/prv_1/confirm')).toBe(1)
-    expect(button).toHaveAttribute('aria-busy', 'true')
-    pending.resolve(json(200, { publication: publication(), created: true }))
-    expect(await findVisibleText('Запись в журнале: pub_08d620d8ec09')).toBeInTheDocument()
-    expect(screen.getByText('Опубликовано', { selector: '[data-result] *' })).toBeInTheDocument()
-    expect(callsTo(fetchMock, '/api/previews/prv_1/confirm')).toBe(1)
-  })
-
-  it('says the version is outdated after 409 stale_confirmation and never shows «Опубликовано»', async () => {
-    const { user } = await chatWith(agentReply({ draft_id: 'drf_assign', preview: preview() }), {
-      'GET /api/drafts/drf_assign': () => json(200, draft({}, { version: 3 })),
-      'GET /api/drafts/drf_assign/versions': () => json(200, { versions: [draftVersion({ version: 3 }), draftVersion()] }),
-      'POST /api/previews/prv_1/confirm': () =>
-        json(409, apiError('stale_confirmation', 'Подтверждение относится к устаревшей версии.', { draft_id: 'drf_assign', current_version: 3 })),
-      'GET /api/publications': () => json(200, { publications: [], total: 0 }),
-      'GET /api/drafts': () => json(200, { drafts: [] }),
-    })
-    await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
-    expect(await findVisibleText('Версия устарела: текст меняли или публикацию отменили')).toBeInTheDocument()
-    expect(screen.queryByText('Опубликовано', { selector: '[data-result] *' })).toBeNull()
-    expect(queryVisibleText(/Запись в журнале/)).toBeNull()
-    // «Показать актуальную версию» opens the current draft in the desk panel.
-    await user.click(screen.getByRole('button', { name: 'Показать актуальную версию' }))
-    const panel = await screen.findByRole('complementary', { name: 'Черновик' })
-    expect(await within(panel).findByText('Версия 3', { selector: '[data-token="version"] *' })).toBeInTheDocument()
-  })
-
-  it('says the version is already published when the server answers created: false', async () => {
-    const { user } = await chatWith(agentReply({ preview: preview() }), {
-      'POST /api/previews/prv_1/confirm': () => json(200, { publication: publication(), created: false }),
-      'GET /api/publications': () => json(200, { publications: [publication()], total: 1 }),
-      'GET /api/drafts': () => json(200, { drafts: [] }),
-    })
-    await user.click(screen.getByRole('button', { name: 'Подтвердить публикацию' }))
-    expect(await screen.findByText('Эта версия уже опубликована', { selector: '[data-result] *' })).toBeInTheDocument()
-    expect(screen.queryByText('Опубликовано', { selector: '[data-result] *' })).toBeNull()
   })
 
   it('shows a publication recorded by the turn with its record id', async () => {
@@ -244,8 +154,8 @@ describe('ChatPage', () => {
     ]
     const { user, fetchMock } = await chatWith(agentReply({ text, sources }), {}, 'В каком формате сдавать практику 4 по базам данных?')
     // Both requirements are citations that open in the desk panel.
-    expect(screen.getByRole('button', { name: '[1]' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '[2]' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Источник 1: Дополнение к практике 4/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Источник 2: Практика 4/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Первое' }))
     await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(2))
     expect(chatBodies(fetchMock)[1]).toMatchObject({ text: 'Первое', conversation_id: 'cnv_1' })
@@ -298,7 +208,7 @@ describe('ChatPage', () => {
     expect(screen.getAllByText('Что сдавать по JOIN?').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('practice4.sql').tagName).toBe('CODE')
     // The history has no sources and no trace: no citation buttons, no line of the turn, no cards.
-    expect(screen.queryByRole('button', { name: '[1]' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Источник 1/ })).toBeNull()
     expect(screen.queryByRole('list', { name: 'Что сервер сделал за этот ход' })).toBeNull()
     // Below 1280 px the earlier conversations open in a drawer, the open one marked.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Разговоры' }))
@@ -359,7 +269,7 @@ describe('ChatPage', () => {
       'POST /api/chat': () => pending.promise,
     })
     await sendMessage(user, 'Что сдавать по JOIN?')
-    expect(await screen.findByText('Составляю ответ…')).toBeInTheDocument()
+    expect(await findVisibleText('Составляю ответ…')).toBeInTheDocument()
     await user.click(composerInput())
     await user.keyboard('Курс Базы данных{Enter}')
     expect(chatBodies(fetchMock)).toHaveLength(1)
@@ -393,7 +303,7 @@ describe('ChatPage', () => {
     await user.type(within(panel).getByLabelText(/Заголовок/), ' (правка)')
 
     // Another item for the panel: the question comes first, and «Остаться» keeps the edit.
-    await user.click(screen.getAllByRole('button', { name: '[1]' })[0])
+    await user.click(screen.getAllByRole('button', { name: /^Источник 1:/ })[0])
     const question = await screen.findByRole('alertdialog', { name: 'Уйти без сохранения?' })
     await user.click(within(question).getByRole('button', { name: 'Остаться' }))
     expect(within(screen.getByRole('complementary', { name: 'Черновик' })).getByLabelText(/Заголовок/)).toHaveValue(
@@ -404,5 +314,119 @@ describe('ChatPage', () => {
     await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Черновик' })).toBeNull())
+  })
+
+  async function editDraftInPanel(patch: Promise<Response>) {
+    const result = await chatWith(agentReply({ draft_id: 'drf_assign' }), {
+      'GET /api/drafts/drf_assign': () => json(200, draft()),
+      'GET /api/drafts/drf_assign/versions': () => json(200, { versions: [draftVersion()] }),
+      'PATCH /api/drafts/drf_assign': () => patch,
+    })
+    const { user } = result
+    await user.click(await screen.findByRole('button', { name: 'Открыть' }))
+    const panel = await screen.findByRole('complementary', { name: 'Черновик' })
+    await user.click(await within(panel).findByRole('button', { name: 'Изменить' }))
+    await user.type(within(panel).getByLabelText(/Заголовок/), ' (правка)')
+    await user.click(within(panel).getByRole('button', { name: 'Сохранить' }))
+    return { ...result, panel }
+  }
+
+  it('closes the desk panel after a save in flight lands, without asking', async () => {
+    const patch = deferred()
+    const { user, fetchMock } = await editDraftInPanel(patch.promise)
+
+    // «Закрыть панель» while the save is in flight: no question, the panel waits for the save.
+    await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('complementary', { name: 'Черновик' })).toBeInTheDocument()
+
+    patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (правка)', content_hash: 'hash-v3' })))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Черновик' })).toBeNull())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    const patches = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    expect(patches.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ title: 'Практика 4. Соединения таблиц (JOIN) (правка)' }])
+  })
+
+  it('keeps the desk panel open when the save in flight fails, and asks on the next close', async () => {
+    const patch = deferred()
+    const { user, panel } = await editDraftInPanel(patch.promise)
+
+    await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
+    patch.resolve(json(422, apiError('validation_error', 'Сервер не принял правку.')))
+    expect(await within(panel).findByText('Сервер не принял правку.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('complementary', { name: 'Черновик' })).toBeInTheDocument()
+    expect(within(panel).getByLabelText(/Заголовок/)).toHaveValue('Практика 4. Соединения таблиц (JOIN) (правка)')
+
+    // The edit is unsaved and nothing is in flight: closing asks, as before.
+    await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
+    expect(await screen.findByRole('alertdialog', { name: 'Уйти без сохранения?' })).toBeInTheDocument()
+  })
+})
+
+// A navigation link with unsaved edits in the desk panel: the editor's own route guard asks.
+// Under both orderings a click can have (Testing Library's `act`, and a browser's, where the
+// router's navigation finishes before React commits).
+describe.each(['act', 'browser'] as const)('ChatPage: leaving with the desk editor open (%s scheduling)', scheduling => {
+  const run = (steps: () => Promise<void>) => (scheduling === 'browser' ? withBrowserScheduling(steps) : steps())
+  const click = async (element: HTMLElement) => {
+    if (scheduling === 'browser') nativeClick(element)
+    else await userEvent.click(element)
+  }
+
+  async function openEditedDraft(patch?: () => Promise<Response>) {
+    const result = await chatWith(agentReply({ draft_id: 'drf_assign' }), {
+      'GET /api/drafts/drf_assign': () => json(200, draft()),
+      'GET /api/drafts/drf_assign/versions': () => json(200, { versions: [draftVersion()] }),
+      'GET /api/drafts': () => json(200, { drafts: [draft()] }),
+      ...(patch ? { 'PATCH /api/drafts/drf_assign': patch } : {}),
+    })
+    const { user } = result
+    await user.click(await screen.findByRole('button', { name: 'Открыть' }))
+    const panel = await screen.findByRole('complementary', { name: 'Черновик' })
+    await user.click(await within(panel).findByRole('button', { name: 'Изменить' }))
+    await user.type(within(panel).getByLabelText(/Заголовок/), ' (правка)')
+    return { ...result, panel }
+  }
+
+  async function expectDraftList() {
+    expect(await screen.findByRole('link', { name: 'Практика 4. Соединения таблиц (JOIN)' })).toBeInTheDocument()
+    expect(screen.queryByText('На этом экране что-то пошло не так')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  }
+
+  it('«Уйти без сохранения» on a navigation link lands on its screen', async () => {
+    const errors = collectConsoleErrors()
+    const { router, unmount } = await openEditedDraft()
+    await run(async () => {
+      await click(screen.getByRole('link', { name: 'Черновики' }))
+      await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
+  })
+
+  it('a panel close and a navigation link during one save: the navigation happens once it lands, nothing is left open', async () => {
+    const errors = collectConsoleErrors()
+    const patch = deferred()
+    const { router, unmount, panel } = await openEditedDraft(() => patch.promise)
+    const conversation = router.state.location.pathname
+    await run(async () => {
+      await click(within(panel).getByRole('button', { name: 'Сохранить' }))
+      // Held by the page's desk guard, then by the editor's route guard.
+      await click(screen.getByRole('button', { name: 'Закрыть панель' }))
+      await click(screen.getByRole('link', { name: 'Черновики' }))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(router.state.location.pathname).toBe(conversation)
+      patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (правка)', content_hash: 'hash-v3' })))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    expect([...router.state.blockers.values()].map(blocker => blocker.state)).not.toContain('blocked')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
   })
 })

@@ -169,6 +169,7 @@ export function agentReply(overrides: Partial<AgentReply> = {}): AgentReply {
     ],
     sources: [{ anchor: 'db/praktika-4#intro', title: 'Практика 4. Соединения таблиц (JOIN)' }],
     draft_id: null,
+    drafts: [],
     preview: null,
     publication: null,
     offline: true,

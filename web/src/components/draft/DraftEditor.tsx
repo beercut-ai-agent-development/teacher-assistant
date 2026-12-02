@@ -1,6 +1,6 @@
 // The editor of a draft: title, text, group and deadline. Only changed fields are sent; a server
 // message about one field is shown at that field. Leaving with unsaved changes asks first.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput'
@@ -13,7 +13,7 @@ import { ApiError } from '../../api/client'
 import { usePatchDraft } from '../../api/queries'
 import type { Draft, DraftPatch } from '../../api/types'
 import { fromDateTimeField, toDateTimeField } from '../../app/format'
-import { useUnsavedChanges } from '../useUnsavedChanges'
+import { useUnsavedChanges, type EditState } from '../useUnsavedChanges'
 
 const NO_GROUP = 'none'
 const FIELDS = ['title', 'body', 'group_id', 'deadline']
@@ -25,11 +25,14 @@ export interface DraftEditorProps {
   offset: string
   onSaved: (draft: Draft) => void
   onClose: () => void
-  /** Told whether the fields hold unsaved changes (false again when the editor closes). */
-  onDirtyChange?: (isDirty: boolean) => void
+  /**
+   * Told whether the fields hold unsaved changes or a save in flight; 'clean' once a save has landed
+   * (before `onSaved`), 'closed' when the editor goes away. Pass a stable function (a state setter).
+   */
+  onEditStateChange?: (state: EditState) => void
 }
 
-export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyChange }: DraftEditorProps) {
+export function DraftEditor({ draft, groups, offset, onSaved, onClose, onEditStateChange }: DraftEditorProps) {
   const current = draft.current
   const [title, setTitle] = useState(current.title)
   const [body, setBody] = useState(current.body)
@@ -38,19 +41,35 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyCh
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const patch = usePatchDraft(draft.id)
+  // The saved draft, held for one commit: the editor first renders the save as landed, so a request
+  // that waited for it is carried out, and only then reports it (`onSaved` closes the editor).
+  const [saved, setSaved] = useState<Draft | null>(null)
 
   const changes: DraftPatch = {}
   if (title !== current.title) changes.title = title
   if (body !== current.body) changes.body = body
   if (group !== current.group_id) changes.group_id = group
   if (deadline !== current.deadline) changes.deadline = deadline
-  const isDirty = Object.keys(changes).length > 0 && !patch.isSuccess
-  const { guard, dialog } = useUnsavedChanges(isDirty)
+  const editState: EditState = saved
+    ? 'clean'
+    : patch.isPending
+      ? 'saving'
+      : Object.keys(changes).length > 0
+        ? 'dirty'
+        : 'clean'
+  const { guard, dialog } = useUnsavedChanges(editState)
 
   useEffect(() => {
-    onDirtyChange?.(isDirty)
-  }, [isDirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+    onEditStateChange?.(editState)
+  }, [editState, onEditStateChange])
+  useEffect(() => () => onEditStateChange?.('closed'), [onEditStateChange])
+  const latestOnSaved = useRef(onSaved)
+  useEffect(() => {
+    latestOnSaved.current = onSaved
+  })
+  useEffect(() => {
+    if (saved) latestOnSaved.current(saved)
+  }, [saved])
 
   const groupOptions = [
     ...(current.group_id === null ? [{ value: NO_GROUP, label: 'Не выбрана' }] : []),
@@ -69,7 +88,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyCh
     setFieldErrors({})
     setFormError(null)
     patch.mutate(changes, {
-      onSuccess: saved => onSaved(saved),
+      onSuccess: setSaved,
       onError: error => {
         const field = error instanceof ApiError ? error.details.field : undefined
         if (typeof field === 'string' && FIELDS.includes(field)) setFieldErrors({ [field]: error.message })
@@ -86,6 +105,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onDirtyCh
       <TextArea label="Текст" value={body} onChange={setBody} rows={14} status={status('body')} width="100%" />
       <HStack gap={4} wrap="wrap" vAlign="end">
         <Selector
+          indicatorPosition="start"
           label="Группа"
           options={groupOptions}
           value={group ?? NO_GROUP}

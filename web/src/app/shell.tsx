@@ -6,7 +6,7 @@ import { Outlet, useLocation } from 'react-router'
 import { AppShell } from '@astryxdesign/core/AppShell'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { TopNav, TopNavHeading } from '@astryxdesign/core/TopNav'
-import { NavIcon } from '@astryxdesign/core/NavIcon'
+import { Button } from '@astryxdesign/core/Button'
 import { Icon } from '@astryxdesign/core/Icon'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
@@ -14,7 +14,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import {
-  AcademicCapIcon,
+  PlusIcon,
   ArrowRightStartOnRectangleIcon,
   ComputerDesktopIcon,
   MoonIcon,
@@ -24,12 +24,13 @@ import {
 import { useHealth, useModelUsage } from '../api/queries'
 import { formatStandTime } from './format'
 import { isNavSelected, NAV } from './nav'
+import { RouterLink } from './RouterLink'
 import { ScreenLoading } from './ScreenLoading'
 import { useSession } from './session'
 import { useThemeMode, type ThemeMode } from './theme-mode'
 import { NARROW_QUERY, PHONE_BREAKPOINT, PHONE_QUERY, useMediaPreference } from '../motion/useMediaPreference'
 
-function StandClock() {
+export function StandClock() {
   const health = useHealth()
   if (health.data) {
     return (
@@ -97,6 +98,7 @@ function Account({ isCompact }: { isCompact: boolean }) {
 
 export function Shell() {
   const { pathname } = useLocation()
+  const { appearance } = useThemeMode()
   // One source for the breakpoints: AppShell turns the navigation into a drawer below `sm`
   // (PHONE_QUERY). Below `lg` the top bar drops the stand time (it moves under the navigation)
   // and the account name; on a phone it also drops the model status.
@@ -104,16 +106,18 @@ export function Shell() {
   const isNarrow = useMediaPreference(NARROW_QUERY)
   return (
     <AppShell
+      className="reload-shell"
+      data-appearance={appearance}
       contentPadding={0}
       mobileNav={{ breakpoint: PHONE_BREAKPOINT }}
-      topNav={
+      topNav={isPhone ? (
         <TopNav
           label="Верхняя панель"
           heading={
             <TopNavHeading
               heading={isPhone ? 'Помощник' : 'Помощник преподавателя'}
               headingHref="/"
-              logo={<NavIcon icon={<Icon icon={AcademicCapIcon} size="sm" />} />}
+              logo={<img className="reload-logo-icon" src="/brand/icon.svg" alt="" />}
             />
           }
           endContent={
@@ -125,19 +129,27 @@ export function Shell() {
             </HStack>
           }
         />
-      }
+      ) : undefined}
       sideNav={
         <SideNav
           aria-label="Разделы"
+          className="reload-nav"
+          header={
+            <VStack padding={3} gap={4}>
+              <RouterLink href="/" aria-label="Помощник преподавателя">
+                <img className="reload-brand" src={`/brand/lockup-${appearance}.svg`} alt="" />
+              </RouterLink>
+              <Button label="Новый разговор" href="/" variant="secondary" icon={<Icon icon={PlusIcon} />} />
+            </VStack>
+          }
           footer={
-            isNarrow ? (
-              <VStack paddingInline={2} paddingBlock={2}>
-                <StandClock />
-              </VStack>
-            ) : undefined
+            <VStack gap={2} padding={3}>
+              {!isPhone && <><Account isCompact={false} /><ThemeSwitch /><ModelStatus /></>}
+              <StandClock />
+            </VStack>
           }>
-          <SideNavSection title="Разделы" isHeaderHidden>
-            {NAV.map(entry => (
+          <SideNavSection title="Рабочее пространство">
+            {NAV.filter(entry => entry.section === 'workspace').map(entry => (
               <SideNavItem
                 key={entry.path}
                 label={entry.label}
@@ -145,6 +157,12 @@ export function Shell() {
                 href={entry.path}
                 isSelected={isNavSelected(entry, pathname)}
               />
+            ))}
+          </SideNavSection>
+          <SideNavSection title="Система">
+            {NAV.filter(entry => entry.section === 'system').map(entry => (
+              <SideNavItem key={entry.path} label={entry.label} icon={entry.icon}
+                href={entry.path} isSelected={isNavSelected(entry, pathname)} />
             ))}
           </SideNavSection>
         </SideNav>
