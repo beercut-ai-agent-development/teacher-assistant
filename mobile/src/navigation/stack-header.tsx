@@ -1,5 +1,6 @@
-// Stack options shared by the tab stacks («Черновики», «Ещё»): our header with «Назад» on pushed
-// screens and the screen's `headerRight` at the end of the title row.
+// Stack options shared by the stacks of «Черновики» (pushed over the tabs) and «Ещё»: our header with
+// «Назад» wherever the native stack offers a way back (a pushed screen, or the drafts' first screen
+// over the tabs) and the screen's `headerRight` at the end of the title row.
 import type { NativeStackHeaderProps } from 'expo-router'
 
 import { useTheme } from '@/theme'

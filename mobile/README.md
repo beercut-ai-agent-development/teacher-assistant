@@ -88,7 +88,7 @@ npm run api:types    # regenerate src/api/schema.d.ts from the backend on :8010
 
 | Path | What |
 |---|---|
-| `src/app/` | routes: `sign-in`, tabs `(app)/` — `index` (Чат), `schedule` (Расписание), `submissions/` (Работы: `index`, `[id]`, `paste`), `more/` (Ещё: `publications/`, `files`, `materials/`, `audit`, `stand`); `drafts/` (`index`, `[id]`, `preview/[id]`) is a tab without a button, opened from «Ещё» and the chat's cards |
+| `src/app/` | routes: `sign-in`, tabs `(app)/` — `index` (Чат), `schedule` (Расписание), `submissions/` (Работы: `index`, `[id]`, `paste`), `more/` (Ещё: `publications/`, `files`, `materials/`, `audit`, `stand`); `drafts/` (`index`, `[id]`, `preview/[id]`) is a stack pushed over the tabs (from the chat's cards, a publication and «Ещё»), so «Назад» and the swipe return where it was opened |
 | `src/components/` | components taking data through props: `ChatComposer`, `ChatReply`, `DocumentEditor`, `DraftSheet`, `PreviewCard`, `PublicationSteps`, `Stamp`, `PlainText`, `MarkdownText`, `CountingNumber`, `WorkspaceTile`; `chat/` (`AssistantOrb`, `TurnLine`, `ReplyText`, `cards`, `ChatPreviewCard`, `ChatSheet`), `draft/` (`DraftEditor`, `DraftPublication`, `Versions`), `stand/` (`StandSections`) |
 | `src/api/` | `client.ts` (fetch + bearer token), `errors.ts` (ApiError, sentences), `types.ts`, `schema.d.ts` (generated), `queries/` (TanStack Query hooks and `queryKeys`), `query-client.ts` |
 | `src/session/` | `SessionProvider`, `useSession()`; token in SecureStore; one 401 handler; `roles.ts` |

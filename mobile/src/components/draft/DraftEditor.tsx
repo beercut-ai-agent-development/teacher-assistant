@@ -75,7 +75,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose }: DraftEd
   const [formError, setFormError] = useState<string | null>(null)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const patch = usePatchDraft(draft.id)
-  // Leaving while the save is in flight («Назад», the swipe back, the tab pressed again) waits for
+  // Leaving while the save is in flight («Назад» or the swipe back, to the chat or the list) waits for
   // it: the step back goes on once the save lands and is dropped when it fails, so the editor stays
   // with the error and the typed text. Nothing asks about changes that are being saved.
   const leaveAfterSave = useRef<(() => void) | null>(null)

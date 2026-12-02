@@ -1,6 +1,9 @@
 // The root: providers, the splash held until the stored token has been read, and the two guarded
-// branches — the sign-in screen without a token, the tabs with one. A sign-out anywhere (a 401
-// included) flips the guard and the router shows the sign-in screen.
+// branches — the sign-in screen without a token; with one, the tabs and the drafts' stack, which is
+// pushed over the tabs. So a draft opened from any tab (the chat's cards, a publication, «Ещё» →
+// «Черновики») has «Назад» and the swipe back to where it was opened, and leaving it is a removal
+// that waits for a save in flight. A sign-out anywhere (a 401 included) flips the guard and the
+// router shows the sign-in screen.
 import { QueryClientProvider } from '@tanstack/react-query'
 import { SplashScreen, Stack, ThemeProvider } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
@@ -12,6 +15,9 @@ import { createQueryClient, wireQueryToNative } from '@/api/query-client'
 import { navigationTheme } from '@/navigation/theme'
 import { SessionProvider, useSession } from '@/session'
 import { useTheme } from '@/theme'
+
+// A link straight to a draft opens it over the tabs too, not as the only screen with no way out.
+export const unstable_settings = { anchor: '(app)' }
 
 void SplashScreen.preventAutoHideAsync()
 wireQueryToNative()
@@ -32,6 +38,7 @@ function RootNavigator() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.paper } }}>
         <Stack.Protected guard={!!token}>
           <Stack.Screen name="(app)" />
+          <Stack.Screen name="drafts" />
         </Stack.Protected>
         <Stack.Protected guard={!token}>
           <Stack.Screen name="sign-in" />

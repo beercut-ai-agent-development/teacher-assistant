@@ -35,7 +35,7 @@ export function openSource(anchor: string) {
 
 export interface DraftSheetProps {
   draftId: string
-  /** Where a prepared preview opens; the preview screen of the drafts tab by default. */
+  /** Where a prepared preview opens; the drafts' preview screen by default. */
   onOpenPreview?: (preview: Preview) => void
   /** Where a source opens; the material's section by default. */
   onOpenSource?: (anchor: string) => void

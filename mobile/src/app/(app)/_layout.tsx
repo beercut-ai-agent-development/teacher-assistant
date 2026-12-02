@@ -36,10 +36,6 @@ export default function AppTabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Чат', tabBarIcon: tabIcon('chatbubbles-outline') }} />
       <Tabs.Screen name="schedule" options={{ title: 'Расписание', tabBarIcon: tabIcon('calendar-outline') }} />
       <Tabs.Screen
-        name="drafts"
-        options={{ title: 'Черновики', headerShown: false, tabBarButton: () => null, tabBarItemStyle: { display: 'none' } }}
-      />
-      <Tabs.Screen
         name="submissions"
         options={{ title: 'Работы', headerShown: false, tabBarIcon: tabIcon('clipboard-outline') }}
       />
