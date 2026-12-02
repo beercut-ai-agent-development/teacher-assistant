@@ -5,10 +5,12 @@
 #   deploy/rollout.sh [--dry-run] [--allow-dirty] [--public-url https://...] HOST [DIR]
 #
 # HOST is an ssh destination (user@host); DIR defaults to /opt/teacher-assistant.
-# Uncommitted changes under app/, web/ or deploy/ are refused unless --allow-dirty is given.
-# Every command that changes something is printed before it runs; read-only queries (git,
-# docker inspect and ps, file tests on the server) are not. The script never reads, copies
-# or prints the server's .env.
+# Run it from a git checkout. Uncommitted changes to what is copied (app/, web/, deploy/,
+# pyproject.toml, uv.lock, .python-version) are refused unless --allow-dirty is given.
+# Commands that change the stand are printed before they run, except the write of the
+# settings file (DIR/.env, created once) and the opening of the lock file; read-only queries
+# (git, docker inspect and ps, file tests on the server) are not printed. The script never
+# reads, copies or prints the server's .env.
 # Local side: macOS or Linux (bash 3.2+, npm, rsync, ssh). Server side: Linux, bash, flock, Docker.
 set -euo pipefail
 
@@ -21,7 +23,7 @@ APP_UID=10001
 APP_GID=10001
 
 usage() {
-    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-2}"
 }
 
@@ -162,8 +164,10 @@ backup_database() {
         run chown -h -- "$APP_UID:$APP_GID" "$backups" || return 1
     fi
     # An existing one is closed from inside: `.` is the directory entered, never a link.
-    if ! (cd -P -- "$dir" && top=$PWD && cd -P -- data/backup && [ "$PWD" = "$top/data/backup" ] &&
-        run chmod -- 700 .); then
+    # pwd -P asks the kernel; $PWD is the string bash resolved before its chdir.
+    if ! (cd -P -- "$dir" && top=$(/bin/pwd -P) && cd -P -- data/backup &&
+        [ "$(/bin/pwd -P)" = "$top/data/backup" ] &&
+        printf '  in %s:\n' "$top/data/backup" && run chmod -- 700 .); then
         printf 'refusing: %s is not a real directory; nothing was swapped\n' "$backups" >&2
         return 1
     fi
@@ -190,7 +194,9 @@ prune_backups() (
     [ -e "$backups" ] || [ -L "$backups" ] || return 0
     # Delete relative to the directory entered here and compared with its real path: a link
     # in place of data or data/backup, or a rename of either, cannot redirect a deletion.
-    if ! { cd -P -- "$1" && dir=$PWD && cd -P -- data/backup && [ "$PWD" = "$dir/data/backup" ]; }; then
+    # pwd -P asks the kernel; $PWD is the string bash resolved before its chdir.
+    if ! { cd -P -- "$1" && dir=$(/bin/pwd -P) && cd -P -- data/backup &&
+        [ "$(/bin/pwd -P)" = "$dir/data/backup" ]; }; then
         printf 'refusing to prune: %s is not a real directory\n' "$backups" >&2
         return 1
     fi
@@ -217,6 +223,7 @@ prune_backups() (
         for name in "${stamps[@]}"; do
             [ "$need" -le 0 ] && break
             [ "$name" = "$keep" ] && continue
+            printf '  in %s:\n' "$dir/data/backup"
             run rm -rf -- "./$name" || return 1
             need=$((need - 1))
         done
@@ -486,11 +493,12 @@ main() {
     # rsync copies the tree, not the commit: say which commit, and refuse anything else.
     say "What is rolled out"
     commit=$(git rev-parse --verify HEAD) || die "cannot tell the commit: not a git checkout?"
-    changes=$(git status --porcelain -- app web deploy) || die "git status failed"
+    changes=$(git status --porcelain -- app web deploy pyproject.toml uv.lock .python-version) ||
+        die "git status failed"
     if [ -n "$changes" ]; then
         printf '%s\n' "$changes" | sed 's/^/    /'
         if [ "$DRY_RUN" = 0 ] && [ "$allow_dirty" = 0 ]; then
-            die "uncommitted changes under app/, web/ or deploy/ (listed above): commit them, or pass --allow-dirty to roll out the tree as it is"
+            die "uncommitted changes to what is copied (listed above): commit them, or pass --allow-dirty to roll out the tree as it is"
         fi
     fi
     printf 'rolling out commit %s%s\n' "$commit" "${changes:+ with the uncommitted changes listed above}"
