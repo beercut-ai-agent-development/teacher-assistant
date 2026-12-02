@@ -1,6 +1,6 @@
 // The editor of a draft: title, text, group and deadline. Only changed fields are sent; a server
 // message about one field is shown at that field. Leaving with unsaved changes asks first.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput'
@@ -25,7 +25,10 @@ export interface DraftEditorProps {
   offset: string
   onSaved: (draft: Draft) => void
   onClose: () => void
-  /** Told whether the fields hold unsaved changes or a save in flight ('clean' again when the editor closes). */
+  /**
+   * Told whether the fields hold unsaved changes or a save in flight; 'clean' once a save has landed
+   * (before `onSaved`), 'closed' when the editor goes away. Pass a stable function (a state setter).
+   */
   onEditStateChange?: (state: EditState) => void
 }
 
@@ -38,23 +41,35 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onEditSta
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const patch = usePatchDraft(draft.id)
+  // The saved draft, held for one commit: the editor first renders the save as landed, so a request
+  // that waited for it is carried out, and only then reports it (`onSaved` closes the editor).
+  const [saved, setSaved] = useState<Draft | null>(null)
 
   const changes: DraftPatch = {}
   if (title !== current.title) changes.title = title
   if (body !== current.body) changes.body = body
   if (group !== current.group_id) changes.group_id = group
   if (deadline !== current.deadline) changes.deadline = deadline
-  const editState: EditState = patch.isPending
-    ? 'saving'
-    : Object.keys(changes).length > 0 && !patch.isSuccess
-      ? 'dirty'
-      : 'clean'
+  const editState: EditState = saved
+    ? 'clean'
+    : patch.isPending
+      ? 'saving'
+      : Object.keys(changes).length > 0
+        ? 'dirty'
+        : 'clean'
   const { guard, dialog } = useUnsavedChanges(editState)
 
   useEffect(() => {
     onEditStateChange?.(editState)
   }, [editState, onEditStateChange])
-  useEffect(() => () => onEditStateChange?.('clean'), [onEditStateChange])
+  useEffect(() => () => onEditStateChange?.('closed'), [onEditStateChange])
+  const latestOnSaved = useRef(onSaved)
+  useEffect(() => {
+    latestOnSaved.current = onSaved
+  })
+  useEffect(() => {
+    if (saved) latestOnSaved.current(saved)
+  }, [saved])
 
   const groupOptions = [
     ...(current.group_id === null ? [{ value: NO_GROUP, label: 'Не выбрана' }] : []),
@@ -73,7 +88,7 @@ export function DraftEditor({ draft, groups, offset, onSaved, onClose, onEditSta
     setFieldErrors({})
     setFormError(null)
     patch.mutate(changes, {
-      onSuccess: saved => onSaved(saved),
+      onSuccess: setSaved,
       onError: error => {
         const field = error instanceof ApiError ? error.details.field : undefined
         if (typeof field === 'string' && FIELDS.includes(field)) setFieldErrors({ [field]: error.message })

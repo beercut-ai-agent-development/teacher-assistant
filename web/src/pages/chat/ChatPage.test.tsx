@@ -14,6 +14,7 @@ import {
 } from '../../test/fixtures'
 import { findVisibleText } from '../../test/a11y'
 import { deferred, json, renderSignedIn, testProfile } from '../../test/render'
+import { collectConsoleErrors, nativeClick, withBrowserScheduling } from '../../test/browserScheduling'
 import { callsTo, chatBodies, chatWith, composerInput, conversationsStub, historyAfterTurn, sendMessage } from './testKit'
 
 describe('ChatPage', () => {
@@ -360,5 +361,72 @@ describe('ChatPage', () => {
     // The edit is unsaved and nothing is in flight: closing asks, as before.
     await user.click(screen.getByRole('button', { name: 'Закрыть панель' }))
     expect(await screen.findByRole('alertdialog', { name: 'Уйти без сохранения?' })).toBeInTheDocument()
+  })
+})
+
+// A navigation link with unsaved edits in the desk panel: the editor's own route guard asks.
+// Under both orderings a click can have (Testing Library's `act`, and a browser's, where the
+// router's navigation finishes before React commits).
+describe.each(['act', 'browser'] as const)('ChatPage: leaving with the desk editor open (%s scheduling)', scheduling => {
+  const run = (steps: () => Promise<void>) => (scheduling === 'browser' ? withBrowserScheduling(steps) : steps())
+  const click = async (element: HTMLElement) => {
+    if (scheduling === 'browser') nativeClick(element)
+    else await userEvent.click(element)
+  }
+
+  async function openEditedDraft(patch?: () => Promise<Response>) {
+    const result = await chatWith(agentReply({ draft_id: 'drf_assign' }), {
+      'GET /api/drafts/drf_assign': () => json(200, draft()),
+      'GET /api/drafts/drf_assign/versions': () => json(200, { versions: [draftVersion()] }),
+      'GET /api/drafts': () => json(200, { drafts: [draft()] }),
+      ...(patch ? { 'PATCH /api/drafts/drf_assign': patch } : {}),
+    })
+    const { user } = result
+    await user.click(await screen.findByRole('button', { name: 'Открыть' }))
+    const panel = await screen.findByRole('complementary', { name: 'Черновик' })
+    await user.click(await within(panel).findByRole('button', { name: 'Изменить' }))
+    await user.type(within(panel).getByLabelText(/Заголовок/), ' (правка)')
+    return { ...result, panel }
+  }
+
+  async function expectDraftList() {
+    expect(await screen.findByRole('link', { name: 'Практика 4. Соединения таблиц (JOIN)' })).toBeInTheDocument()
+    expect(screen.queryByText('На этом экране что-то пошло не так')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  }
+
+  it('«Уйти без сохранения» on a navigation link lands on its screen', async () => {
+    const errors = collectConsoleErrors()
+    const { router, unmount } = await openEditedDraft()
+    await run(async () => {
+      await click(screen.getByRole('link', { name: 'Черновики' }))
+      await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Уйти без сохранения' }))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
+  })
+
+  it('a panel close and a navigation link during one save: the navigation happens once it lands, nothing is left open', async () => {
+    const errors = collectConsoleErrors()
+    const patch = deferred()
+    const { router, unmount, panel } = await openEditedDraft(() => patch.promise)
+    const conversation = router.state.location.pathname
+    await run(async () => {
+      await click(within(panel).getByRole('button', { name: 'Сохранить' }))
+      // Held by the page's desk guard, then by the editor's route guard.
+      await click(screen.getByRole('button', { name: 'Закрыть панель' }))
+      await click(screen.getByRole('link', { name: 'Черновики' }))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(router.state.location.pathname).toBe(conversation)
+      patch.resolve(json(200, draft({}, { version: 3, title: 'Практика 4. Соединения таблиц (JOIN) (правка)', content_hash: 'hash-v3' })))
+      await expectDraftList()
+    })
+    expect(router.state.location.pathname).toBe('/drafts')
+    expect([...router.state.blockers.values()].map(blocker => blocker.state)).not.toContain('blocked')
+    unmount()
+    expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
   })
 })

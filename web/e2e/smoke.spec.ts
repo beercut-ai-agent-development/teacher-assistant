@@ -2,8 +2,12 @@ import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
-async function send(page: Page, text: string) {
+async function waitForTurn(page: Page) {
   await expect(page.locator('.reload-composer[data-thinking]')).toHaveCount(0)
+}
+
+async function send(page: Page, text: string) {
+  await waitForTurn(page)
   const composer = page.getByRole('textbox', { name: 'Сообщение помощнику' })
   await composer.fill(text)
   await composer.press('Enter')
@@ -12,6 +16,8 @@ async function send(page: Page, text: string) {
 /** Sends `text` and returns the reply to it, once it is on the page (not an earlier reply). */
 async function ask(page: Page, text: string) {
   const replies = page.locator('[data-reply]')
+  // Counted once the previous turn has finished, so its reply cannot stand for this one.
+  await waitForTurn(page)
   const before = await replies.count()
   await send(page, text)
   await expect(replies).toHaveCount(before + 1)
@@ -196,11 +202,15 @@ test('«Сохранить» и сразу «Закрыть панель»: па
   await card.getByRole('button', { name: 'Открыть' }).click()
   await draft.getByRole('button', { name: 'Изменить' }).click()
   const body = draft.getByRole('textbox', { name: 'Текст', exact: true })
+  const original = await body.inputValue()
   const line = `Строка из проверки сохранения ${Date.now()}.`
-  await body.fill(`${await body.inputValue()}\n${line}`)
+  await body.fill(`${original}\n${line}`)
   const saved = page.waitForResponse(response => response.request().method() === 'PATCH' && response.url().includes('/api/drafts/'))
   await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await page.getByRole('button', { name: 'Закрыть панель' }).click()
+  // The save is still held (700 ms): the panel waits for it without asking.
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(draft).toBeVisible()
   expect((await saved).ok()).toBe(true)
   await expect(draft).toBeHidden()
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
@@ -208,6 +218,36 @@ test('«Сохранить» и сразу «Закрыть панель»: па
   await card.getByRole('button', { name: 'Открыть' }).click()
   await expect(draft.getByText(line)).toBeVisible()
   await expect(draft.getByRole('textbox', { name: 'Текст', exact: true })).toHaveCount(0)
+
+  // The shared draft goes back to the text it had, for the tests after this one.
+  await draft.getByRole('button', { name: 'Изменить' }).click()
+  await body.fill(original)
+  await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(body).toBeHidden()
+  await expect(draft.getByText(line)).toHaveCount(0)
+})
+
+test('«Уйти без сохранения» со страницы черновика открывает список черновиков', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await send(page, 'Подготовь план занятия и задание по JOIN для ИС-21')
+  await expect(page.getByRole('group', { name: 'Черновик', exact: true })).toHaveCount(2)
+  await page.getByRole('link', { name: 'Черновики', exact: true }).click()
+  await page.getByRole('link', { name: /Практика 4/ }).first().click()
+  await page.getByRole('button', { name: 'Изменить' }).click()
+  await page.getByRole('textbox', { name: 'Заголовок' }).fill('Правка, которую бросают')
+  await page.getByRole('link', { name: 'Все черновики' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Уйти без сохранения' }).click()
+  await expect(page).toHaveURL(/\/drafts$/)
+  await expect(page.getByRole('heading', { name: 'Черновики', level: 1 })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Практика 4/ }).first()).toBeVisible()
+  await expect(page.getByText('На этом экране что-то пошло не так')).toHaveCount(0)
+  expect(errors.filter(error => /Invalid blocker/.test(error))).toEqual([])
 })
 
 for (const colorScheme of ['light', 'dark'] as const) {

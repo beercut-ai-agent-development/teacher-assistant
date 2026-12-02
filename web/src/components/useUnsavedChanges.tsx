@@ -6,13 +6,18 @@
 // The rule lives here. A request to leave while a save is in flight waits for it, without asking:
 // the save lands → the request is carried out; it fails → the request is dropped and the editor stays
 // with its error. The question never outlives the unsaved state: once nothing is unsaved, it closes
-// and the request it held is carried out.
+// and the request it held is carried out. An editor that goes away without its changes saved
+// ('closed') carries nothing out: a request held for it is dropped.
 import { useEffect, useRef, useState } from 'react'
 import { useBlocker, type Blocker } from 'react-router'
 import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 
-/** What an editor holds: nothing unsaved, unsaved changes, or a save in flight. */
-export type EditState = 'clean' | 'dirty' | 'saving'
+/**
+ * What an editor holds: nothing unsaved, unsaved changes, a save in flight, or no editor any more
+ * (closed without its changes saved: its draft gone, a sign-out, the panel showing something else).
+ * An editor reports 'clean' after a save only once it has rendered the save as landed, before it closes.
+ */
+export type EditState = 'clean' | 'dirty' | 'saving' | 'closed'
 
 interface Blocked {
   isBlocked: boolean
@@ -22,25 +27,26 @@ interface Blocked {
 
 const NOT_BLOCKED: Blocked = { isBlocked: false, reset: () => {}, proceed: () => {} }
 
-function useAskBeforeDiscard(state: EditState, blocked: Blocked) {
-  const [pending, setPending] = useState<(() => void) | null>(null)
+const isUnsaved = (state: EditState) => state === 'dirty' || state === 'saving'
+
+function useAskBeforeDiscard(state: EditState, blocked: Blocked, hasWaitedForBlocker: boolean) {
+  const [pending, setPending] = useState<{ action: () => void; hasWaited: boolean } | null>(null)
   const isHeld = blocked.isBlocked || pending !== null
-  // Whether the held request has waited for a save: if that save fails, it is dropped, not asked.
-  const [hasWaited, setHasWaited] = useState(false)
-  if (isHeld && state === 'saving' && !hasWaited) setHasWaited(true)
-  if (!isHeld && hasWaited) setHasWaited(false)
+  // Whether the held request was made during a save: if that save fails, it is dropped, not asked.
+  // Taken when the request is made, so a failure in the same update cannot turn it into a question.
+  const hasWaited = pending ? pending.hasWaited : hasWaitedForBlocker
 
   /** Runs `action` at once, after the save in flight lands, or after the teacher agrees to drop the changes. */
   const guard = (action: () => void) => {
-    if (state === 'clean') action()
-    else setPending(() => action)
+    if (isUnsaved(state)) setPending({ action, hasWaited: state === 'saving' })
+    else action()
   }
 
   const carryOut = () => {
     if (blocked.isBlocked) blocked.proceed()
-    const action = pending
+    const held = pending
     setPending(null)
-    action?.()
+    held?.action()
   }
   const drop = () => {
     if (blocked.isBlocked) blocked.reset()
@@ -54,7 +60,7 @@ function useAskBeforeDiscard(state: EditState, blocked: Blocked) {
   useEffect(() => {
     if (!isHeld) return
     if (state === 'clean') settle.current.carryOut()
-    else if (state === 'dirty' && hasWaited) settle.current.drop()
+    else if (state === 'closed' || (state === 'dirty' && hasWaited)) settle.current.drop()
   }, [isHeld, state, hasWaited])
 
   const dialog = (
@@ -74,42 +80,47 @@ function useAskBeforeDiscard(state: EditState, blocked: Blocked) {
 
 /** The question before dropping unsaved changes, for changes of state only (no router blocker). */
 export function useDiscardGuard(state: EditState) {
-  return useAskBeforeDiscard(state, NOT_BLOCKED)
+  return useAskBeforeDiscard(state, NOT_BLOCKED, false)
 }
 
 export function useUnsavedChanges(state: EditState) {
-  // An editor closes when its save lands (in the same update), so it never reports 'clean' to a
-  // route change it held for that save. Going away is nothing left unsaved: the held route change
-  // goes on. This effect is declared before `useBlocker` so that its cleanup runs while the
-  // blocker is still registered (React runs a component's cleanups in declaration order).
-  const lastBlocker = useRef<Blocker | null>(null)
-  useEffect(
-    () => () => {
-      if (lastBlocker.current?.state === 'blocked') lastBlocker.current.proceed()
-    },
-    [],
-  )
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) => state !== 'clean' && currentLocation.pathname !== nextLocation.pathname,
-  )
-  useEffect(() => {
-    lastBlocker.current = blocker
+  // Whether the route change being blocked was asked for during a save (see `hasWaited` above).
+  const [hasWaited, setHasWaited] = useState(false)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    const isBlocked = isUnsaved(state) && currentLocation.pathname !== nextLocation.pathname
+    if (isBlocked) setHasWaited(state === 'saving')
+    return isBlocked
   })
 
+  // A blocked route change is let through or reset once. In a browser the router finishes the
+  // navigation before React commits it, so a later call can still see the old `blocked` object;
+  // proceeding it again throws (`unblocked -> proceeding`), and resetting it after a proceed would
+  // block a browser Back that is already under way.
+  const settled = useRef<Blocker | null>(null)
+  const once = (act: () => void) => {
+    if (settled.current === blocker) return
+    settled.current = blocker
+    act()
+  }
+
   // A tab close cannot wait for a save: it warns while anything is unsaved or in flight.
-  const isUnsaved = state !== 'clean'
+  const isWarned = isUnsaved(state)
   useEffect(() => {
-    if (!isUnsaved) return
+    if (!isWarned) return
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault()
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [isUnsaved])
+  }, [isWarned])
 
-  return useAskBeforeDiscard(state, {
-    isBlocked: blocker.state === 'blocked',
-    reset: () => blocker.reset?.(),
-    proceed: () => blocker.proceed?.(),
-  })
+  return useAskBeforeDiscard(
+    state,
+    {
+      isBlocked: blocker.state === 'blocked',
+      reset: () => once(() => blocker.reset?.()),
+      proceed: () => once(() => blocker.proceed?.()),
+    },
+    hasWaited,
+  )
 }

@@ -175,13 +175,13 @@ export function ChatPage() {
     })
 
   // Another conversation: the panel belonged to the one left. (Unsaved edits were already asked
-  // about by the editor's own route guard.)
+  // about by the editor's own route guard.) A request held by the desk guard is dropped, not run.
   const shownConversation = useRef(conversationId)
   useEffect(() => {
     if (shownConversation.current === conversationId) return
     shownConversation.current = conversationId
     setDesk(null)
-    setDeskEditState('clean')
+    setDeskEditState('closed')
     // The course belongs to a conversation: another one (or a new one) starts from its own.
     setCourseId(courseOf(conversationId))
   }, [conversationId])
