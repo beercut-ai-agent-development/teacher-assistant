@@ -111,13 +111,36 @@ describe('quick replies', () => {
     expect(chatBodies(requests)[1]).toEqual({ conversation_id: REPLY_S2_CLARIFY.conversation_id, text: 'Анализ данных', presentation_template: 'sage' })
   })
 
-  it('a stored conversation that ends with the question offers the buttons too', async () => {
+  it('a stored conversation that ends with the course question offers no buttons: that question needs the trace', async () => {
     showThread(REPLY_S2_CLARIFY.conversation_id)
     chatServer({ [`GET /api/conversations/${REPLY_S2_CLARIFY.conversation_id}/messages`]: { body: { messages: MESSAGES_S2.messages.slice(0, 2) } } })
     await renderRouter('./src/app', { initialUrl: '/' })
     await screen.findByText('Что сдавать по JOIN?')
     // The history keeps the text only: the format question is told by its words; the course one needs the trace.
     expect(screen.queryByRole('button', { name: 'Анализ данных' })).toBeNull()
+  })
+
+  it('a stored conversation that ends with the format question offers «Первое» and «Второе», told by its words', async () => {
+    const id = REPLY_E3_CONFLICT.conversation_id
+    const QUESTION = 'В каком формате сдавать практику 4 по базам данных?'
+    showThread(id)
+    const { requests } = chatServer({
+      [`GET /api/conversations/${id}/messages`]: {
+        body: {
+          messages: [
+            { role: 'user', content: QUESTION, created_at: '2026-12-02T08:00:00+09:00' },
+            { role: 'assistant', content: REPLY_E3_CONFLICT.text, created_at: '2026-12-02T08:00:00+09:00' },
+          ],
+        },
+      },
+      'POST /api/chat': { body: { ...REPLY_S1, conversation_id: id } },
+    })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await screen.findByText(QUESTION)
+    expect(screen.getByRole('button', { name: 'Первое' })).toBeOnTheScreen()
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Второе' })))
+    await waitFor(() => expect(chatBodies(requests)).toHaveLength(1))
+    expect(chatBodies(requests)[0]).toEqual({ conversation_id: id, text: 'Второе', presentation_template: 'sage' })
   })
 })
 
