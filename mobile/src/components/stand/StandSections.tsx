@@ -136,7 +136,8 @@ export function ModelQuota() {
   const theme = useTheme()
   const usage = useModelUsage()
   if (usage.isPending) return <LoadingView label="Загружаю квоту" />
-  if (usage.error) return <Notice tone="error" title="Квота не загрузилась" description={usage.error.message} />
+  // A refresh of the minute that fails leaves the last quota the server gave on the screen, unsaid.
+  if (usage.error && !usage.data) return <Notice tone="error" title="Квота не загрузилась" description={usage.error.message} />
   const data = usage.data
   if (data.offline) {
     return (

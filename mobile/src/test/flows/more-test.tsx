@@ -312,4 +312,29 @@ describe('the stand', () => {
     expect(announce.mock.calls).toContainEqual(['Квота не загрузилась. Внутренняя ошибка сервера.', { queue: true }])
     expect(announce.mock.calls.every(([, options]) => options?.queue === true)).toBe(true)
   })
+
+  it('keeps the last quota while its minute\'s refresh fails, and says nothing about it', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+    const quota = { configured: true, offline: false, used: 8, remaining: 42, tokens: null, remaining_tokens: null }
+    let fails = false
+    let reads = 0
+    stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/demo/flags': { body: FLAGS },
+      'GET /api/model/usage': () => {
+        reads += 1
+        return fails ? SERVER_DOWN : { body: quota }
+      },
+    })
+    await open('/more/stand', 'Запросов осталось')
+    fails = true
+    const before = reads
+    await act(async () => jest.advanceTimersByTime(60_000))
+    await waitFor(() => expect(reads).toBe(before + 1))
+    // The failed answer reaches the screen on the next ticks of the (fake) clock.
+    for (let tick = 0; tick < 3; tick += 1) await act(async () => jest.advanceTimersByTime(50))
+    expect(screen.getByText('Запросов осталось')).toBeOnTheScreen()
+    expect(screen.queryByText('Квота не загрузилась')).toBeNull()
+    expect(announce.mock.calls.filter(([message]) => String(message).startsWith('Квота'))).toHaveLength(0)
+  })
 })
