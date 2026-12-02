@@ -11,7 +11,7 @@ import { openChatWithWork } from '@/lib/attachedWork'
 import { formatBytes, formatDayTime } from '@/lib/format'
 import { PICK_FAILED, PICK_FAILED_DESCRIPTION, pickWorkFile } from '@/lib/pickWork'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row, usePullRefresh } from '@/ui'
 
 function UploadBlock() {
   const theme = useTheme()
@@ -60,6 +60,7 @@ function UploadBlock() {
 export default function SubmissionsScreen() {
   const theme = useTheme()
   const submissions = useSubmissions()
+  const pull = usePullRefresh(submissions.refetch)
   const rows = submissions.data?.submissions ?? []
 
   let empty
@@ -94,7 +95,7 @@ export default function SubmissionsScreen() {
         </>
       }
       ListEmptyComponent={empty}
-      refreshControl={<RefreshControl refreshing={submissions.isRefetching} onRefresh={() => void submissions.refetch()} tintColor={theme.colors.blue} />}
+      refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}
       renderItem={({ item }) => (
         <Row
           testID={`submission-${item.id}`}

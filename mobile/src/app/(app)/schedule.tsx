@@ -8,7 +8,7 @@ import { useMe, useSchedule } from '@/api/queries'
 import type { CourseInfo, Lesson, SchedulePeriod } from '@/api/types'
 import { formatDayShort, formatTime, plural } from '@/lib/format'
 import { useTheme } from '@/theme'
-import { AppText, Chip, EmptyView, ErrorView, LoadingView, SegmentedControl, type SegmentOption } from '@/ui'
+import { AppText, Chip, EmptyView, ErrorView, LoadingView, SegmentedControl, usePullRefresh, type SegmentOption } from '@/ui'
 
 const PERIODS: readonly SegmentOption<SchedulePeriod>[] = [
   { value: 'today', label: 'Сегодня' },
@@ -80,6 +80,7 @@ export default function ScheduleScreen() {
   const courses = me.data?.courses ?? []
   const groups = groupOptions(courses, courseId)
   const schedule = useSchedule({ period, courseId, groupId })
+  const pull = usePullRefresh(schedule.refetch)
   const lessons = useMemo(() => schedule.data?.lessons ?? [], [schedule.data])
   const hasFilters = Boolean(courseId || groupId)
 
@@ -174,11 +175,7 @@ export default function ScheduleScreen() {
       contentContainerStyle={[styles.grow, { padding: theme.space.lg }]}
       style={{ backgroundColor: theme.colors.paper }}
       refreshControl={
-        <RefreshControl
-          refreshing={schedule.isRefetching && !schedule.isPending}
-          onRefresh={() => void schedule.refetch()}
-          tintColor={theme.colors.graphite}
-        />
+        <RefreshControl {...pull} tintColor={theme.colors.graphite} />
       }
     />
   )

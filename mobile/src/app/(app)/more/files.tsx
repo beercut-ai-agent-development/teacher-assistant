@@ -10,13 +10,14 @@ import { courseTitle } from '@/components'
 import { formatBytes, formatDayTime, plural } from '@/lib/format'
 import { saveFailure, saveFile } from '@/lib/saveFile'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row, usePullRefresh } from '@/ui'
 
 const KIND_LABELS: Record<string, string> = { pptx: 'Презентация PowerPoint' }
 
 export default function FilesScreen() {
   const theme = useTheme()
   const files = useFiles()
+  const pull = usePullRefresh(files.refetch)
   const me = useMe()
   const courses = me.data?.courses ?? []
   const rows = files.data?.files ?? []
@@ -79,7 +80,7 @@ export default function FilesScreen() {
       keyExtractor={item => item.id}
       ListHeaderComponent={files.error ? undefined : header}
       ListEmptyComponent={empty}
-      refreshControl={<RefreshControl refreshing={files.isRefetching} onRefresh={() => void files.refetch()} tintColor={theme.colors.blue} />}
+      refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}
       renderItem={({ item }) => (
         <Row
           testID={`file-${item.id}`}

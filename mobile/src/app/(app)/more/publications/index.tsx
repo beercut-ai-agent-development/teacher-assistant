@@ -8,11 +8,12 @@ import { CountingNumber, courseTitle } from '@/components'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, EmptyView, ErrorView, LoadingView, Row } from '@/ui'
+import { AppText, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
 
 export default function PublicationsScreen() {
   const theme = useTheme()
   const publications = usePublications()
+  const pull = usePullRefresh(publications.refetch)
   const me = useMe()
   const courses = me.data?.courses ?? []
   // Newest first. The server lists the oldest first; equal times (the stand's clock stands still)
@@ -61,15 +62,14 @@ export default function PublicationsScreen() {
 
   return (
     <FlatList
+      testID="publications-list"
       style={{ backgroundColor: theme.colors.paper }}
       contentContainerStyle={{ flexGrow: 1 }}
       data={publications.error ? [] : rows}
       keyExtractor={item => item.id}
       ListHeaderComponent={publications.error ? undefined : header}
       ListEmptyComponent={empty}
-      refreshControl={
-        <RefreshControl refreshing={publications.isRefetching} onRefresh={() => void publications.refetch()} tintColor={theme.colors.blue} />
-      }
+      refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}
       renderItem={({ item }) => (
         <Row
           testID={`publication-${item.id}`}

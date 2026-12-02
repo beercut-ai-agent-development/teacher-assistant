@@ -1,5 +1,6 @@
 // The screens of «Ещё» and the drafts list: their rows, empty and error states, the upload of a
 // work, the stand's switches, the reset, a download handed to the share sheet and «Проверить».
+import { focusManager } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import * as DocumentPicker from 'expo-document-picker'
@@ -80,6 +81,45 @@ describe('every list has its rows, its empty state and its error state', () => {
     stubServer({ ...SIGNED_IN_ROUTES, 'GET /api/publications': { body: PUBLICATIONS } })
     await renderRouter('./src/app', { initialUrl: '/more/publications' })
     expect(await screen.findByLabelText('Записей в журнале: 1')).toBeOnTheScreen()
+  })
+
+  it('the journal spins for the teacher\'s pull only, not while it reads the list again by itself', async () => {
+    let answer: Promise<void> = Promise.resolve()
+    const { requests } = stubServer({
+      ...SIGNED_IN_ROUTES,
+      'GET /api/publications': async () => {
+        await answer
+        return { body: PUBLICATIONS }
+      },
+    })
+    await renderRouter('./src/app', { initialUrl: '/more/publications' })
+    await screen.findByLabelText('Записей в журнале: 1')
+    const control = () => screen.getByTestId('publications-list').props.refreshControl.props
+    const reads = () => requests.filter(r => r.path === '/api/publications').length
+
+    // The app comes back to the front and reads the journal again: the list stays, quietly.
+    let release = () => undefined as void
+    answer = new Promise(resolve => {
+      release = resolve
+    })
+    await act(async () => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    // The query tells the screen on a timer (faked by the router's test render): let it render the read in flight.
+    await act(async () => {
+      jest.advanceTimersByTime(0)
+    })
+    expect(reads()).toBe(2)
+    expect(control().refreshing).toBe(false)
+    expect(screen.getByLabelText('Записей в журнале: 1')).toBeOnTheScreen()
+
+    // The teacher pulls: the spinner shows until the read ends.
+    await act(async () => control().onRefresh())
+    expect(control().refreshing).toBe(true)
+    await act(async () => release())
+    await waitFor(() => expect(control().refreshing).toBe(false))
+    focusManager.setFocused(undefined)
   })
 })
 

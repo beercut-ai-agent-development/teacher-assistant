@@ -9,7 +9,7 @@ import { courseTitle } from '@/components'
 import { formatDayTime, plural } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Chip, EmptyView, ErrorView, LoadingView, Row } from '@/ui'
+import { AppText, Chip, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
 
 type KindFilter = DraftKind | 'all'
 
@@ -25,6 +25,7 @@ export default function DraftsScreen() {
   const theme = useTheme()
   const [filter, setFilter] = useState<KindFilter>('all')
   const drafts = useDrafts(filter === 'all' ? null : filter)
+  const pull = usePullRefresh(drafts.refetch)
   const me = useMe()
   const courses = me.data?.courses ?? []
   const rows = drafts.data?.drafts ?? []
@@ -86,7 +87,7 @@ export default function DraftsScreen() {
       ListHeaderComponent={header}
       ListEmptyComponent={empty}
       refreshControl={
-        <RefreshControl refreshing={drafts.isRefetching} onRefresh={() => void drafts.refetch()} tintColor={theme.colors.blue} />
+        <RefreshControl {...pull} tintColor={theme.colors.blue} />
       }
       renderItem={({ item }) => (
         <Row

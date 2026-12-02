@@ -8,12 +8,14 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useDraft, useDraftVersions } from '@/api/queries'
 import { DraftSheet } from '@/components'
 import { useTheme } from '@/theme'
+import { usePullRefresh } from '@/ui'
 
 export default function DraftScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
   const draft = useDraft(id)
   const versions = useDraftVersions(id)
+  const pull = usePullRefresh(draft.refetch, versions.refetch)
   const scroll = useRef<ComponentRef<typeof KeyboardAwareScrollView>>(null)
   return (
     <KeyboardAwareScrollView
@@ -26,14 +28,7 @@ export default function DraftScreen() {
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       refreshControl={
-        <RefreshControl
-          refreshing={draft.isRefetching}
-          onRefresh={() => {
-            void draft.refetch()
-            void versions.refetch()
-          }}
-          tintColor={theme.colors.blue}
-        />
+        <RefreshControl {...pull} tintColor={theme.colors.blue} />
       }>
       <DraftSheet
         key={id}

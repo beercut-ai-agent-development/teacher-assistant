@@ -9,11 +9,12 @@ import { courseTitle } from '@/components'
 import { formatDayTime } from '@/lib/format'
 import { documentKindLabel } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, EmptyView, ErrorView, LoadingView, Row } from '@/ui'
+import { AppText, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
 
 export default function MaterialsScreen() {
   const theme = useTheme()
   const materials = useMaterials()
+  const pull = usePullRefresh(materials.refetch)
   const me = useMe()
   const courses = useMemo(() => me.data?.courses ?? [], [me.data])
   const documents = useMemo(() => materials.data?.documents ?? [], [materials.data])
@@ -69,7 +70,7 @@ export default function MaterialsScreen() {
     <ScrollView
       style={{ backgroundColor: theme.colors.paper }}
       contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.space.xxl }}
-      refreshControl={<RefreshControl refreshing={materials.isRefetching} onRefresh={() => void materials.refetch()} tintColor={theme.colors.blue} />}>
+      refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}>
       <AppText tone="graphite" style={{ paddingHorizontal: theme.space.lg, paddingTop: theme.space.lg }}>
         Лекции, практики и методические указания, на которые помощник ссылается в ответах
       </AppText>

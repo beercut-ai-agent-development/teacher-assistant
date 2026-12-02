@@ -8,7 +8,7 @@ import type { AuditRecord } from '@/api/types'
 import { formatLogTime, plural } from '@/lib/format'
 import { auditStatusLabel, toolLabel } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, usePullRefresh } from '@/ui'
 
 function AuditRow({ record }: { record: AuditRecord }) {
   const theme = useTheme()
@@ -50,6 +50,7 @@ function AuditRow({ record }: { record: AuditRecord }) {
 export default function AuditScreen() {
   const theme = useTheme()
   const audit = useAudit()
+  const pull = usePullRefresh(audit.refetch)
   const rows = audit.data?.records ?? []
   const count = rows.length
 
@@ -92,7 +93,7 @@ export default function AuditScreen() {
           ) : undefined
         }
         ListEmptyComponent={empty}
-        refreshControl={<RefreshControl refreshing={audit.isRefetching} onRefresh={() => void audit.refetch()} tintColor={theme.colors.blue} />}
+        refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}
         renderItem={({ item }) => <AuditRow record={item} />}
       />
     </>

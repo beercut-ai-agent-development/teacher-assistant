@@ -8,13 +8,14 @@ import { ApiError, errorMessage } from '@/api/errors'
 import { useDraft, usePreview } from '@/api/queries'
 import { PreviewCard } from '@/components'
 import { useTheme } from '@/theme'
-import { EmptyView, ErrorView, LoadingView } from '@/ui'
+import { EmptyView, ErrorView, LoadingView, usePullRefresh } from '@/ui'
 
 export default function PreviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
   const preview = usePreview(id)
   const draft = useDraft(preview.data?.draft_id ?? '', { enabled: Boolean(preview.data) })
+  const pull = usePullRefresh(preview.refetch, draft.refetch)
 
   let content
   if (preview.isPending) content = <LoadingView label="Загружаю предпросмотр" />
@@ -58,14 +59,7 @@ export default function PreviewScreen() {
       style={{ backgroundColor: theme.colors.paper }}
       contentContainerStyle={{ padding: theme.space.lg, paddingBottom: theme.space.xxl, flexGrow: 1 }}
       refreshControl={
-        <RefreshControl
-          refreshing={preview.isRefetching}
-          onRefresh={() => {
-            void preview.refetch()
-            void draft.refetch()
-          }}
-          tintColor={theme.colors.blue}
-        />
+        <RefreshControl {...pull} tintColor={theme.colors.blue} />
       }>
       {content}
     </ScrollView>
