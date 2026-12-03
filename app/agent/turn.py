@@ -163,6 +163,7 @@ class TurnRunner:
         )
         try:
             turn.execute(text, course_id=course_id)
+            turn.remember_course()
             turn.echo_deadline()
         except _TimeLimit:
             reply.status = "time_limit"
@@ -174,7 +175,7 @@ class TurnRunner:
         if llm.offline:
             # The last part of the turn: the orchestrator only adds notices and a preview after it.
             turn.parts.append(render.OFFLINE_NOTE)
-        reply.text = "\n\n".join(turn.parts)
+        reply.text = compose.without_blank_runs("\n\n".join(turn.parts))
         return turn.preview_id
 
 
@@ -215,6 +216,9 @@ class Turn:
         self.plan = TurnPlan()
         self.question = ""
         self.course: dict[str, str] | None = None
+        # A course the turn took without the teacher settling it: kept from the previous turn
+        # or the best hit's (`_course_of_ambiguous`). The next turn does not keep it.
+        self.course_guessed = False
         self.group: str | None = None
         self.draft_sources: list[SourceRef] = []
         self.saved_kinds: set[str] = set()
@@ -251,6 +255,7 @@ class Turn:
         if not resumed:
             # After the deadline rule: an echoed deadline it drops does not clear `make`.
             plan = self._only_what_was_asked(plan, text)
+            plan = turn_answer.for_chat(plan, text)
         plan, work_missing = self._review_request(plan, review_id)
         chosen = self._selected_course(plan, course_id, resumed=resumed)
         if chosen is not None:
@@ -605,19 +610,35 @@ class Turn:
         return result
 
     def search(
-        self, query: str, *, empty_text: str | None = None
+        self,
+        query: str,
+        *,
+        empty_text: str | None = None,
+        keep_course: bool = False,
+        any_course: bool = False,
     ) -> tuple[list[SectionHit] | None, str]:
         """The hits of the search (None when a server text ends the turn) and the tool's status.
 
-        `empty_text` replaces the server's text for a search that found nothing.
+        `empty_text` replaces the server's text for a search that found nothing; "" adds none.
+        Hits in several courses ask the teacher for the course, unless `keep_course` takes the
+        course of the conversation or `any_course` (the course does not change the answer) the
+        best hit's.
         """
-        course_title = None if self.course is None else self.course["title"]
         result = self.tool("search_course", query=query, course=self._course_id())
         if result.status == "needs_clarification":
-            self.ask_course(result.data["courses"])
-            return None, result.status
+            course = self._course_of_ambiguous(
+                result.data, keep_course=keep_course, any_course=any_course
+            )
+            if course is None:
+                self.ask_course(result.data["courses"])
+                return None, result.status
+            self.course = course
+            result = self.tool("search_course", query=query, course=course["id"])
         if result.status == "empty":
-            self.parts.append(empty_text or render.materials_empty(query, course_title))
+            course_title = None if self.course is None else self.course["title"]
+            text = render.materials_empty(query, course_title) if empty_text is None else empty_text
+            if text:
+                self.parts.append(text)
             return None, result.status
         if result.status != "ok":
             self.parts.append(render.tool_problem(result))
@@ -637,6 +658,33 @@ class Turn:
         if self.course is None:
             self.course = self.course_by_id(hits[0].course_id)
         return hits, result.status
+
+    def _course_of_ambiguous(
+        self, data: dict[str, Any], *, keep_course: bool, any_course: bool
+    ) -> dict[str, str] | None:
+        """The course a search with hits in several courses goes on with, said in the reply."""
+        offered = [c["id"] for c in data["courses"]]
+        kept = self.deps.conversations.get_state(self.cid).get("last_course_id")
+        if keep_course and kept in offered and (course := self.course_by_id(kept)) is not None:
+            # Said in the reply and kept for the next follow-up too.
+            self.parts.append(render.course_kept(course["title"]))
+            return course
+        best = data.get("best_course")
+        if any_course and (course := self.course_by_id(best if best in offered else offered[0])):
+            self.parts.append(render.course_taken(course["title"]))
+            self.course_guessed = True
+            return course
+        return None
+
+    def remember_course(self) -> None:
+        """Keep for the next turn the course this turn settled: named, chosen in the client,
+        given as the answer to «какой курс?», implied by a group, the only one a search found,
+        or the one a follow-up kept. A turn that settles none (or only guesses one) forgets it;
+        a failed turn settles nothing and leaves it."""
+        if self.course is None and self.reply.status == "llm_unavailable":
+            return
+        settled = None if self.course is None or self.course_guessed else self.course["id"]
+        self.deps.conversations.update_state(self.cid, last_course_id=settled)
 
     def ask_course(self, courses: Sequence[dict[str, str]]) -> None:
         pending = {

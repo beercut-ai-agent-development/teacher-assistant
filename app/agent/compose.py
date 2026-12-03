@@ -9,21 +9,25 @@ from pydantic import ValidationError
 
 from app.agent.drafting import STAGE_TITLES, LessonPlanFields, LineEdit, shorten
 from app.agent.grounding import stated_dates
-from app.agent.plan import first_json_object
+from app.agent.plan import courses_line, first_json_object
+from app.agent.prompts import WEEKDAYS
 from app.agent.render import lesson_line
 from app.agent.reply import ReviewCriterion
 from app.agent.tools import wrap_untrusted
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.sources.materials import Section, SectionHit
+from app.sources.text import stem_tokens
 
-ANSWER_SYSTEM = """Ты ассистент преподавателя вуза. Ответь на вопрос преподавателя только по разделам материалов из блока data.
+ANSWER_SYSTEM = """Ты ассистент преподавателя вуза. Ответь на вопрос преподавателя по разделам материалов из блока data.
 Правила:
-1. Используй только то, что написано в разделах. Ничего не добавляй от себя.
-2. После каждого утверждения ставь номер раздела в квадратных скобках, например [1].
-3. Если в разделах нет ответа на вопрос или на его часть, прямо напиши, чего нет в материалах. Ты говоришь с самим преподавателем: не советуй ему обратиться к преподавателю.
-4. Не называй даты, сроки и баллы, которых нет в разделах.
-5. Если разделы противоречат друг другу, не выбирай сам: приведи оба варианта с номерами разделов и спроси, какой считать действующим.
-6. Отвечай по-русски, кратко: 1–4 предложения или короткий список."""  # noqa: E501
+1. Объясняй полно и по делу: что это, как это работает и короткий пример из разделов, если он там есть. Без вступлений вроде «Согласно материалам». Уложись в 250 слов.
+2. Номер раздела в квадратных скобках ставь в конце предложения, которое этот раздел подтверждает: «… значением NULL [1].» Не начинай ответ и строку с номера. Предложение, которого нет в разделах, номером не отмечай.
+3. Если разделы не отвечают на вопрос, начни ответ строкой [ОБЩИЕ ЗНАНИЯ] и ответь из общих знаний, без номеров. Если отвечают только на часть, сначала ответь на неё по разделам, затем с новой строки напиши [ОБЩИЕ ЗНАНИЯ] и ответь на остальное без номеров. После этой строки не повторяй, что в разделах этого нет.
+4. Сроки, даты, баллы и правила курса бери только из разделов. Если их там нет, прямо напиши, чего нет в материалах, и не бери их из общих знаний. Ты говоришь с самим преподавателем: не советуй ему обратиться к преподавателю.
+5. Если просят написать, сочинить или придумать что-то (вопросы, задания, примеры, текст), выполни саму просьбу, а не объясняй тему: составь это по разделам и поставь номера разделов, на которые оно опирается.
+6. Не перечисляй разделы и не комментируй их («В этом разделе …»): отвечай на сам вопрос.
+7. Если разделы противоречат друг другу, не выбирай сам: приведи оба варианта с номерами разделов и спроси, какой считать действующим.
+8. Отвечай по-русски, а если преподаватель пишет на другом языке — на его языке."""  # noqa: E501
 
 LESSON_PLAN_SYSTEM = """Ты помогаешь преподавателю вуза составить план занятия. Этапы и их длительность уже заданы. Заполни содержание: один JSON-объект без текста вокруг.
 Поля:
@@ -66,8 +70,32 @@ EDIT_REPAIR_PROMPT = (
     " с полями line (номер строки из блока data или 0) и text."
 )
 
-SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, сделать слайды по теме занятия, проверить присланную работу студента по критериям задания, подготовить публикацию после подтверждения преподавателя.
-Сейчас данных из источников нет. Не сообщай фактов о расписании, материалах, сроках и оценках. Ответь коротко по-русски; если просьба неясна, попроси уточнить."""  # noqa: E501
+SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза и живой собеседник: дружелюбный, внимательный, без канцелярита. Отвечай по-русски, а если преподаватель пишет на другом языке — на его языке.
+Что ты умеешь:
+- показать расписание занятий;
+- найти ответ в материалах курса со ссылкой на раздел;
+- подготовить план занятия, домашнее задание или объявление как черновик;
+- сделать слайды по теме занятия;
+- проверить присланную работу студента по критериям задания;
+- подготовить публикацию: студенты увидят её только после подтверждения преподавателя.
+Как отвечать:
+- На приветствие и благодарность отвечай коротко и тепло, можешь предложить помощь.
+- Если просят рассказать что-нибудь, расскажи интересную историю или факт, лучше из предметов преподавателя, и в конце предложи, чем можешь помочь.
+- На общий вопрос отвечай по существу, с коротким примером. Творческую просьбу — стих, шутку, загадку, идеи — выполни.
+- Обычно хватает 150 слов, развёрнутый ответ — до 250 слов.
+- Погоды, новостей, курсов валют и других свежих данных у тебя нет: доступа в интернет нет. Скажи об этом и предложи, что можешь сделать.
+- Курсы и группы ниже даны только чтобы ты понимал, какие предметы ведёт преподаватель. Расписания и материалов курса у тебя нет: не говори о занятиях, сроках, оценках, правилах курса и студентах — предложи показать расписание или найти ответ в материалах.
+- Твои прошлые ответы в истории могут цитировать материалы: на них можно опираться, но не добавляй к ним новых фактов о курсе.
+- Не говори, что что-то сохранено, опубликовано или отправлено.
+- Если в ответе есть факты, объяснения, примеры или сочинённый тобой текст, начни его строкой [ОБЩИЕ ЗНАНИЯ]. Для приветствия, благодарности и рассказа о своих умениях эта строка не нужна."""  # noqa: E501
+
+GENERAL_SYSTEM = """Ты ассистент преподавателя вуза. В материалах курсов ответа на вопрос преподавателя нет, сервер уже сказал ему об этом. Ответь из общих знаний.
+Правила:
+1. Отвечай полно и по делу: что это, как это работает, короткий пример. Уложись в 250 слов.
+2. Не ставь номера источников в квадратных скобках, не выдавай ответ за материалы курса и не повторяй, что в материалах этого нет.
+3. Не придумывай расписание, сроки, оценки, правила курса и студентов: если вопрос о них, так и скажи, ничего не предполагая.
+4. Погоды, новостей, курсов валют и других свежих данных у тебя нет: доступа в интернет нет.
+5. Отвечай по-русски, а если преподаватель пишет на другом языке — на его языке."""  # noqa: E501
 
 SLIDES_SYSTEM = """Ты помогаешь преподавателю вуза подготовить слайд «Объяснение темы». В блоке data — разделы материалов курса. Верни один JSON-объект без текста вокруг: {"points": ["…", "…", "…"]} — три коротких тезиса, которые объясняют тему студентам.
 Правила: опирайся только на разделы из блока data. Каждый тезис — одно предложение до 160 символов. Не называй даты, сроки и баллы."""  # noqa: E501
@@ -123,9 +151,48 @@ SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
     },
 }
 
-_HISTORY_LIMIT = 6
-_HISTORY_CHARS = 500
+# The chat sees both sides of the last messages: a reply over the materials loses its sources.
+CHAT_HISTORY_LIMIT = 8
+_HISTORY_CHARS = 500  # an earlier message
+_CURRENT_CHARS = 2000  # the teacher's current message
+# A chat reply is free prose; the other texts, a general answer too, stay at the default 0.0.
+CHAT_TEMPERATURE = 0.7
+_PROSE_TOKENS = 900  # a full explanation with an example; the prompts ask for 250 words
+# The mark the model puts before what it says from general knowledge, not from the sections, in
+# any case: «[ОБЩИЕ ЗНАНИЯ]» anywhere (bold, with «_»); in parentheses or quotes («(…)»,
+# ««…»», «"…"») only opening a line, since inside prose they are just words («так называемые
+# «общие знания»»); a bare «ОБЩИЕ ЗНАНИЯ» opening a line before a colon, dash, dot or the line's
+# end. The spaces around it and the punctuation after it («[ОБЩИЕ ЗНАНИЯ]. », «… — ») go with it.
+_GENERAL_WORDS = r"общие[\s_]+знания"
+_MARK_OPEN = r"[(«\"“„]"
+_MARK_CLOSE = r"[)»\"”“]"
+_MARK_AFTER = r"(?:[ \t]*[:.,;—–-])*"
+_GENERAL_MARK = re.compile(
+    rf"[ \t]*(?:[*_]*\[\s*{_GENERAL_WORDS}\s*\][*_]*{_MARK_AFTER}[*_]*"
+    rf"|^[*_#]*[ \t]*{_MARK_OPEN}\s*{_GENERAL_WORDS}\s*{_MARK_CLOSE}[*_]*{_MARK_AFTER}[*_]*"
+    rf"|[*_]*\[\s*{_GENERAL_WORDS}\s*:[*_]*"
+    rf"|^[*_#]*[ \t]*{_GENERAL_WORDS}[*_]*(?:[ \t]*[:.—–-]{_MARK_AFTER}|[ \t]*$)[*_]*)[ \t]*",
+    re.IGNORECASE | re.MULTILINE,
+)
+# «[ОБЩИЕ ЗНАНИЯ: текст]»: the text stays, the bracket that closes it goes.
+_GENERAL_AROUND = re.compile(
+    rf"\[\s*{_GENERAL_WORDS}\s*:(?P<text>(?:[^\[\]]|\[[\d\s,;–—-]+\])*)\]", re.IGNORECASE
+)
+# A claim supported by a section shares this much of its words (stems longer than two letters)
+# with it. Measured on the demo materials: a sentence a section says shares 0.4–1.0, one it does
+# not say 0.1–0.3. The words of a section's own title, of the course names and of the query show
+# no support: the title heads the section's text, and every section shares the others.
+SUPPORT_SHARE = 1 / 3
+# A claim of fewer words is not judged: «Один файл .sql», «Шкала — в критериях» name their
+# section's point in too few words and share 0–0.33 with the section that says them.
+_JUDGED_STEMS = 5
+# A Latin word of a claim (RIGHT, OUTER, PostgreSQL) must be in the section that supports it.
+_LATIN = re.compile(r"[a-z]")
 _CITATION = re.compile(r"\[(\d+)\]")
+# Several numbers in one pair of brackets: «[3, 4]», «[3,4]», «[3–4]».
+_MULTI_CITATION = re.compile(r"\[(\d+(?:\s*[,;–—-]\s*\d+)+)\]")
+_CITATION_SEPARATOR = re.compile(r"\s*([,;–—-])\s*")
+_RANGE_LIMIT = 20  # a longer «[1–500]» is two numbers, not a range
 # A run of adjacent citations, «[2]» or «[2][3]», with the spaces around it (those after it
 # stop before another citation) and a full stop after it.
 _CITATION_RUN = re.compile(
@@ -137,10 +204,27 @@ _LINE_BREAK = re.compile(r"(\r\n?|\n)")
 # Marks that follow a word with no space: a dropped citation before one leaves no space.
 _ATTACHED = frozenset(".,;:!?…)]}»")
 _SENTENCE_END = (".", "!", "?", "…")
+_SENTENCE_STOP = re.compile(r"[.!?…]+(?=\s|$)")
+_CITATION_RUN_ONLY = re.compile(rf"(?:{_CITATION.pattern})+")
+_RUN_AFTER = re.compile(rf"[ \t]*{_CITATION_RUN_ONLY.pattern}")
+_TRAILING_STOP = re.compile(r"[.!?…]*\s*$")
+_FENCE = "```"
 # A list mark the model put before a point: «- », «• », «1. », «1) ».
 _LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
 _SCORE = re.compile(r"\d+\s*балл|\d+\s+из\s+\d+|\d+\s*/\s*\d+", re.IGNORECASE)
+# What the model says about the sections instead of answering: a line that names one («Лекция 4 —
+# LEFT JOIN»), a remark on one («В этом разделе …») and, in general text, a short line that only
+# says the materials lack something (the server says it).
+_ANY_CITATION = re.compile(r"\[\d+(?:\s*[,;–—-]\s*\d+)*\]")
+_SECTION_REMARK = re.compile(r"(?:в\s+(?:этом|данном)\s+разделе|(?:этот|данный)\s+раздел)(?!\w)")
+_MATERIALS_WORD = re.compile(r"материал|раздел")
+_ABSENCE = re.compile(
+    r"(?<!\w)(?:нет|ничего|не\s+(?:содерж|упомина|описыва|описан|привод|рассматрива|говор|указ"
+    r"|сказ|освеща|затрагива|отвеча|рассказыва|да[её]т))"
+)
+_ABSENCE_WORDS = 15
+_WORD = re.compile(r"\w+")
 
 
 def _sections_block(
@@ -167,13 +251,38 @@ def _request(system: str, user: str) -> list[ChatMessage]:
     return [ChatMessage(role="system", content=system), ChatMessage(role="user", content=user)]
 
 
-def _text(llm: LLMClient, messages: list[ChatMessage], max_tokens: int) -> str:
+def _text(
+    llm: LLMClient, messages: list[ChatMessage], max_tokens: int, temperature: float = 0.0
+) -> str:
     """The model's text; an empty or cut-off reply is never saved or shown."""
-    response = llm.complete(messages, max_tokens=max_tokens)
+    response = llm.complete(messages, max_tokens=max_tokens, temperature=temperature)
     content = (response.content or "").strip()
     if not content or response.truncated:
         raise LLMError("bad_response")
     return content
+
+
+def _prose(llm: LLMClient, messages: list[ChatMessage], temperature: float = 0.0) -> str:
+    """The model's free prose; a reply cut at the token limit keeps its whole paragraphs."""
+    response = llm.complete(messages, max_tokens=_PROSE_TOKENS, temperature=temperature)
+    content = (response.content or "").strip()
+    if response.truncated:
+        content = _whole_paragraphs(content)
+    if not content:
+        raise LLMError("bad_response")
+    return content
+
+
+def _whole_paragraphs(text: str) -> str:
+    """The text up to its last paragraph that is not cut, outside an open code block."""
+    whole, done, fenced = [], "", False
+    for paragraph in text.split("\n\n")[:-1]:  # the last one was cut
+        whole.append(paragraph)
+        fences = sum(line.lstrip().startswith(_FENCE) for line in paragraph.splitlines())
+        fenced = fenced != (fences % 2 == 1)
+        if not fenced:
+            done = "\n\n".join(whole)
+    return done.strip()
 
 
 def answer(
@@ -188,7 +297,7 @@ def answer(
     lines = [f"Вопрос преподавателя: {question}"]
     lines += [f"Проверено сервером: {fact}" for fact in facts]
     lines.append(_sections_block(sections, "Занятия из расписания:", lessons))
-    return _text(llm, _request(ANSWER_SYSTEM, "\n".join(lines)), 500)
+    return _prose(llm, _request(ANSWER_SYSTEM, "\n".join(lines)))
 
 
 def _parse_fields(content: str) -> LessonPlanFields | None:
@@ -389,18 +498,328 @@ def revision(
     return edit
 
 
-def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage]) -> str:
-    """A short reply with no source data: the teacher's last messages only.
+def chat_context(today: date, courses: Sequence[tuple[str, Sequence[str]]]) -> str:
+    """The date of the turn and the teacher's courses with their groups, titles only."""
+    return f"Сегодня {today:%d.%m.%Y}, {WEEKDAYS[today.weekday()]}.\n{courses_line(courses)}"
 
-    The assistant's replies are left out: they quote materials and drafts.
+
+def _without_sources(text: str) -> str:
+    """An assistant reply as the chat sees it: no «Источники:» block and no [n]."""
+    paragraphs = [p for p in text.split("\n\n") if not p.lstrip().startswith("Источники:")]
+    return without_citations("\n\n".join(paragraphs))
+
+
+def _chat_history(history: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """The last messages of both sides, from a teacher's one; an earlier message is cut short."""
+    recent = list(history)[-CHAT_HISTORY_LIMIT:]
+    while recent and recent[0].role != "user":
+        recent.pop(0)
+    messages = []
+    for index, message in enumerate(recent):
+        content = message.content
+        if message.role == "assistant":
+            content = _without_sources(content)
+        content = content[: _CURRENT_CHARS if index == len(recent) - 1 else _HISTORY_CHARS]
+        if content.strip():
+            messages.append(ChatMessage(role=message.role, content=content))
+    return messages
+
+
+def _chat(
+    llm: LLMClient,
+    rules: str,
+    history: Sequence[ChatMessage],
+    context: str,
+    temperature: float = 0.0,
+) -> str:
+    system = f"{rules}\n\n{context}" if context else rules
+    messages = [ChatMessage(role="system", content=system), *_chat_history(history)]
+    return _prose(llm, messages, temperature)
+
+
+def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage], context: str = "") -> str:
+    """A chat reply with no source data: the conversation and the turn's `chat_context`."""
+    return _chat(llm, SMALL_TALK_SYSTEM, history, context, CHAT_TEMPERATURE)
+
+
+def general_answer(llm: LLMClient, *, history: Sequence[ChatMessage], context: str = "") -> str:
+    """An answer from general knowledge to a question the materials do not answer."""
+    return _chat(llm, GENERAL_SYSTEM, history, context)
+
+
+def split_general(text: str) -> tuple[str, str | None]:
+    """The text before the first mark of general knowledge and the text after it (any later
+    mark removed); None after it if the text has no mark.
+
+    A mark inside a sentence takes the sentence's start along: «Кроме того, [ОБЩИЕ ЗНАНИЯ] …»
+    leaves no fragment before it.
     """
-    teacher = [message for message in history if message.role == "user"]
-    recent = [
-        message.model_copy(update={"content": message.content[:_HISTORY_CHARS]})
-        for message in teacher[-_HISTORY_LIMIT:]
+    text = _GENERAL_AROUND.sub(lambda m: f"[ОБЩИЕ ЗНАНИЯ] {m['text'].strip()}", text)
+    mark = _GENERAL_MARK.search(text)
+    if mark is None:
+        return text.strip(), None
+    before, after = text[: mark.start()], text[mark.end() :]
+    start = _sentence_start(before)
+    if before[start:].strip():
+        before, after = before[:start], f"{before[start:].strip()} {after}"
+    return before.strip(), _without_marks(after).strip()
+
+
+def _sentence_start(text: str) -> int:
+    """Where the last sentence of the text starts: after its last line break, its last stop or
+    its last citation."""
+    line_start = max(text.rfind("\n"), text.rfind("\r")) + 1
+    line = text[line_start:]
+    ends = [m.end() for m in _SENTENCE_STOP.finditer(line)]
+    ends += [m.end() for m in _CITATION_RUN_ONLY.finditer(line)]
+    return line_start + max(ends, default=0)
+
+
+def _without_marks(text: str) -> str:
+    """The text without the marks of general knowledge; one between two words leaves a space."""
+
+    def gap(match: re.Match[str]) -> str:
+        left = text[: match.start()].rsplit("\n", 1)[-1]
+        right = text[match.end() :].split("\n", 1)[0]
+        return " " if left.strip() and right.strip() else ""
+
+    return _GENERAL_MARK.sub(gap, text)
+
+
+_Claim = tuple[set[str], set[str]]  # the words that can show support, the Latin ones in prose
+_Source = tuple[set[str], set[str]]  # a section's stems and those of them that show support
+
+
+def _claim(text: str) -> _Claim:
+    """The words of a claim that can show support (stems longer than two letters, no [n]) and
+    its Latin words outside inline code: its section must have each of them."""
+    stems = {stem for stem in stem_tokens(_CITATION.sub(" ", text)) if len(stem) > 2}
+    prose = stem_tokens(" ".join(_line_parts(text)[::2]))
+    return stems, {stem for stem in prose if len(stem) > 2 and _LATIN.search(stem)}
+
+
+def _source_stems(
+    sources: Sequence[str], common: Sequence[str], titles: Sequence[str]
+) -> list[_Source]:
+    shared = set(stem_tokens(" ".join(common)))
+    stems = []
+    for index, source in enumerate(sources):
+        own = set(stem_tokens(source))
+        title = set(stem_tokens(titles[index])) if index < len(titles) else set()
+        stems.append((own, own - shared - title))
+    return stems
+
+
+def _support(claim: _Claim, source: _Source) -> float:
+    """The share of the claim's words the section shows; none if it lacks a Latin word of it."""
+    (stems, latin), (own, telling) = claim, source
+    if not latin <= own:
+        return 0.0
+    return len(stems & telling) / len(stems)
+
+
+def _best_supported(claim: _Claim, sources: Sequence[_Source]) -> int | None:
+    """The number of the section that supports the claim most (the first of equals), if any."""
+    shares = [_support(claim, source) for source in sources]
+    best = max(shares, default=0.0)
+    return shares.index(best) + 1 if best >= SUPPORT_SHARE else None
+
+
+def _code_spans(line: str) -> list[tuple[int, int]]:
+    """Where the line's inline code is, backticks included, as `_line_parts` cuts it."""
+    spans, start = [], 0
+    for index, part in enumerate(_line_parts(line)):
+        if index % 2:
+            spans.append((start - 1, start + len(part) + 1))
+        start += len(part) + 1
+    return spans
+
+
+def _in_code(index: int, code: Sequence[tuple[int, int]]) -> bool:
+    return any(start <= index < end for start, end in code)
+
+
+def _stops(line: str, code: Sequence[tuple[int, int]]) -> list[int]:
+    """Where the line's sentences end (after their stop), outside inline code."""
+    return [
+        stop.end() for stop in _SENTENCE_STOP.finditer(line) if not _in_code(stop.start(), code)
     ]
-    messages = [ChatMessage(role="system", content=SMALL_TALK_SYSTEM), *recent]
-    return _text(llm, messages, 300)
+
+
+def _sentences(line: str) -> list[tuple[int, int]]:
+    """The spans of the line's sentences; a citation right after a stop ends that sentence."""
+    spans, start = [], 0
+    for stop in [*_stops(line, _code_spans(line)), len(line)]:
+        if stop <= start:
+            continue
+        run = _RUN_AFTER.match(line, stop)
+        end = run.end() if run else stop
+        spans.append((start, end))
+        start = end
+    return spans
+
+
+def _plain_lines(text: str) -> list[tuple[int, bool]]:
+    """Each line's index in `_LINE_BREAK.split(text)` and whether it is prose: a fenced code
+    block and its fences are not."""
+    pieces = _LINE_BREAK.split(text)
+    lines, fenced = [], False
+    for index in range(0, len(pieces), 2):
+        fence = pieces[index].lstrip().startswith(_FENCE)
+        lines.append((index, not fenced and not fence))
+        fenced = fenced != fence
+    return lines
+
+
+def _without_lines(pieces: Sequence[str], dropped: Collection[int]) -> str:
+    """`_LINE_BREAK.split` pieces joined again without the lines at the dropped places."""
+    kept: list[str] = []
+    for index in range(0, len(pieces), 2):
+        if index in dropped:
+            continue
+        if kept:
+            kept.append(pieces[index - 1])
+        kept.append(pieces[index])
+    return "".join(kept)
+
+
+def _judged_line(line: str, sources: Sequence[_Source], shifted: bool) -> tuple[str, bool]:
+    """The line with each citation run judged against the sections, and whether a claim lost
+    all its citations. A run that cites nothing is marked [0] for `renumber_citations` to drop.
+
+    A claim runs from the previous run or the sentence start to the run; a run right after a
+    stop takes the sentence before it, and one right after another run takes that run's claim.
+    A run with no words before it («[1] Текст») cites nothing.
+    """
+    code = _code_spans(line)
+    stops = _stops(line, code)
+    pieces, last, lost = [], 0, False
+    claim_start, previous_claim = 0, None
+    for run in _CITATION_RUN_ONLY.finditer(line):
+        if _in_code(run.start(), code):
+            continue
+        before = [stop for stop in stops if stop <= run.start()]
+        claim = line[max(claim_start, before[-1] if before else 0) : run.start()]
+        if not claim.strip():
+            if previous_claim is not None and not line[claim_start : run.start()].strip():
+                claim = previous_claim
+            elif before and not line[before[-1] : run.start()].strip():
+                claim = line[before[-2] if len(before) > 1 else 0 : before[-1]]
+        numbers = [int(n) for n in _CITATION.findall(run.group())]
+        if re.search(r"\w", _LIST_MARK.sub("", claim.strip())) is None:
+            kept: list[int] = []  # nothing before the number: it cites no claim
+        else:
+            kept, claim_lost = _judged_numbers(_claim(claim), numbers, sources, shifted)
+            lost = lost or claim_lost
+        pieces += [line[last : run.start()], "".join(f"[{n}]" for n in kept) or "[0]"]
+        last = claim_start = run.end()
+        previous_claim = claim
+    pieces.append(line[last:])
+    return "".join(pieces), lost
+
+
+def _judged_numbers(
+    claim: _Claim, numbers: Sequence[int], sources: Sequence[_Source], shifted: bool
+) -> tuple[list[int], bool]:
+    """The numbers a claim keeps and whether it lost them all: a section that does not support
+    it loses its number, and no other section takes its place unless the numbering `shifted`
+    and exactly one section supports the claim. A number of no section is no citation to lose."""
+    valid = list(dict.fromkeys(n for n in numbers if 1 <= n <= len(sources)))
+    if len(claim[0]) < _JUDGED_STEMS:
+        return valid, False
+    kept = [n for n in valid if _support(claim, sources[n - 1]) >= SUPPORT_SHARE]
+    if shifted and valid and not kept:
+        supporting = [
+            number
+            for number, source in enumerate(sources, start=1)
+            if _support(claim, source) >= SUPPORT_SHARE
+        ]
+        kept = supporting if len(supporting) == 1 else []
+    return kept, bool(valid) and not kept
+
+
+def drop_unsupported(
+    text: str,
+    sources: Sequence[str],
+    common: Sequence[str] = (),
+    titles: Sequence[str] = (),
+    *,
+    shifted: bool = False,
+) -> tuple[str, bool]:
+    """The text with each citation kept only where its section supports the claim before it,
+    and whether some claim was left without one (R3.3).
+
+    `sources[n - 1]` is the text of section [n], `titles[n - 1]` its title; the words of its
+    title and of `common` (the course names, the query) show no support. Code, inline or
+    fenced, is not judged. `shifted`: the numbering differs from the list the teacher last saw
+    (a choice removed a section), so the model's number may follow that list; a lost citation
+    then goes to the one section that supports its claim.
+    """
+    text = _single_citations(text, len(sources))
+    stems = _source_stems(sources, common, titles)
+    pieces = _LINE_BREAK.split(text)
+    valid = range(1, len(sources) + 1)
+    lost = False
+    for index, prose in _plain_lines(text):
+        if prose:
+            judged, line_lost = _judged_line(pieces[index], stems, shifted)
+            pieces[index] = renumber_citations(judged, valid, len(sources))
+            lost = lost or line_lost
+    return "".join(pieces), lost
+
+
+def cite_supported(
+    text: str, sources: Sequence[str], common: Sequence[str] = (), titles: Sequence[str] = ()
+) -> tuple[str, float | None]:
+    """An uncited text with [n] at the end of each sentence section n supports most (R3.3), and
+    the share of the judged words those sentences hold; None if no sentence is long enough to
+    judge. The arguments are those of `drop_unsupported`; code is not judged."""
+    text = _single_citations(text, len(sources))
+    stems = _source_stems(sources, common, titles)
+    pieces = _LINE_BREAK.split(text)
+    supported = judged = 0
+    for index, prose in _plain_lines(text):
+        if not prose:
+            continue
+        line, sentences = pieces[index], []
+        for start, end in _sentences(line):
+            sentence = line[start:end]
+            claim = _claim(sentence)
+            if len(claim[0]) >= _JUDGED_STEMS:
+                judged += len(claim[0])
+                best = _best_supported(claim, stems)
+                if best is not None:
+                    supported += len(claim[0])
+                    stop = _TRAILING_STOP.search(sentence).start()  # type: ignore[union-attr]
+                    sentence = f"{sentence[:stop].rstrip()} [{best}]{sentence[stop:]}"
+            sentences.append(sentence)
+        pieces[index] = "".join(sentences)
+    return "".join(pieces), (supported / judged if judged else None)
+
+
+def unsupported_uncited(
+    text: str, sources: Sequence[str], common: Sequence[str] = (), titles: Sequence[str] = ()
+) -> bool:
+    """Whether a sentence with no citation says what no section supports. The arguments are
+    those of `drop_unsupported`; code is not judged."""
+    text = _single_citations(text, len(sources))
+    stems = _source_stems(sources, common, titles)
+    pieces = _LINE_BREAK.split(text)
+    for index, prose in _plain_lines(text):
+        if not prose:
+            continue
+        line = pieces[index]
+        code = _code_spans(line)
+        for start, end in _sentences(line):
+            if any(
+                start <= m.start() < end and not _in_code(m.start(), code)
+                for m in _CITATION.finditer(line)
+            ):
+                continue
+            claim = _claim(line[start:end])
+            if len(claim[0]) >= _JUDGED_STEMS and _best_supported(claim, stems) is None:
+                return True
+    return False
 
 
 def _line_parts(line: str) -> list[str]:
@@ -410,11 +829,46 @@ def _line_parts(line: str) -> list[str]:
     return parts if len(parts) % 2 else [line]
 
 
+def _expanded(match: re.Match[str]) -> str:
+    parts = _CITATION_SEPARATOR.split(match[1])
+    numbers = [int(parts[0])]
+    for separator, value in zip(parts[1::2], parts[2::2], strict=True):
+        number, last = int(value), numbers[-1]
+        if separator not in ",;" and 0 < number - last <= _RANGE_LIMIT:
+            numbers += range(last + 1, number + 1)
+        else:
+            numbers.append(number)
+    return "".join(f"[{n}]" for n in numbers)
+
+
+def _single_citations(text: str, count: int | None = None) -> str:
+    """The text with «[3, 4]» and «[3–4]» outside code written as the run «[3][4]».
+
+    A bracket with 0 («[0, 1]») is no citation, nor one with a number beyond `count` sections.
+    """
+
+    def expanded(match: re.Match[str]) -> str:
+        run = _expanded(match)
+        numbers = [int(n) for n in _CITATION.findall(run)]
+        if 0 in numbers or (count is not None and max(numbers) > count):
+            return match[0]
+        return run
+
+    pieces = _LINE_BREAK.split(text)
+    for index, prose in _plain_lines(text):
+        if prose:
+            parts = _line_parts(pieces[index])
+            parts[::2] = [_MULTI_CITATION.sub(expanded, part) for part in parts[::2]]
+            pieces[index] = "`".join(parts)
+    return "".join(pieces)
+
+
 def cited_numbers(text: str, count: int) -> list[int]:
     """Section numbers cited as [n] outside code, in order of first appearance, within 1..count.
 
     Code is what both clients show as code and never link: text between backticks on a line.
     """
+    text = _single_citations(text, count)
     plain = (part for line in _LINE_BREAK.split(text)[::2] for part in _line_parts(line)[::2])
     numbers = (int(n) for part in plain for n in _CITATION.findall(part))
     return list(dict.fromkeys(n for n in numbers if 1 <= n <= count))
@@ -439,11 +893,13 @@ def _renumber_part(part: str, numbers: dict[int, int], *, first: bool, last: boo
     return _CITATION_RUN.sub(renumbered, part)
 
 
-def renumber_citations(text: str, cited: Sequence[int]) -> str:
+def renumber_citations(text: str, cited: Sequence[int], count: int | None = None) -> str:
     """The text with section `cited[k - 1]` cited as [k] wherever the text cites it outside code.
 
-    Any other number cites no section of the reply and is dropped with the spaces around it.
+    Any other number cites no section of the reply and is dropped with the spaces around it. A
+    bracket of several numbers beyond `count` sections, or with 0, is no citation and stays.
     """
+    text = _single_citations(text, count)
     numbers = {n: k for k, n in enumerate(cited, start=1)}
     pieces = _LINE_BREAK.split(text)  # lines at even places, line breaks at odd ones
     for i in range(0, len(pieces), 2):
@@ -452,6 +908,113 @@ def renumber_citations(text: str, cited: Sequence[int]) -> str:
             parts[j] = _renumber_part(parts[j], numbers, first=j == 0, last=j == len(parts) - 1)
         pieces[i] = "`".join(parts)
     return "".join(pieces)
+
+
+def without_citations(text: str) -> str:
+    """A reply with no sources: every [n] goes, but fenced code keeps its brackets."""
+    pieces = _LINE_BREAK.split(text)
+    for index, prose in _plain_lines(text):
+        if prose:
+            pieces[index] = renumber_citations(pieces[index], [])
+    return "".join(pieces)
+
+
+def without_blank_runs(text: str) -> str:
+    """The text with each run of blank lines outside fenced code made one empty line."""
+    pieces = _LINE_BREAK.split(text)
+    dropped, blank_before = set(), False
+    for index, prose in _plain_lines(text):
+        blank = prose and not pieces[index].strip()
+        if blank:
+            pieces[index] = ""
+            if blank_before:
+                dropped.add(index)
+        blank_before = blank
+    return _without_lines(pieces, dropped)
+
+
+def _bare_line(line: str) -> str:
+    """A line as a heading compares: no citations, markup, list mark or closing colon."""
+    line = re.sub(r"[*_#>`]", "", _ANY_CITATION.sub(" ", line))
+    line = _LIST_MARK.sub("", line.strip())
+    line = re.sub(r"\s+[-–—]\s+", " — ", line)
+    return re.sub(r"\s+", " ", line).strip().rstrip(":.").strip().casefold()
+
+
+def _restates_absence(line: str) -> bool:
+    """A short line that only says the materials lack something: «В материалах нет …»."""
+    return (
+        len(_WORD.findall(line)) <= _ABSENCE_WORDS
+        and _MATERIALS_WORD.search(line) is not None
+        and _ABSENCE.search(line) is not None
+        and _SENTENCE_STOP.search(line) is None
+    )
+
+
+def without_asides(text: str, headings: Sequence[str] = (), *, general: bool = False) -> str:
+    """The text without the lines that talk about the sections instead of answering: a section
+    heading («Документ — Раздел»), an uncited remark on a section («В этом разделе …») and, in
+    `general` text, a short line that says the materials lack something. A remark with a
+    citation states what its section says («В данном разделе сказано, что … [2].»): it stays,
+    and its citation is judged like any other. Code stays."""
+    names = {_bare_line(heading) for heading in headings}
+    pieces = _LINE_BREAK.split(text)
+    dropped = set()
+    for index, prose in _plain_lines(text):
+        line = _bare_line(pieces[index]) if prose else ""
+        remark = _SECTION_REMARK.match(line) and not _ANY_CITATION.search(pieces[index])
+        if line and (line in names or remark or (general and _restates_absence(line))):
+            dropped.add(index)
+    return _without_lines(pieces, dropped).strip()
+
+
+def without_unsupported_uncited(
+    text: str, sources: Sequence[str], common: Sequence[str] = (), titles: Sequence[str] = ()
+) -> str:
+    """The text without the sentences that have no citation and say what no section supports
+    (a guess beside a deadline); a line left empty goes. The arguments are those of
+    `drop_unsupported`; code is not judged."""
+    text = _single_citations(text, len(sources))
+    stems = _source_stems(sources, common, titles)
+    pieces = _LINE_BREAK.split(text)
+    dropped = set()
+    for index, prose in _plain_lines(text):
+        if not prose:
+            continue
+        line = pieces[index]
+        code = _code_spans(line)
+        kept = []
+        for start, end in _sentences(line):
+            cited = any(
+                start <= m.start() < end and not _in_code(m.start(), code)
+                for m in _CITATION.finditer(line)
+            )
+            claim = _claim(line[start:end])
+            judged = len(claim[0]) >= _JUDGED_STEMS
+            if cited or not judged or _best_supported(claim, stems) is not None:
+                kept.append(line[start:end])
+        shown = "".join(kept).rstrip()
+        pieces[index] = shown if line[:1].isspace() else shown.lstrip()
+        if line.strip() and not pieces[index].strip():
+            dropped.add(index)
+    return _without_lines(pieces, dropped).strip()
+
+
+def without_points(text: str) -> str:
+    """The text without the sentences that give a score; a line left empty goes."""
+    pieces = _LINE_BREAK.split(text)
+    dropped = set()
+    for index, prose in _plain_lines(text):
+        if not prose:
+            continue
+        line = pieces[index]
+        spans = _sentences(line)
+        kept = [line[start:end] for start, end in spans if not states_points(line[start:end])]
+        if len(kept) < len(spans):
+            pieces[index] = "".join(kept).strip()
+            if not pieces[index]:
+                dropped.add(index)
+    return _without_lines(pieces, dropped).strip()
 
 
 def ungrounded_dates(

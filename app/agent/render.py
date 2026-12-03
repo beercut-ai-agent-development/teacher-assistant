@@ -51,6 +51,9 @@ DATE_GUARD_NOTE = (
     "В ответе модели была дата, которой нет в материалах,"
     " поэтому показываю найденные разделы без пересказа."
 )
+# The model's text had nothing left to show: only numbers, headings, remarks on the sections or
+# a guess the server does not show.
+RETELLING_EMPTY_NOTE = "Пересказа по разделам не получилось, поэтому показываю найденные разделы."
 DATE_GUARD_DRAFT = (
     "Модель добавила дату, которой нет в ваших сообщениях и материалах ({dates})."
     " Черновик не изменён. Назовите дату явно и повторите запрос."
@@ -124,6 +127,41 @@ SLIDES_POINTS_REJECTED = (
 )
 REVIEW_COMMENT_REJECTED = (
     "Комментарий модели содержал оценку или дату, поэтому отзыв сохранён без него."
+)
+# Labels of a reply that says more than the materials: a chat reply with facts, an answer the
+# sections do not give (R3.4), and wording the assistant made up from them (R4.2).
+GENERAL_KNOWLEDGE = (
+    "Это общие знания и мои предложения, не из материалов курса — проверьте перед занятием."
+)
+PARTLY_GENERAL = (
+    "Часть ответа без ссылок на источники — общие знания, не из материалов курса:"
+    " проверьте её перед занятием."
+)
+ADD_MATERIALS_HINT = (
+    "Добавьте материал по этой теме в разделе «Материалы» — тогда я отвечу по нему"
+    " со ссылкой на источник."
+)
+SUGGESTED_WORDING = (
+    "Формулировки предложены мной по материалам курса — проверьте их перед занятием."
+)
+# The answer to «что ты умеешь?»: the list of the chat prompt, said by the server.
+CAPABILITIES = (
+    "Вот что я умею:\n"
+    "- показать расписание занятий;\n"
+    "- найти ответ в материалах курса со ссылкой на раздел;\n"
+    "- подготовить план занятия, домашнее задание или объявление как черновик;\n"
+    "- сделать слайды по теме занятия;\n"
+    "- проверить присланную работу студента по критериям задания;\n"
+    "- подготовить публикацию: студенты увидят её только после вашего подтверждения.\n"
+    "Можно и просто поговорить или спросить что-то из общих знаний — такой ответ я помечу."
+)
+DATE_GUARD_CHAT = (
+    "В ответе модели была дата, которой нет ни в ваших сообщениях, ни в материалах,"
+    " поэтому я его не показываю. Повторите вопрос."
+)
+GENERAL_UNAVAILABLE = (
+    "Модель сейчас недоступна ({code}), поэтому ответа из общих знаний нет."
+    " Повторите вопрос чуть позже."
 )
 
 KIND_NAMES = {
@@ -219,6 +257,11 @@ def clarify_course(courses: Sequence[dict[str, str]]) -> str:
 def materials_empty(query: str, course_title: str | None) -> str:
     where = f"курса «{course_title}»" if course_title else "курсов"
     return f"В материалах {where} по запросу «{query}» ничего не найдено. Уточните тему или курс."
+
+
+def not_in_materials(course_title: str | None) -> str:
+    where = f"курса «{course_title}»" if course_title else "ваших курсов"
+    return f"В материалах {where} об этом ничего нет."
 
 
 def sources_block(numbered: Sequence[tuple[int, SourceRef]]) -> str:
@@ -355,6 +398,19 @@ def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -
 
 def course_selected(title: str) -> str:
     return f"Курс выбран в списке: {title}."
+
+
+def course_kept(title: str) -> str:
+    """The course a search that fits several courses took from the conversation."""
+    return f"Беру курс «{title}», о котором шла речь. Если нужен другой, назовите его."
+
+
+def course_taken(title: str) -> str:
+    """The course a creative ask took, as its best section's: the course does not change it."""
+    return (
+        f"Тема есть в нескольких курсах, беру материалы курса «{title}»."
+        " Если нужен другой, назовите его."
+    )
 
 
 def chosen_requirement(title: str) -> str:

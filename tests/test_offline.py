@@ -5,7 +5,7 @@ import pytest
 from app.agent import compose
 from app.agent.drafting import stage_durations
 from app.agent.fallback import COOL_DOWN_SECONDS, FallbackLLM
-from app.agent.offline import OfflineLLM, offline_plan
+from app.agent.offline import SMALL_TALK, OfflineLLM, offline_plan
 from app.agent.plan import PlannerContext, TurnPlan, make_plan
 from app.llm.client import ChatMessage, LLMError, ScriptedLLM
 from app.sources.materials import Section
@@ -247,6 +247,25 @@ SMALL_TALK_MESSAGES = [
 def test_small_talk_names_the_slides_and_the_review():  # final minor 6
     for text in (compose.SMALL_TALK_SYSTEM, OfflineLLM().complete(SMALL_TALK_MESSAGES).content):
         assert "слайды" in text and "проверить присланную работу студента" in text
+
+
+def test_offline_small_talk_reads_the_rules_with_the_context():
+    system = f"{compose.SMALL_TALK_SYSTEM}\n\nСегодня 02.12.2026, среда."
+    messages = [
+        ChatMessage(role="system", content=system),
+        ChatMessage(role="user", content="Привет"),
+    ]
+    assert OfflineLLM().complete(messages).content == SMALL_TALK
+
+
+def test_offline_general_answer_needs_the_model():
+    with pytest.raises(LLMError) as raised:
+        compose.general_answer(
+            OfflineLLM(),
+            history=[ChatMessage(role="user", content="Что такое индекс?")],
+            context="Сегодня 02.12.2026, среда.",
+        )
+    assert raised.value.code == "needs_model"
 
 
 class Timer:
