@@ -41,7 +41,7 @@ NAME_CHARS = 80  # the file name before `.pptx`
 _BODY_WIDTH = 834.0
 _BODY_HEIGHT = 300.0
 _FONT_SIZES = (28, 24, 22, 20, 18, 16, 14, 12)
-# The title slide's texts are bold or large: a wider average character, taller lines, wrapped by words.
+# The title slide: wider average character (em) for bold or large text, taller lines.
 _TITLE_EM, _TITLE_LINE = 0.66, 1.2
 _TITLE_SIZES = (44, 40, 36, 32, *_FONT_SIZES)  # below the title slide's own size, largest first
 _PARAGRAPH_GAP = 10.0  # the masters' space before a paragraph
