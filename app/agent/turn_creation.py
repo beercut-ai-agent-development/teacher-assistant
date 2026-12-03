@@ -16,6 +16,7 @@ from app.agent.drafting import (
     context_sections,
     find_requirements,
     lesson_plan_body,
+    points_context,
     slides_plan,
     stage_durations,
 )
@@ -177,7 +178,9 @@ def _slides(
     if lesson is not None and not _pointed_at(turn, lesson):
         lesson = None  # a deck on another topic: its own material names it
     try:
-        points = compose.slides_points(turn.llm, sections=context, constrained=turn.constrained)
+        points = compose.slides_points(
+            turn.llm, sections=points_context(base, context), constrained=turn.constrained
+        )
     except LLMError as exc:
         turn.unavailable(exc)
         return False

@@ -305,6 +305,20 @@ def _topical_code(sections: Sequence[Section], words: Sequence[str]) -> tuple[Se
     return best
 
 
+def _goals_section(base_sections: Sequence[Section]) -> Section | None:
+    """The base document's first goals section if it has a line: the goals slide quotes it."""
+    section = next((s for s in base_sections if "цел" in s.section_title.lower()), None)
+    return section if section is not None and _lines(section.text) else None
+
+
+def points_context(base_sections: Sequence[Section], context: Sequence[Section]) -> list[Section]:
+    """The context without the goals section the goals slide quotes, so the model's points do
+    not restate the goals; the whole context if that leaves nothing."""
+    goals = _goals_section(base_sections)
+    rest = [s for s in context if goals is None or s.anchor != goals.anchor]
+    return rest or list(context)
+
+
 def _titled_code(sections: Sequence[Section], stems: set[str]) -> tuple[Section, str] | None:
     """The first code block of the first section whose title shares a stem with `stems`."""
     for section in sections:
@@ -340,10 +354,10 @@ def slides_plan(
     """
     title = _bullet(topic) or DEFAULT_TOPIC
     quoted: list[Section] = []
-    goals_section = next((s for s in base_sections if "цел" in s.section_title.lower()), None)
+    goals_section = _goals_section(base_sections)
     intro = base_sections[0] if base_sections else (context[0] if context else None)
     goals = _lines(goals_section.text) if goals_section is not None else []
-    if goals:
+    if goals_section is not None:
         quoted.append(goals_section)
     elif intro is not None and (first := first_sentence(intro.text)):
         goals = [first]

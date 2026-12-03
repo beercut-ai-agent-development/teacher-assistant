@@ -1950,6 +1950,7 @@ OWASP_MD = (
     "- Найдите запрос, собранный склейкой строк, и перепишите его параметризованным.\n"
     "- Добавьте в запрос выборки заказа проверку владельца записи.\n"
 )
+OWASP_GOALS_ANCHOR = "db/owasp-top-10#celi-zanyatiya"
 OWASP_TEXT = "Сделай презентацию по OWASP Top 10 с примерами по курсу «Базы данных»"
 # «:» is not allowed in a file name; the course has one group, so the deck names it.
 OWASP_FILE = "Лекция 5. Безопасность веб-приложений OWASP Top 10 2025, ИС-21.pptx"
@@ -1982,6 +1983,27 @@ def test_a_deck_on_another_topic_than_the_next_lesson_is_named_after_its_materia
     assert slide_texts(deck.slides[1]) == [
         line.removeprefix("- ") for line in OWASP_GOALS.splitlines()
     ]
+
+
+def test_slide_points_are_asked_without_the_goals_the_goals_slide_quotes(deps):
+    add_owasp_lecture(deps)
+    agent, llm = make_agent([owasp_plan(), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), OWASP_TEXT)
+    system, user = llm.calls[1][0]
+    assert system.content == SLIDES_SYSTEM
+    assert OWASP_OVERVIEW in user.content
+    assert not any(line.removeprefix("- ") in user.content for line in OWASP_GOALS.splitlines())
+    # The goals slide still quotes the section, and the sources still name it.
+    assert reply.sources[0].anchor == OWASP_GOALS_ANCHOR
+
+
+def test_s9_slide_points_are_asked_without_the_practice_goals(deps):
+    agent, llm = make_agent([s9_plan(), points_reply()])
+    ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    user = llm.calls[1][0][1].content
+    goals = deps.materials.get_section("db/praktika-4#celi").text
+    assert all(line.removeprefix("- ") not in user for line in goals.splitlines())
+    assert deps.materials.get_section("db/praktika-4#zadanie").text in user
 
 
 def test_a_deck_on_the_lesson_topic_takes_the_lesson_without_a_schedule(deps):
