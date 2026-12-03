@@ -40,7 +40,9 @@ export function QuickReplies({ reply, courses, isBusy, onSend }: QuickRepliesPro
   const options = quickReplies(reply, courses)
   if (!options.length) return null
   return (
-    <View accessibilityLabel="Быстрый ответ" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
+    // A small button reaches 6 pt above and below its face: 12 pt between wrapped rows keeps their
+    // touch areas apart, so a tap between rows can't send the other reply.
+    <View accessibilityLabel="Быстрый ответ" testID="quick-replies" style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: theme.space.md, columnGap: theme.space.sm }}>
       {options.map(option => (
         <Button key={option.text} label={option.text} variant="secondary" size="sm" disabled={isBusy} onPress={() => onSend(option.text)} />
       ))}

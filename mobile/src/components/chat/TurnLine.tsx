@@ -49,9 +49,23 @@ function Node({ step, isLast, entering, onOpen }: { step: TraceStep; isLast: boo
   const opens = count > 0 || Boolean(step.detail_code)
   const words = (
     <View style={{ flex: 1, paddingBottom: theme.space.sm }}>
-      <AppText variant="label" tone={opens ? 'focus' : 'ink'}>
-        {name}
-      </AppText>
+      {/* The colour alone does not tell a step that opens from one that does not: it also carries a
+          chevron after its name. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.xxs }}>
+        <AppText variant="label" tone={opens ? 'focus' : 'ink'} style={{ flexShrink: 1 }}>
+          {name}
+        </AppText>
+        {opens ? (
+          <Ionicons
+            testID="turn-step-chevron"
+            name="chevron-forward"
+            size={16}
+            color={theme.colors.graphite}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          />
+        ) : null}
+      </View>
       <AppText variant="caption" tone="graphite">
         {status}
       </AppText>
