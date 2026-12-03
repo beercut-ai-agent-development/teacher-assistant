@@ -7,7 +7,7 @@ reply «Текущего черновика нет…», which says nothing abou
 import pytest
 
 from app.agent import render
-from app.agent.turn_review import asks_review
+from app.agent.turn_review import asks_review, pasted_work
 from tests.helpers import ask, make_agent, plan, said
 from tests.test_agent import (
     COMMENT,
@@ -241,7 +241,7 @@ def test_a_pasted_work_never_reaches_a_later_planner(deps):  # I4: prompt inject
     agent, llm = make_agent([s10_plan(), said(COMMENT), plan(), said("Готово.")])
     cid = deps.conversations.create(TEACHER)
     ask(agent, deps, cid, f"{S10_TEXT}:\n{PARTIAL_SQL}")
-    assert deps.conversations.user_texts(cid) == [S10_TEXT]
+    assert not any("customer_id" in text for text in deps.conversations.user_texts(cid))
     ask(agent, deps, cid, "Спасибо")
     later = llm.calls[2][0]
     assert not any("customer_id" in m.content for m in later)
@@ -253,3 +253,54 @@ def test_a_review_request_takes_the_course_chosen_in_the_client(deps):
     reply = ask(agent, deps, cid, "Проверь работы по практике 4", course_id="db")
     chosen = render.course_selected("Базы данных")
     assert reply.text.startswith(f"{chosen}\n\n{render.REVIEW_HOW_TO_ATTACH}")
+
+
+# --- review round 2 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Добрый день! Проверь работы по практике 4 у ИС-21",  # N2: a greeting first
+        "Привет! Проверь работу Петрова",
+        "Здравствуйте, проверьте решения ИС-21",
+        "А теперь проверь работу Иванова",
+        "Теперь проверь работы ИС-21",
+        "Ещё проверь работу Сидорова",
+        "Проверь исправленную работу Петрова",  # N2: a participle is no edit
+        "Проверь работу Иванова, он добавил LEFT JOIN",  # N2: a past form is no edit
+    ],
+)
+def test_a_greeting_or_a_participle_does_not_hide_a_review_request(text):
+    assert asks_review(text)
+
+
+def test_a_greeting_before_a_review_request_leaves_the_draft_alone(deps):  # N2
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent(
+        [plan(edit=True, search="практика 4", group="ИС-21"), said(line_reply(1, "Проверка."))]
+    )
+    reply = ask(agent, deps, cid, f"Добрый день! {REAL_TEXT}")
+    assert reply.text.startswith(render.REVIEW_HOW_TO_ATTACH)
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "asked"),
+    [
+        ("Привет! Проверь работу:\nSELECT 1;", "Привет! Проверь работу"),  # N9
+        ("Проверь Иванова:\nSELECT 1;", "Проверь Иванова"),  # N9: a surname after the verb
+    ],
+)
+def test_a_greeting_or_a_surname_before_a_pasted_work(text, asked):
+    assert pasted_work(text) == (asked, "SELECT 1;")
+
+
+def test_the_history_marks_a_pasted_work_without_its_text(deps):  # N8
+    agent, _ = make_agent([s10_plan(), said(COMMENT)])
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, f"{S10_TEXT}:\n{PARTIAL_SQL}")
+    assert deps.conversations.user_texts(cid) == [
+        f"{S10_TEXT}\n[приложена работа студента, 3 строки]"
+    ]

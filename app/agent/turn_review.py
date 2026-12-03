@@ -21,9 +21,37 @@ if TYPE_CHECKING:
 
 PASTED_WORK_NAME = "Работа из сообщения"
 _WORD = re.compile(r"\w+")
-# Words that may come before the request's own verb: «Пожалуйста, проверьте…».
+# Words that may come before the request's own verb: «Пожалуйста, проверьте…», «А теперь
+# проверь…».
 _LEAD_INS = frozenset(
-    {"пожалуйста", "прошу", "нужно", "надо", "можешь", "можете", "помоги", "помогите"}
+    {
+        "пожалуйста",
+        "прошу",
+        "нужно",
+        "надо",
+        "можешь",
+        "можете",
+        "помоги",
+        "помогите",
+        "а",
+        "и",
+        "теперь",
+        "еще",
+        "также",
+        "тогда",
+        "так",
+        "ну",
+        "вот",
+        "заодно",
+    }
+)
+# What may open a message before the request: a first sentence («Добрый день! Проверь…») or a
+# greeting before a comma («Здравствуйте, проверьте…»). «Студенты, проверьте…» is no request.
+_OPENING = re.compile(
+    r"[^.!?…\n]*?(?:[.!?…]+\s+|\n\s*)"
+    r"|\s*(?:привет|здравствуй|здравствуйте|добрый|доброе|доброго|спасибо|благодарю|отлично"
+    r"|хорошо|ок|окей|итак)(?!\w)[^,.!?…\n]*,\s*",
+    re.IGNORECASE,
 )
 _REVIEW_VERBS = frozenset(
     {
@@ -39,24 +67,43 @@ _REVIEW_VERBS = frozenset(
         "оценить",
     }
 )
-# A message that edits the draft is an edit, whatever it says about checking a work.
-_EDIT_STEMS = (
-    "добав",
-    "допиш",
-    "дополн",
-    "припиш",
-    "впиш",
-    "замен",
-    "поменя",
-    "исправ",
-    "поправ",
-    "удал",
-    "убер",
-    "убра",
-    "перепиш",
-    "перепис",
-    "измен",
-    "сократ",
+# A message that asks to edit the draft is an edit, whatever it says about checking a work.
+# Only the teacher's imperatives count: «исправленную работу», «он добавил JOIN» are no edit.
+_EDIT_IMPERATIVES = frozenset(
+    {
+        "добавь",
+        "добавьте",
+        "допиши",
+        "допишите",
+        "дополни",
+        "дополните",
+        "припиши",
+        "припишите",
+        "впиши",
+        "впишите",
+        "вставь",
+        "вставьте",
+        "замени",
+        "замените",
+        "поменяй",
+        "поменяйте",
+        "исправь",
+        "исправьте",
+        "поправь",
+        "поправьте",
+        "удали",
+        "удалите",
+        "убери",
+        "уберите",
+        "вычеркни",
+        "вычеркните",
+        "перепиши",
+        "перепишите",
+        "измени",
+        "измените",
+        "сократи",
+        "сократите",
+    }
 )
 # What the teacher may ask to check that is not a student's work: «проверь черновик».
 _NOT_A_WORK = ("черновик", "формулировк", "текст", "срок", "расписани")
@@ -67,6 +114,7 @@ _WORK_NOUNS = frozenset(
 _WORK_STEMS = ("решени", "домашк", "лабораторн", "контрольн", "сдач")
 # «Проверь запрос: SELECT …» asks about the teacher's own SQL, not a student's work.
 _NOT_PASTED = ("запрос", "пример", "задани")
+_SURNAME = re.compile(r"[А-ЯЁ][а-яё]+")  # «Проверь Иванова: SELECT …»
 # A work pasted into the message: SQL that starts a line or follows a colon. SQL inside a
 # sentence («Что вернёт запрос SELECT …?») is a question, not a work.
 _PASTED_SQL = re.compile(
@@ -75,29 +123,49 @@ _PASTED_SQL = re.compile(
 )
 
 
-def _review_words(text: str) -> list[str] | None:
-    """The words after the review verb that leads the request, quotes left out.
+def _lower(word: str) -> str:
+    return word.lower().replace("ё", "е")
 
-    None when the request is not the teacher's own «проверь …» (the verb is not its first
-    word, lead-ins like «пожалуйста» aside), when it edits the draft, or when what it checks
-    is the draft itself: its text, its wording, its deadline or the schedule.
+
+def _review_words(text: str) -> list[str] | None:
+    """The words after the review verb that leads the request, as written, quotes left out.
+
+    The verb may follow lead-ins («пожалуйста», «а теперь») and an opening: a first sentence
+    or a greeting before a comma. None when no such verb leads the request, when the message
+    asks to edit the draft, or when what it checks is the draft itself: its text, its
+    wording, its deadline or the schedule.
     """
-    words = [word.lower().replace("ё", "е") for word in _WORD.findall(unquoted(text))]
-    while words and words[0] in _LEAD_INS:
-        words.pop(0)
-    if not words or words[0] not in _REVIEW_VERBS:
+    plain = unquoted(text)
+    lowered = [_lower(word) for word in _WORD.findall(plain)]
+    if any(word in _EDIT_IMPERATIVES or word.startswith("черновик") for word in lowered):
         return None
-    if any(word.startswith(_EDIT_STEMS) or word.startswith("черновик") for word in words):
+    start = 0
+    for _ in range(3):
+        words = _after_review_verb(_WORD.findall(plain[start:]))
+        if words is not None:
+            return words
+        opening = _OPENING.match(plain, start)
+        if opening is None:
+            return None
+        start = opening.end()
+    return None
+
+
+def _after_review_verb(words: Sequence[str]) -> list[str] | None:
+    lowered = [_lower(word) for word in words]
+    first = next((i for i, word in enumerate(lowered) if word not in _LEAD_INS), len(words))
+    if first == len(words) or lowered[first] not in _REVIEW_VERBS:
         return None
-    rest = [word for word in words[1:] if word not in _FILLERS]
-    if rest and rest[0].startswith(_NOT_A_WORK):
+    rest = [word for word in words[first + 1 :] if _lower(word) not in _FILLERS]
+    if rest and _lower(rest[0]).startswith(_NOT_A_WORK):
         return None
     return rest
 
 
 def _names_work(words: Sequence[str]) -> bool:
+    lowered = [_lower(word) for word in words]
     return any(
-        word in _WORK_NOUNS or word == "дз" or word.startswith(_WORK_STEMS) for word in words
+        word in _WORK_NOUNS or word == "дз" or word.startswith(_WORK_STEMS) for word in lowered
     )
 
 
@@ -114,16 +182,29 @@ def pasted_work(text: str) -> tuple[str, str] | None:
     """The request and the work of a message that asks to check SQL pasted after it.
 
     «Проверь по практике 4: SELECT …» gives («Проверь по практике 4», «SELECT …»). The request
-    names a work («работу», «решение», «практике 4») or is the verb alone («Проверь:»).
+    names a work («работу», «решение», «практике 4») or a student («Проверь Иванова:»), or
+    is the verb alone («Проверь:»).
     """
     for match in _PASTED_SQL.finditer(text):
         request = text[: match.start("sql")].strip().removesuffix(":").strip()
         words = _review_words(request)
-        if words is None or (words and words[0].startswith(_NOT_PASTED)):
+        if words is None or (words and _lower(words[0]).startswith(_NOT_PASTED)):
             continue
-        if not words or _names_work(words) or work_named(request):
+        if not words or _names_work(words) or work_named(request) or _SURNAME.fullmatch(words[0]):
             return request, text[match.start("sql") :].strip()
     return None
+
+
+def pasted_work_note(work: str) -> str:
+    """What the conversation keeps of a pasted work: its size, never its text."""
+    count = len(work.splitlines())
+    if count % 10 == 1 and count % 100 != 11:
+        lines = "строка"
+    elif 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        lines = "строки"
+    else:
+        lines = "строк"
+    return f"[приложена работа студента, {count} {lines}]"
 
 
 def without_work(turn: Turn) -> None:
