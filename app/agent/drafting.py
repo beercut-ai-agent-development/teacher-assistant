@@ -641,6 +641,14 @@ def repeated_lines(text: str, lines: Sequence[str]) -> list[str]:
     ]
 
 
+_QUOTED = re.compile(r"«[^»]*»|\"[^\"]*\"|“[^”]*”|„[^“”]*[“”]")
+
+
+def unquoted(text: str) -> str:
+    """The request without what it quotes: «Замени «проверьте работу» на …» asks no review."""
+    return _QUOTED.sub(" ", text)
+
+
 def work_named(text: str) -> str | None:
     """The numbered work the text names, as written: «практике 4»."""
     match = _WORK_REFERENCE.search(text)

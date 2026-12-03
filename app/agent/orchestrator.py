@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from app.access import AccessDenied
-from app.agent import render
+from app.agent import render, turn_review
 from app.agent.deps import AgentDeps
 from app.agent.intents import detect_confirmation, is_explicit_confirmation
 from app.agent.reply import AgentReply, TraceStep, append_step
@@ -95,6 +95,13 @@ class Agent:
         """
         if submission_id is not None:
             deps.submissions.get(submission_id=submission_id, teacher_id=teacher_id)
+        elif (pasted := turn_review.pasted_work(text)) is not None:
+            # A work pasted after the request is saved like an attached one. Only the request
+            # is stored in the conversation: the work's text never reaches a later prompt.
+            text, work = pasted
+            submission_id = deps.submissions.create(
+                teacher_id=teacher_id, name=turn_review.PASTED_WORK_NAME, text=work
+            ).id
         started = self._timer()
         trace_id = new_id("trc")
         deps.conversations.append(conversation_id, "user", text)

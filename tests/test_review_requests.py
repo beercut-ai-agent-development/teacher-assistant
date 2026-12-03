@@ -4,7 +4,10 @@ The real run: «Проверь работы по практике 4 у ИС-21»
 reply «Текущего черновика нет…», which says nothing about checking a work.
 """
 
+import pytest
+
 from app.agent import render
+from app.agent.turn_review import asks_review
 from tests.helpers import ask, make_agent, plan, said
 from tests.test_agent import (
     COMMENT,
@@ -15,6 +18,7 @@ from tests.test_agent import (
     TEACHER,
     current_draft,
     drafts_of,
+    line_reply,
     review_turn,
     s10_plan,
     steps,
@@ -125,8 +129,127 @@ def test_a_deadline_asked_with_the_review_is_still_set(deps):
     cid = deps.conversations.create(TEACHER)
     draft = current_draft(deps, cid)
     agent, _ = make_agent([plan(edit=True, deadline="04.12.2026 23:59")])
-    reply = ask(agent, deps, cid, "Поставь срок до пятницы и проверь работы")
+    reply = ask(agent, deps, cid, "Проверь работы и поставь срок до пятницы")
     assert steps(reply) == [("update_draft", "ok")]
     saved = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
     assert saved.version == 2 and saved.body == "Два запроса"
     assert render.REVIEW_HOW_TO_ATTACH not in reply.text
+
+
+# --- review round 1 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Замени «проверьте работу» на «сдайте работу»",
+        "Добавь в задание: перед сдачей проверьте работу",
+        "Проверь расписание практических работ на неделю",
+        "Проверь черновик практической работы",
+        "Проверь формулировку контрольной работы",
+        "Проверь текст лабораторной работы",
+        "Проверь срок сдачи работы",
+        "Студенты, проверьте работу перед сдачей",  # not the teacher's own imperative
+        "Проверь черновик и исправь опечатку",
+    ],
+)
+def test_not_a_request_to_check_a_student_work(text):  # I2, I3
+    assert not asks_review(text) and not asks_review(text, work_waiting=True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Проверь работы по практике 4 у ИС-21",
+        "Пожалуйста, проверьте решения ИС-21",
+        "Можете проверить работу студента?",
+    ],
+)
+def test_a_request_to_check_a_student_work(text):
+    assert asks_review(text)
+
+
+def test_a_replacement_that_quotes_a_review_phrase_is_applied(deps):  # I2
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body="Перед сдачей проверьте работу.")
+    agent, _ = make_agent([plan(edit=True)])
+    reply = ask(agent, deps, cid, "Замени «проверьте работу» на «сдайте работу»")
+    assert steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body == "Перед сдачей сдайте работу."
+
+
+def test_an_addition_about_checking_the_work_is_applied(deps):  # I2
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([plan(edit=True), said("Перед сдачей проверьте работу.")])
+    reply = ask(agent, deps, cid, "Добавь в задание: перед сдачей проверьте работу")
+    assert steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body.endswith("Перед сдачей проверьте работу.")
+
+
+def test_a_schedule_request_with_a_review_verb_keeps_the_schedule(deps):  # I2
+    agent, _ = make_agent(
+        [plan(schedule="week", search="практические работы"), said("Практика 4 в пятницу [1].")]
+    )
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create(TEACHER),
+        "Проверь расписание практических работ на неделю",
+    )
+    assert steps(reply)[0] == ("get_schedule", "ok")
+    assert render.REVIEW_HOW_TO_ATTACH not in reply.text
+
+
+def test_an_edit_of_the_draft_with_a_work_waiting_is_an_edit(deps):  # I3
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    reply, _, _ = review_turn(deps, [plan()], text="Проверь работу", cid=cid)
+    assert reply.text == render.REVIEW_NEEDS_ASSIGNMENT
+    agent, _ = make_agent([plan(edit=True), said(line_reply(1, "Два запроса JOIN"))])
+    edited = ask(agent, deps, cid, "Проверь черновик и исправь опечатку")
+    assert steps(edited) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.version == 2 and current.body == "Два запроса JOIN"
+
+
+def test_the_teacher_s_own_sql_in_a_question_is_not_a_work(deps):  # I4
+    agent, _ = make_agent([plan(search="SELECT запрос"), said("Запрос вернёт имена [1].")])
+    reply = ask(
+        agent,
+        deps,
+        deps.conversations.create(TEACHER),
+        "Проверь, что вернёт запрос: SELECT name FROM customers",
+    )
+    assert deps.submissions.list(teacher_id=TEACHER) == [] and reply.review is None
+
+
+def test_an_addition_with_sql_after_a_colon_is_an_addition(deps):  # I4
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([plan(edit=True), said("Пример: SELECT * FROM orders;")])
+    reply = ask(agent, deps, cid, "Добавь в задание пример и проверь его:\nSELECT * FROM orders")
+    assert deps.submissions.list(teacher_id=TEACHER) == []
+    assert steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body.endswith("Пример: SELECT * FROM orders;")
+
+
+def test_a_pasted_work_never_reaches_a_later_planner(deps):  # I4: prompt injection
+    agent, llm = make_agent([s10_plan(), said(COMMENT), plan(), said("Готово.")])
+    cid = deps.conversations.create(TEACHER)
+    ask(agent, deps, cid, f"{S10_TEXT}:\n{PARTIAL_SQL}")
+    assert deps.conversations.user_texts(cid) == [S10_TEXT]
+    ask(agent, deps, cid, "Спасибо")
+    later = llm.calls[2][0]
+    assert not any("customer_id" in m.content for m in later)
+
+
+def test_a_review_request_takes_the_course_chosen_in_the_client(deps):
+    agent, _ = make_agent([plan(edit=True, search="практика 4")])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, "Проверь работы по практике 4", course_id="db")
+    chosen = render.course_selected("Базы данных")
+    assert reply.text.startswith(f"{chosen}\n\n{render.REVIEW_HOW_TO_ATTACH}")

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from app.agent import compose, render
-from app.agent.drafting import base_document, find_requirements, work_named
+from app.agent.drafting import base_document, find_requirements, unquoted, work_named
 from app.agent.reply import ReviewReply
 from app.agent.review import NotSql, ReviewResult, check_submission
 from app.llm.client import LLMError
@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 
 PASTED_WORK_NAME = "Работа из сообщения"
 _WORD = re.compile(r"\w+")
+# Words that may come before the request's own verb: «Пожалуйста, проверьте…».
+_LEAD_INS = frozenset(
+    {"пожалуйста", "прошу", "нужно", "надо", "можешь", "можете", "помоги", "помогите"}
+)
 _REVIEW_VERBS = frozenset(
     {
         "проверь",
@@ -35,10 +39,34 @@ _REVIEW_VERBS = frozenset(
         "оценить",
     }
 )
+# A message that edits the draft is an edit, whatever it says about checking a work.
+_EDIT_STEMS = (
+    "добав",
+    "допиш",
+    "дополн",
+    "припиш",
+    "впиш",
+    "замен",
+    "поменя",
+    "исправ",
+    "поправ",
+    "удал",
+    "убер",
+    "убра",
+    "перепиш",
+    "перепис",
+    "измен",
+    "сократ",
+)
+# What the teacher may ask to check that is not a student's work: «проверь черновик».
+_NOT_A_WORK = ("черновик", "формулировк", "текст", "срок", "расписани")
+_FILLERS = frozenset({"пожалуйста", "еще", "раз", "также", "тоже", "ка"})
 _WORK_NOUNS = frozenset(
     {"работа", "работы", "работу", "работе", "работой", "работ", "работам", "работами", "работах"}
 )
-_WORK_STEMS = ("решени", "домашк", "лабораторн", "контрольн")
+_WORK_STEMS = ("решени", "домашк", "лабораторн", "контрольн", "сдач")
+# «Проверь запрос: SELECT …» asks about the teacher's own SQL, not a student's work.
+_NOT_PASTED = ("запрос", "пример", "задани")
 # A work pasted into the message: SQL that starts a line or follows a colon. SQL inside a
 # sentence («Что вернёт запрос SELECT …?») is a question, not a work.
 _PASTED_SQL = re.compile(
@@ -47,29 +75,54 @@ _PASTED_SQL = re.compile(
 )
 
 
+def _review_words(text: str) -> list[str] | None:
+    """The words after the review verb that leads the request, quotes left out.
+
+    None when the request is not the teacher's own «проверь …» (the verb is not its first
+    word, lead-ins like «пожалуйста» aside), when it edits the draft, or when what it checks
+    is the draft itself: its text, its wording, its deadline or the schedule.
+    """
+    words = [word.lower().replace("ё", "е") for word in _WORD.findall(unquoted(text))]
+    while words and words[0] in _LEAD_INS:
+        words.pop(0)
+    if not words or words[0] not in _REVIEW_VERBS:
+        return None
+    if any(word.startswith(_EDIT_STEMS) or word.startswith("черновик") for word in words):
+        return None
+    rest = [word for word in words[1:] if word not in _FILLERS]
+    if rest and rest[0].startswith(_NOT_A_WORK):
+        return None
+    return rest
+
+
+def _names_work(words: Sequence[str]) -> bool:
+    return any(
+        word in _WORK_NOUNS or word == "дз" or word.startswith(_WORK_STEMS) for word in words
+    )
+
+
 def asks_review(text: str, *, work_waiting: bool = False) -> bool:
     """Whether the teacher asks to check a work: «проверь работу», «оцените решения».
 
     With a work waiting for its review the verb alone is enough («проверь её»).
     """
-    words = [word.lower().replace("ё", "е") for word in _WORD.findall(text)]
-    if not any(word in _REVIEW_VERBS for word in words):
-        return False
-    return work_waiting or any(
-        word in _WORK_NOUNS or word.startswith(_WORK_STEMS) for word in words
-    )
+    words = _review_words(text)
+    return words is not None and (work_waiting or _names_work(words))
 
 
 def pasted_work(text: str) -> tuple[str, str] | None:
     """The request and the work of a message that asks to check SQL pasted after it.
 
-    «Проверь по практике 4: SELECT …» gives («Проверь по практике 4», «SELECT …»).
+    «Проверь по практике 4: SELECT …» gives («Проверь по практике 4», «SELECT …»). The request
+    names a work («работу», «решение», «практике 4») or is the verb alone («Проверь:»).
     """
     for match in _PASTED_SQL.finditer(text):
         request = text[: match.start("sql")].strip().removesuffix(":").strip()
-        work = text[match.start("sql") :].strip()
-        if asks_review(request, work_waiting=True):
-            return request, work
+        words = _review_words(request)
+        if words is None or (words and words[0].startswith(_NOT_PASTED)):
+            continue
+        if not words or _names_work(words) or work_named(request):
+            return request, text[match.start("sql") :].strip()
     return None
 
 
