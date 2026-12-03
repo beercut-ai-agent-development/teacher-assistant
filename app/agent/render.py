@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.agent.drafting import first_sentence
+from app.agent.prompts import WEEKDAYS
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -228,6 +229,22 @@ def draft_saved(
         *_deadline_line(deadline),
     ]
     return "\n".join(head) + f"\n\n{body}"
+
+
+def deadline_named(at: datetime, phrase: str, *, same_weekday: bool) -> str:
+    """How the server read a deadline the teacher named in words: «до пятницы»."""
+    weekday = WEEKDAYS[at.astimezone(TZ).weekday()]
+    text = f"Срок: {_deadline(at)} ({weekday}) — так я понял «{phrase}»."
+    if same_weekday:
+        text += (
+            f" Сегодня тоже {weekday}, поэтому срок через неделю. Если имели в виду сегодня,"
+            " напишите «срок сегодня 23:59»."
+        )
+    return text
+
+
+def deadline_in_past(at: datetime) -> str:
+    return f"Срок {_deadline(at)} уже прошёл, поэтому не сохранён. Назовите новый срок."
 
 
 def draft_updated(

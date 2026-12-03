@@ -23,7 +23,7 @@ from app.agent import (
     turn_review,
 )
 from app.agent.deps import AgentDeps
-from app.agent.grounding import stated_dates
+from app.agent.grounding import NamedDeadline, deadline_dates, named_deadline, stated_dates
 from app.agent.plan import (
     PREVIOUS_LIMIT,
     PlannerContext,
@@ -426,6 +426,9 @@ class Turn:
             stated = parse_local_datetime(plan.deadline)
         except ValueError:
             return plan  # the tool reports a deadline it cannot read
+        named = named_deadline(self.question, self.today)
+        if named is not None:
+            return self._named_deadline(plan, stated, named)
         if stated.astimezone(TZ).date() in stated_dates(self.question, self.today):
             return plan
         plan = plan.model_copy(update={"deadline": ""})
@@ -435,13 +438,38 @@ class Turn:
         # `Agent.handle` has already stored the current message: it is the last one.
         earlier = self.deps.conversations.user_texts(self.cid)[:-1]
         named_before = any(
-            stated.astimezone(TZ).date() in stated_dates(t, self.today) for t in earlier
+            stated.astimezone(TZ).date() in deadline_dates(t, self.today) for t in earlier
         )
         self.parts.append(
             render.DEADLINE_EARLIER if named_before else render.DEADLINE_NOTICES["deadline_ignored"]
         )
+        return plan if self._has_action(plan) else None
+
+    def _named_deadline(
+        self, plan: TurnPlan, stated: datetime, named: NamedDeadline
+    ) -> TurnPlan | None:
+        """The deadline the teacher named in words wins over the planner's date.
+
+        The planner's time is kept on the named date when the words name no time: the tool then
+        sets 23:59 with its notice. A deadline in the past is not saved.
+        """
+        if named.at <= self.deps.clock.now():
+            self.parts.append(render.deadline_in_past(named.at))
+            plan = plan.model_copy(update={"deadline": ""})
+            return plan if self._has_action(plan) else None
+        local = stated.astimezone(TZ)
+        if local.date() != named.at.date() or (named.time_stated and local != named.at):
+            plan = plan.model_copy(update={"deadline": f"{named.at:%d.%m.%Y %H:%M}"})
+        if named.relative:
+            self.parts.append(
+                render.deadline_named(named.at, named.phrase, same_weekday=named.same_weekday)
+            )
+        return plan
+
+    @staticmethod
+    def _has_action(plan: TurnPlan) -> bool:
         has_action = plan.make or plan.edit or plan.publish or plan.schedule != "none"
-        return plan if has_action or plan.search else None
+        return bool(has_action or plan.search)
 
     def current_draft(self) -> Draft | None:
         draft_id = self.deps.conversations.get_state(self.cid).get("last_draft_id")
