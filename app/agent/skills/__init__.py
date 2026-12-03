@@ -9,14 +9,6 @@ copies `app/` whole, these files with it.
 from functools import cache
 from importlib.resources import files
 
-# Every skill by name: the files next to this loader.
-NAMES = tuple(
-    sorted(
-        entry.name.removesuffix(".md")
-        for entry in files(__name__).iterdir()
-        if entry.name.endswith(".md")
-    )
-)
 _SAMPLE_HEADER = "Образец"
 _SAMPLE_NOTE = "Это только"  # the deck's rule after its one slide, not part of the sample
 # A shorter line («```sql», «Ответы:») is a common phrase, not the sample's own.
