@@ -482,11 +482,17 @@ def is_greeting_or_thanks(text: str) -> bool:
 _GREETING_WORDS = frozenset("дарова хай салют благодарю".split())
 _GREETING_STARTS = ("привет", "здравствуй", "добр", "спасиб")
 _GREETING_LIMIT = 8
+# A question on a topic after the greeting makes it no greeting: «Привет, что такое индекс?».
+_TOPIC_QUESTION = re.compile(
+    r"что\s+так(?:ое|ая|ой|ие)|объясн|почему|зачем|как\s+работа|в\s+ч[её]м\s+разниц"
+    r"|чем\s+отлича|расскажи(?:те)?\s+(?:про|об?)(?!\w)",
+    re.IGNORECASE,
+)
 
 
 def opens_with_greeting(text: str) -> bool:
     words = _words(text)
-    if not words or len(words) > _GREETING_LIMIT:
+    if not words or len(words) > _GREETING_LIMIT or _TOPIC_QUESTION.search(text):
         return False
     return words[0] in _GREETING_WORDS or words[0].startswith(_GREETING_STARTS)
 

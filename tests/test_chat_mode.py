@@ -729,6 +729,23 @@ def test_a_long_or_marked_reply_to_a_greeting_is_labelled(deps, answer):  # roun
     assert reply.text.endswith(render.GENERAL_KNOWLEDGE)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Привет, что такое индекс?",
+        "Здравствуйте! Объясни, зачем нужен индекс",
+        "Привет, почему индекс ускоряет поиск?",
+    ],
+)
+def test_a_question_after_a_greeting_is_no_greeting(deps, text):  # round 3, concern 4
+    answer = (
+        "Индекс — это структура данных, которая ускоряет поиск строк в большой таблице базы данных."
+    )
+    agent, _ = make_agent([plan(), said(answer)])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert reply.text.endswith(render.GENERAL_KNOWLEDGE)
+
+
 def test_a_deadline_answer_keeps_only_what_the_sections_say(deps):  # round 2, I3 / S4
     text = (
         "Срок сдачи практической работы назначает преподаватель при публикации задания [1]."
