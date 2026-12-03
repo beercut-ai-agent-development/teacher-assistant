@@ -325,7 +325,11 @@ def _search_course(ctx: ToolContext, args: SearchCourseArgs) -> ToolResult:
         return ToolResult(
             status="needs_clarification",
             detail_code="course_ambiguous",
-            data={"courses": [c for c in courses if c["id"] in hit_course_ids]},
+            # `best_course` is the course of the best hit, for a request any course answers.
+            data={
+                "courses": [c for c in courses if c["id"] in hit_course_ids],
+                "best_course": hit_course_ids[0],
+            },
         )
     return ToolResult(
         status="ok",

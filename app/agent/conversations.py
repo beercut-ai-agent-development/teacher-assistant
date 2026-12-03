@@ -26,6 +26,8 @@ STATE_KEYS = frozenset(
         # The teacher's choices between conflicting submission formats (D5), for the whole
         # conversation: {"<anchor>|<anchor>" (the pair sorted): <chosen anchor>}.
         "format_choices",
+        # The course the last turn settled: a later search that fits several courses keeps it.
+        "last_course_id",
     }
 )
 TITLE_LENGTH = 80

@@ -40,6 +40,17 @@ def test_join_question_in_databases_finds_the_submission_format(conn, clock):
     assert "db/praktika-4#format-sdachi" in [h.anchor for h in hits[:3]]
 
 
+@pytest.mark.parametrize(
+    "query",
+    ["что такое LEFT JOIN", "Объясни LEFT JOIN подробнее", "Расскажи, пожалуйста, про LEFT JOIN"],
+)
+def test_the_words_of_the_question_do_not_pick_the_section(conn, clock, query):
+    """«такое» shares the stem «так» with «так, чтобы» of the aggregation section, and that rare
+    stem outranked «left join»."""
+    hits = MaterialsStore(conn, clock).search(course_ids=["db"], query=query)
+    assert hits[0].anchor == "db/lekciya-4#left-join"
+
+
 def test_criteria_section_is_found(conn, clock):  # S3, S10
     hits = MaterialsStore(conn, clock).search(
         course_ids=["db"], query="критерии и шкала практики по JOIN"
