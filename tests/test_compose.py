@@ -38,6 +38,7 @@ from app.agent.compose import (
 )
 from app.agent.drafting import LessonPlanFields, LineEdit
 from app.agent.render import lesson_line
+from app.agent.skills import skill
 from app.llm.client import ChatMessage, LLMError, LLMResponse, ScriptedLLM
 from app.sources.materials import Section
 
@@ -852,7 +853,7 @@ def test_slides_points_request_and_result():
     llm = scripted(f"Тезисы: {POINTS_REPLY}")
     assert slides_points(llm, sections=[SECTION]) == ["Один.", "Два.", "Три."]
     system, user = system_and_user(llm)
-    assert system == SLIDES_SYSTEM == SLIDES_SYSTEM_TEXT
+    assert system == SLIDES_SYSTEM == f"{SLIDES_SYSTEM_TEXT}\n\n{skill('slide-points')}"
     assert user.startswith("<data>\n[1] Практика 4 — Задание\nНапишите два запроса.")
     assert llm.response_formats == [SLIDES_RESPONSE_FORMAT]
     loose = scripted(POINTS_REPLY)
