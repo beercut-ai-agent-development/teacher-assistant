@@ -5,16 +5,35 @@ Every function takes the turn (`app.agent.turn.Turn`) and adds its parts to the 
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from app.agent import compose, render
-from app.agent.drafting import insert_addition, numbered_lines, replace_line, replace_text
+from app.agent.drafting import (
+    insert_addition,
+    kept_lines,
+    numbered_lines,
+    own_segments,
+    quote_at,
+    quotes,
+    repeated_lines,
+    replace_line,
+    replace_segments,
+    replace_text,
+)
 from app.agent.plan import asks_to_add, replacement_request
 from app.agent.reply import TraceStep, append_step
+from app.drafts import Draft, DraftKind
 from app.llm.client import LLMError
 
 if TYPE_CHECKING:
     from app.agent.turn import Turn
+
+# «Сделай короче», «сократи», «покороче», «кратко», «сожми».
+_SHORTEN = re.compile(r"короч|сократ|укорот|сжат|сожм|кратк|лаконичн|компактн", re.IGNORECASE)
+# Kinds shortened as a whole, the quotes from the materials aside. A lesson plan (its minutes)
+# and feedback (its points) are shortened one line at a time.
+_SHORTENED_WHOLE = frozenset({DraftKind.ASSIGNMENT, DraftKind.ANNOUNCEMENT})
 
 
 def current_draft_work(turn: Turn) -> None:
@@ -26,10 +45,12 @@ def current_draft_work(turn: Turn) -> None:
             turn.parts.append(render.NO_DRAFT)
         return
     body: str | None = None
+    note: str | None = None
     if turn.plan.edit:
-        body = _edited(turn, draft.current.body)
-        if body is None:
+        edited = _edited(turn, draft)
+        if edited is None:
             return
+        body, note = edited
     if body is not None or turn.plan.deadline:
         result = turn.tool("update_draft", body=body, deadline=turn.plan.deadline or None)
         if result.status != "ok":
@@ -44,24 +65,36 @@ def current_draft_work(turn: Turn) -> None:
                 deadline=current.deadline,
             )
         )
+        if note is not None:
+            turn.parts.append(note)
     if turn.plan.publish:
         turn.publish()
 
 
-def _edited(turn: Turn, current: str) -> str | None:
-    """The new body of an edit; the server applies it, so the rest stays verbatim.
+def _edited(turn: Turn, draft: Draft) -> tuple[str, str | None] | None:
+    """The new body of an edit and a note about it; the server applies it, so the rest stays
+    verbatim.
 
     None (with the reply part added) when the edit stops the turn.
     """
+    current = draft.current.body
+    sources = {ref.title for ref in draft.current.sources}
     request = turn.question
     replacement = replacement_request(request)
     named = None if replacement is None else replace_text(current, *replacement)
+    shorter = _SHORTEN.search(request) is not None
+    note = None
     try:
         if asks_to_add(request):
             written = compose.addition(turn.llm, request=request, body=current)
             body: str | None = insert_addition(current, written)
         elif named is not None:
             written, body = "", named  # the teacher's own words: no model, no date guard
+        elif shorter and draft.kind in _SHORTENED_WHOLE:
+            shortened = _shortened(turn, current, sources)
+            if shortened is None:
+                return None
+            written, body, note = shortened
         else:
             edit = compose.revision(
                 turn.llm,
@@ -69,6 +102,10 @@ def _edited(turn: Turn, current: str) -> str | None:
                 lines=numbered_lines(current),
                 constrained=turn.constrained,
             )
+            refusal = _line_edit_refusal(current, sources, edit.line, edit.text, shorter=shorter)
+            if refusal is not None:
+                turn.parts.append(refusal)
+                return None
             written, body = edit.text, replace_line(current, edit.line, edit.text)
     except LLMError as exc:
         if exc.code == "needs_model":
@@ -86,4 +123,54 @@ def _edited(turn: Turn, current: str) -> str | None:
     if body is None or body == current:
         turn.parts.append(render.EDIT_NOT_FOUND)
         return None
-    return body
+    return body, note
+
+
+def _line_edit_refusal(
+    current: str, sources: set[str], number: int, text: str, *, shorter: bool
+) -> str | None:
+    """Why a one-line edit cannot be applied, or None.
+
+    A quoted line stays as the materials say it; a new line that repeats other lines would
+    leave them twice (the model wrote a whole list into one line); a request to shorten needs
+    a shorter line.
+    """
+    quote = quote_at(current, number, sources)
+    if quote is not None:
+        return render.edit_of_a_quote(quote.source)
+    lines = numbered_lines(current)
+    others = [line for n, line in enumerate(lines, start=1) if n != number]
+    if text and repeated_lines(text, others):
+        return render.EDIT_REPEATS
+    if shorter and (number == 0 or len(text) >= len(lines[number - 1])):
+        return render.SHORTEN_FAILED
+    return None
+
+
+def _shortened(turn: Turn, current: str, sources: set[str]) -> tuple[str, str, str | None] | None:
+    """The model's text, the shorter body and a note: only the draft's own text is shortened.
+
+    Quotes from the materials and the server's lines stay verbatim. None (with the reply part
+    added) when nothing can be shortened or the result is not shorter.
+    """
+    quoted = [quote.header for quote in quotes(current, sources)]
+    segments = own_segments(current, sources)
+    if not segments:
+        turn.parts.append(render.shorten_only_quotes(quoted) if quoted else render.SHORTEN_FAILED)
+        return None
+    lines = current.splitlines()
+    texts = [
+        compose.shortened(turn.llm, request=turn.question, text="\n".join(lines[s.start : s.stop]))
+        for s in segments
+    ]
+    written = "\n".join(texts)
+    if turn.date_guard(written, [current], []):
+        return None
+    if repeated_lines(written, [lines[index] for index in kept_lines(current, sources)]):
+        turn.parts.append(render.EDIT_REPEATS)
+        return None
+    body = replace_segments(current, segments, texts)
+    if len(body) >= len(current):
+        turn.parts.append(render.SHORTEN_FAILED)
+        return None
+    return "", body, render.quotes_kept(quoted) if quoted else None

@@ -302,6 +302,7 @@ _ANSWERS = {
     compose.ANNOUNCEMENT_SYSTEM: _announcement,
     compose.ADDITION_SYSTEM: _addition,
     compose.REVISION_SYSTEM: _revision,
+    compose.SHORTEN_SYSTEM: _revision,  # what to drop is the model's judgement too
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
     compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
     compose.REVIEW_ADVICE_SYSTEM: lambda user: REVIEW_COMMENT,

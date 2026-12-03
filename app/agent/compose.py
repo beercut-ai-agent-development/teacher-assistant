@@ -56,6 +56,9 @@ REVISION_SYSTEM = """Ты помогаешь преподавателю вуза
 ADDITION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Преподаватель просит что-то в него добавить. Напиши только новый фрагмент: одно-три предложения или короткий список.
 Правила: не повторяй и не пересказывай текст черновика. Не добавляй даты, сроки и баллы, которых нет в просьбе. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
 
+SHORTEN_SYSTEM = """Ты помогаешь преподавателю вуза сократить черновик. В блоке data — фрагмент черновика. Перепиши его короче, сохранив смысл.
+Правила: верни только новый текст фрагмента, заметно короче исходного. Список оставь списком: каждый пункт — отдельная строка, начинается с «- ». Не добавляй новых фактов, дат, сроков и баллов. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
+
 EDIT_REPAIR_PROMPT = (
     "Ответ не соответствует формату. Верни один JSON-объект"
     " с полями line (номер строки из блока data или 0) и text."
@@ -325,6 +328,11 @@ def _edit_request(request: str, body: str) -> str:
 def addition(llm: LLMClient, *, request: str, body: str) -> str:
     """Only the new fragment the teacher asks to add; the server inserts it."""
     return _text(llm, _request(ADDITION_SYSTEM, _edit_request(request, body)), 400)
+
+
+def shortened(llm: LLMClient, *, request: str, text: str) -> str:
+    """A shorter version of one fragment of the draft; quotes never reach the model."""
+    return _text(llm, _request(SHORTEN_SYSTEM, _edit_request(request, text)), 400)
 
 
 def _parse_line_edit(content: str, count: int) -> LineEdit | None:
