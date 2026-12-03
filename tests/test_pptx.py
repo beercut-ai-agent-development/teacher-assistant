@@ -9,6 +9,7 @@ from pptx.oxml.ns import qn
 from pydantic import ValidationError
 
 from app.export.pptx import (
+    _TEXT_EM,
     TEMPLATES_DIR,
     PresentationPlan,
     file_name,
@@ -242,3 +243,48 @@ def test_list_marks_are_dropped_on_the_practice_slide_only():  # fix 6
     assert texts(deck.slides[1])[1:] == goals
     assert [p.level for p in deck.slides[1].placeholders[1].text_frame.paragraphs] == [0, 0]
     assert texts(deck.slides[4])[1:] == ["1. Введение — Цели", "- Раздел"]
+
+
+OWASP_TITLE = "Лекция 5. Безопасность веб-приложений: OWASP Top 10:2025"
+LIMIT_TEXT = ("Безопасность веб-приложений и защита данных " * 6)[:240]
+
+
+def title_slide_geometry(template, idx):
+    """(width, height, template size) in points of a placeholder of the «Title Slide» layout."""
+    layout = Presentation(str(TEMPLATES_DIR / f"{template}.pptx")).slide_layouts.get_by_name(
+        "Title Slide"
+    )
+    shape = layout.placeholders[idx]
+    (rpr,) = shape._element.xpath("./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr")
+    return shape.width / 12700, shape.height / 12700, int(rpr.get("sz")) / 100
+
+
+def title_slide_size(template, idx, text):
+    """The size a text gets on the title slide, as the run sets it or else the layout does."""
+    slide = open_deck(render_presentation(deck_plan(**{TITLE_FIELDS[idx]: text}), [], "", template))
+    run = slide.slides[0].placeholders[idx].text_frame.paragraphs[0].runs[0]
+    return run.font.size.pt if run.font.size else title_slide_geometry(template, idx)[2]
+
+
+TITLE_FIELDS = {0: "title", 1: "subtitle"}
+
+
+def needed_height(text, size, width):
+    per_line = max(1, int(width / (size * _TEXT_EM)))
+    return -(-len(text) // per_line) * size * 1.1
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+@pytest.mark.parametrize("idx", [0, 1])
+@pytest.mark.parametrize("text", [OWASP_TITLE, LIMIT_TEXT])
+def test_title_slide_texts_fit_their_placeholders(template, idx, text):  # title-fit
+    width, height, _ = title_slide_geometry(template, idx)
+    size = title_slide_size(template, idx, text)
+    assert needed_height(text, size, width) <= height
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+@pytest.mark.parametrize("idx", [0, 1])
+def test_a_short_title_slide_text_keeps_the_template_size(template, idx):  # title-fit
+    text = ["SQL JOIN", "Базы данных, группа ИС-21"][idx]
+    assert title_slide_size(template, idx, text) == title_slide_geometry(template, idx)[2]

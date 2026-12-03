@@ -41,6 +41,7 @@ NAME_CHARS = 80  # the file name before `.pptx`
 _BODY_WIDTH = 834.0
 _BODY_HEIGHT = 300.0
 _FONT_SIZES = (28, 24, 22, 20, 18, 16, 14, 12)
+_TITLE_SIZES = (44, 40, 36, 32, *_FONT_SIZES)  # below the title slide's own size, largest first
 _PARAGRAPH_GAP = 10.0  # the masters' space before a paragraph
 _TEXT_EM, _CODE_EM = 0.6, 0.62
 # The example block: its font sizes, largest first, its line height in em, the text inset and
@@ -84,17 +85,24 @@ def _example_lines(example: str) -> list[str]:
     return lines if len(lines) <= EXAMPLE_LINES else [*lines[:EXAMPLE_LINES], "…"]
 
 
-def _font_size(texts: Sequence[str], height: float = _BODY_HEIGHT) -> int:
-    """The largest size at which the paragraphs fit `height` points of the body placeholder."""
-    for size in _FONT_SIZES:
+def _font_size(
+    texts: Sequence[str],
+    height: float = _BODY_HEIGHT,
+    width: float = _BODY_WIDTH,
+    sizes: Sequence[int] = _FONT_SIZES,
+    gap: float = _PARAGRAPH_GAP,
+) -> int:
+    """The largest of `sizes` at which the paragraphs fit `height` points of a placeholder
+    `width` points wide (the body placeholder by default)."""
+    for size in sizes:
         line_height = size * 1.1
         lines = 0
         for text in texts:
-            per_line = max(1, int(_BODY_WIDTH / (size * _TEXT_EM)))
+            per_line = max(1, int(width / (size * _TEXT_EM)))
             lines += max(1, -(-len(text) // per_line))
-        if lines * line_height + _PARAGRAPH_GAP * len(texts) <= height:
+        if lines * line_height + gap * len(texts) <= height:
             return size
-    return _FONT_SIZES[-1]
+    return sizes[-1]
 
 
 def _code_size(lines: Sequence[str]) -> int:
@@ -209,7 +217,8 @@ def _example_slide(deck, title: str, bullets: Sequence[str], code: list[str], fi
 def _title_slide(deck, title: str, subtitle: str) -> None:
     """The title and subtitle in the colours and fonts of the content slides' title and body:
     the template's own title layout leaves them to the theme (black Aptos)."""
-    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(TITLE_LAYOUT))
+    layout = deck.slide_layouts.get_by_name(TITLE_LAYOUT)
+    slide = deck.slides.add_slide(layout)
     content = deck.slide_layouts.get_by_name(BODY_LAYOUT)
     for idx, text in ((0, title), (1, subtitle)):
         color, font = _style(content, idx)
@@ -219,6 +228,17 @@ def _title_slide(deck, title: str, subtitle: str) -> None:
         run.font.name = font
         if color:
             run.font.color.rgb = RGBColor.from_string(color)
+        # The placeholders keep the template's size when the text fits it, else the largest
+        # smaller size that fits the placeholder as the layout draws it.
+        shape = slide.placeholders[idx]
+        (rpr,) = layout.placeholders.get(idx=idx)._element.xpath(
+            "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr"
+        )
+        own = int(rpr.get("sz")) // 100
+        sizes = [own, *(size for size in _TITLE_SIZES if size < own)]
+        size = _font_size([text], Emu(shape.height).pt, Emu(shape.width).pt, sizes, 0)
+        if size != own:
+            run.font.size = Pt(size)
 
 
 def slide_count(content: bytes) -> int:
