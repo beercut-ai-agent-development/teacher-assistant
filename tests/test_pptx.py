@@ -288,3 +288,30 @@ def test_title_slide_texts_fit_their_placeholders(template, idx, text):  # title
 def test_a_short_title_slide_text_keeps_the_template_size(template, idx):  # title-fit
     text = ["SQL JOIN", "Базы данных, группа ИС-21"][idx]
     assert title_slide_size(template, idx, text) == title_slide_geometry(template, idx)[2]
+
+
+REAL_TITLES = [
+    "Объектно-ориентированное программирование: наследование и полиморфизм",
+    "Многоуровневая архитектура клиент-серверных веб-приложений и микросервисов",
+    "Щербаков Ш. Шифрование широковещательных сообщений в ширококанальных сетей",
+]
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+@pytest.mark.parametrize("title", REAL_TITLES)
+def test_realistic_titles_get_a_size_that_fits_in_real_bold_metrics(template, title):  # title-fit
+    # 28 pt is the largest size at which these wrap to two lines in Arial Bold at 768 pt wide.
+    assert title_slide_size(template, 0, title) <= 28
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+def test_title_slide_without_a_template_size_is_left_alone(template):  # title-fit
+    from app.export import pptx as module
+
+    deck = Presentation(str(TEMPLATES_DIR / f"{template}.pptx"))
+    layout = deck.slide_layouts.get_by_name("Title Slide")
+    for rpr in layout.placeholders[0]._element.xpath("./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr"):
+        del rpr.attrib["sz"]
+    module._title_slide(deck, REAL_TITLES[0], "Подзаголовок")
+    run = deck.slides[-1].placeholders[0].text_frame.paragraphs[0].runs[0]
+    assert run.font.size is None
