@@ -52,10 +52,10 @@ PLAN_RULES = """Ты планируешь работу ассистента пр
 
 Поля плана:
 - schedule: нужно ли расписание. none, today (сегодня), tomorrow (завтра), week (ближайшие 7 дней), next (ближайшее занятие).
-- search: запрос к материалам курса, 2–5 ключевых слов. Заполняй всегда, когда вопрос или новая задача касаются содержания курса: что сдавать, задание, критерии, срок сдачи, формат, тема. Пустая строка, если материалы не нужны: вопрос о расписании, срок, публикация или правка текущего черновика.
+- search: запрос к материалам курса, 2–5 ключевых слов. Заполняй всегда, когда вопрос или новая задача касаются содержания курса: что сдавать, задание, критерии, срок сдачи, формат, тема. Пустая строка, если материалы не нужны: разговор, погода, вопрос о расписании, срок, публикация или правка текущего черновика.
 - course: название курса, только если оно есть в сообщении преподавателя. Иначе пустая строка, не угадывай.
 - group: группа, только если она есть в сообщении преподавателя. Иначе пустая строка.
-- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление), slides (презентация, слайды). Пустой список, если создавать ничего не нужно или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
+- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление), slides (презентация, слайды). Пустой список, если черновик не нужен (стих, шутка, рассказ, идеи, вопросы для контрольной — это ответ в чате) или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
 - edit: true, если преподаватель просит изменить текст текущего черновика.
 - deadline: срок сдачи, который назвал преподаватель, в виде ДД.ММ.ГГГГ ЧЧ:ММ. Иначе пустая строка, не придумывай срок.
 - publish: true, только если преподаватель прямо просит опубликовать.
@@ -75,6 +75,12 @@ PLAN_RULES = """Ты планируешь работу ассистента пр
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"10.12.2026 20:00","publish":true}
 Сообщение: Добавь в задание пункт про оформление кода
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":true,"deadline":"","publish":false}
+Сообщение: Напиши стих про SQL
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Какая погода в Якутске?
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Придумай 5 вопросов для контрольной по JOIN
+{"schedule":"none","search":"JOIN","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
 Сообщение: Сделай слайды по индексам для ЭК-11
 {"schedule":"next","search":"индексы лекция практика","course":"","group":"ЭК-11","make":["slides"],"edit":false,"deadline":"","publish":false}
 Сообщение: Спасибо!
@@ -120,20 +126,25 @@ PLAN_RESPONSE_FORMAT: dict[str, Any] = {
     },
 }
 
-_CREATION_CUES = (
-    "подготов",
-    "состав",
-    "созда",
-    "сдела",
-    "напиш",
-    "напис",
-    "сгенерир",
-    "придума",
-    "разработ",
-    "наброса",
-    "сформир",
+# A request to make something: the imperative of a verb of making or its first person plural
+# («составим»), or its infinitive opening the message or after «можешь», «нужно», «давай» and
+# the like. A noun («состав задания», «подготовка») asks for nothing.
+_CREATION_IMPERATIVE = re.compile(
+    r"(?:подготов|состав)ь(?:те)?"
+    r"|(?:созда|сдела|сгенериру|придума|разработа|наброса|сформиру)й(?:те)?"
+    r"|напиши(?:те)?"
+    r"|(?:подготов|состав)им|(?:сдела|придума|разработа|наброса|сформиру|сгенериру)ем"
+    r"|создадим|напишем"
 )
-# Past tense and participles of a cue verb («подготовил», «создано») are not a request.
+_CREATION_INFINITIVE = re.compile(
+    r"(?:подготови|состави|созда|сдела|написа|сгенерирова|придума|разработа|наброса"
+    r"|сформирова)ть"
+)
+_REQUEST_HELPERS = frozenset(
+    """можешь можете сможешь сможете мог могли могла помоги помогите прошу нужно надо
+    необходимо хочу хотим хотел хотела хотелось давай давайте""".split()
+)
+# Past tense and participles of a verb («подготовил», «создано») are not a request.
 _NOT_A_REQUEST_ENDINGS = ("л", "ла", "ло", "ли", "н", "на", "но", "ны")
 _ADDITION_CUES = ("добав", "допиш", "дополн", "припиш", "впиш", "включи")
 _WORD = re.compile(r"\w+")
@@ -165,7 +176,7 @@ class PlannerContext:
     previous: Sequence[str]  # earlier teacher messages, oldest first
 
 
-def _courses_line(courses: Sequence[tuple[str, Sequence[str]]]) -> str:
+def courses_line(courses: Sequence[tuple[str, Sequence[str]]]) -> str:
     if not courses:
         return "Курсы преподавателя: нет доступных курсов."
     parts = [
@@ -188,7 +199,7 @@ def _draft_line(draft: CurrentDraft | None) -> str:
 def build_planner_messages(context: PlannerContext, text: str) -> list[ChatMessage]:
     lines = [
         f"Сейчас {context.now:%d.%m.%Y %H:%M}, {WEEKDAYS[context.now.weekday()]}.",
-        _courses_line(context.courses),
+        courses_line(context.courses),
         _draft_line(context.draft),
     ]
     previous = list(context.previous)[-PREVIOUS_LIMIT:]
@@ -327,19 +338,20 @@ def match_side(text: str, formats: Sequence[Collection[str]]) -> int | None:
     return sides.pop() if len(sides) == 1 else None
 
 
-def _is_creation_request(word: str, following: str) -> bool:
-    return (
-        word.startswith(_CREATION_CUES)
-        and not _past_or_participle(word)
-        and not following.startswith(("срок", "дедлайн"))  # «Сделай срок …» sets a deadline
-    )
+def _is_creation_request(word: str, following: str, helped: bool) -> bool:
+    verb = _CREATION_IMPERATIVE.fullmatch(word) or (helped and _CREATION_INFINITIVE.fullmatch(word))
+    # «Сделай срок …» sets a deadline.
+    return bool(verb) and not following.startswith(("срок", "дедлайн"))
 
 
 def asks_to_create(text: str) -> bool:
     """Whether the message itself asks to make something (spec 3.5)."""
-    words = _WORD.findall(text.lower())
+    words = _WORD.findall(text.lower().replace("ё", "е"))
+    helped = not _REQUEST_HELPERS.isdisjoint(words)
     return any(
-        _is_creation_request(word, words[index + 1] if index + 1 < len(words) else "")
+        _is_creation_request(
+            word, words[index + 1] if index + 1 < len(words) else "", helped or index == 0
+        )
         for index, word in enumerate(words)
     )
 
@@ -347,6 +359,142 @@ def asks_to_create(text: str) -> bool:
 def asks_to_add(text: str) -> bool:
     """Whether the message asks to add something to the draft: it picks the way of editing."""
     return any(word.startswith(_ADDITION_CUES) for word in _WORD.findall(text.lower()))
+
+
+# What the chat answers whatever the planner put in `search` (the materials have nothing on
+# it): a piece of writing to compose, live data, the assistant itself.
+_COMPOSING_VERB = re.compile(r"(?:напиши|сочини|придумай|расскажи)(?:те)?")
+_COMPOSING_INFINITIVE = re.compile(r"(?:написа|сочини|придума|рассказа)ть")
+_COMPOSITION = (
+    "стих",
+    "стиш",
+    "четверостиш",
+    "поэм",
+    "шутк",
+    "шуточ",
+    "анекдот",
+    "загадк",
+    "песн",
+    "песен",
+    "сказк",
+    "рэп",
+    "частушк",
+    "хайку",
+    "лимерик",
+)
+_ODE = frozenset("ода оду оды оде одой".split())
+# Words before the piece itself in «А можно стих про JOIN?», «Стих, пожалуйста».
+_ASK_FILLERS = frozenset("а ну и еще пожалуйста давай давайте можно мне нам теперь".split())
+# Live data. These nouns mean nothing else: weather, quotes, traffic, the exchange, crypto.
+_LIVE_ONLY = re.compile(r"погод|котировк|пробк|бирж|биткоин|криптовалют|крипт(?:[аеуы]|ой|ою)$")
+# These also name a course topic («средняя температура», «прогноз продаж», «новости по
+# практике»): live only with a current-value ask.
+_LIVE_TOPICS = re.compile(r"температур|прогноз|новост|акци[яийюе]")
+_CURRENT_WORDS = frozenset("сейчас сегодня завтра нового свежие свежих последние".split())
+_CURRENT_PHRASE = re.compile(
+    r"(?i:на\s+выходных|на\s+этой\s+неделе|сколько\s+стоит)"
+    r"|(?i:как(?:ая|ой|ие|ое))\b.*\bв\s+[А-ЯЁ]"  # «какая температура в Якутске?»
+)
+_CURRENCIES = ("валют", "доллар", "евро", "рубл", "юан", "биткоин")
+# A word of a calculation or of the course makes the message a course question.
+_COURSE_WORK = re.compile(
+    r"посчита|вычисл|построи|найти|средн|сумм|sql|запрос|таблиц|данн|практик|задани|лекци|join"
+)
+# «Шутки шутками, а …» is an idiom, not a request for a joke.
+_JOKING_ASIDE = re.compile(r"шутк[аи]\s+шутк(?:ой|ами)")
+_CAPABILITIES = re.compile(
+    r"(?:(?:привет|здравствуй(?:те)?|добрый день|а|и|так|скажи(?:те)?|подскажи(?:те)?"
+    r"|расскажи(?:те)?|напомни(?:те)?)\s+)*"
+    r"(?:(?:что|чем)\s+(?:ты\s+|вы\s+)?(?:вообще\s+)?(?:умеешь|умеете|можешь|можете)"
+    r"(?:\s+(?:делать|сделать|помочь))?(?:\s+(?:мне|вообще|еще))?"
+    r"|какие\s+у\s+(?:тебя|вас)\s+(?:есть\s+)?(?:возможности|функции|умения|навыки)"
+    r"|(?:твои|ваши)\s+(?:возможности|функции|умения)"
+    r"|помощь|справка|help)"
+)
+# A greeting, thanks or goodbye and nothing else: the chat's answer to it is not labelled.
+_SOCIAL_WORDS = frozenset(
+    """привет приветик приветствую здравствуй здравствуйте здрасте здрасьте дарова здарова
+    здорово хай хелло hello hi hey салют добрый доброе доброй день утро утра вечер вечера
+    ночи спасибо спасибочки спс благодарю пасиб сенкс thanks thank you пока до свидания
+    встречи увидимся ок окей ok хорошо понятно ясно отлично супер класс круто как дела ты вы
+    поживаешь поживаете а и ну все большое огромное тебе вам очень""".split()
+)
+
+
+def _words(text: str) -> list[str]:
+    return _WORD.findall(text.lower().replace("ё", "е"))
+
+
+def _composition(word: str) -> bool:
+    return word.startswith(_COMPOSITION) or word in _ODE
+
+
+def asks_for_composition(text: str) -> bool:
+    """«Напиши стих», «можешь сочинить загадку?», «стих про JOIN, пожалуйста», «расскажи
+    историю»: writing for the chat to do."""
+    words = _words(_JOKING_ASIDE.sub(" ", text.lower().replace("ё", "е")))
+    helped = not _REQUEST_HELPERS.isdisjoint(words)
+    composing = any(
+        _COMPOSING_VERB.fullmatch(word) or (helped and _COMPOSING_INFINITIVE.fullmatch(word))
+        for word in words
+    )
+    if composing and any(_composition(word) for word in words):
+        return True
+    # The piece named first, with no verb: «Стих про LEFT JOIN, пожалуйста».
+    first = next((word for word in words if word not in _ASK_FILLERS), "")
+    if first and _composition(first):
+        return True
+    story = any(word.startswith("истори") for word in words)
+    return story and not {"расскажи", "расскажите"}.isdisjoint(words)
+
+
+def asks_live_data(text: str) -> bool:
+    """Weather, quotes, traffic, the exchange, crypto, or the temperature, a forecast, news,
+    stocks or an exchange rate asked for now («какая температура в Якутске?», «курс доллара»),
+    or the world today: data no one has without internet. A word of a calculation or of the
+    course («средняя температура», «новости по практике 4») makes it a course question."""
+    words = _words(text)
+    currency = any(word.startswith(_CURRENCIES) for word in words)
+    rate = currency and any(word.startswith("курс") for word in words)
+    course = any(word.startswith("курс") for word in words) and not currency
+    if course or any(_COURSE_WORK.match(word) for word in words):
+        return False
+    if rate or any(_LIVE_ONLY.match(word) for word in words):
+        return True
+    current = not _CURRENT_WORDS.isdisjoint(words) or _CURRENT_PHRASE.search(text) is not None
+    if current and any(_LIVE_TOPICS.match(word) for word in words):
+        return True
+    return "мире" in words and not {"сегодня", "нового", "происходит"}.isdisjoint(words)
+
+
+def asks_capabilities(text: str) -> bool:
+    """«Что ты умеешь?» and nothing else."""
+    return _CAPABILITIES.fullmatch(" ".join(_words(text))) is not None
+
+
+def is_greeting_or_thanks(text: str) -> bool:
+    words = _words(text)
+    return bool(words) and _SOCIAL_WORDS.issuperset(words)
+
+
+# «Привет! Как настроение?», «Здравствуйте, коллега!»: a short message opened by a greeting or
+# thanks. The chat's short answer to it, unmarked, is not labelled.
+_GREETING_WORDS = frozenset("дарова хай салют благодарю".split())
+_GREETING_STARTS = ("привет", "здравствуй", "добр", "спасиб")
+_GREETING_LIMIT = 8
+# A question on a topic after the greeting makes it no greeting: «Привет, что такое индекс?».
+_TOPIC_QUESTION = re.compile(
+    r"что\s+так(?:ое|ая|ой|ие)|объясн|почему|зачем|как\s+работа|в\s+ч[её]м\s+разниц"
+    r"|чем\s+отлича|расскажи(?:те)?\s+(?:про|об?)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def opens_with_greeting(text: str) -> bool:
+    words = _words(text)
+    if not words or len(words) > _GREETING_LIMIT or _TOPIC_QUESTION.search(text):
+        return False
+    return words[0] in _GREETING_WORDS or words[0].startswith(_GREETING_STARTS)
 
 
 def _quoted(text: str, start: int) -> tuple[str, int] | None:

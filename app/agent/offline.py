@@ -10,8 +10,8 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from app.agent import compose
-from app.agent.grounding import END_OF_DAY, stated_dates, stated_times
+from app.agent import compose, render
+from app.agent.grounding import END_OF_DAY, named_deadline, stated_dates, stated_times
 from app.agent.intents import has_publish_intent
 from app.agent.plan import PLAN_RULES, TurnPlan, asks_to_create
 from app.clock import TZ
@@ -41,12 +41,8 @@ SLIDES_REPLY = {
     ]
 }
 REVIEW_COMMENT = "Сверьте работу с критериями задания и исправьте пункты, где ничего не найдено."
-SMALL_TALK = (
-    "Я могу показать расписание, найти ответ в материалах курса со ссылкой на раздел, "
-    "подготовить план занятия, домашнее задание или объявление как черновик, "
-    "сделать слайды по теме занятия, проверить присланную работу студента по критериям "
-    "задания и подготовить публикацию после вашего подтверждения."
-)
+# The stand-in's chat reply is the server's own list: it states nothing to label.
+SMALL_TALK = render.CAPABILITIES
 
 _WORD = re.compile(r"\w+")
 _NOW = re.compile(r"^Сейчас (\d{2}\.\d{2}\.\d{4})", re.MULTILINE)
@@ -121,9 +117,13 @@ def _today(context: str) -> date | None:
 
 
 def _deadline(text: str, today: date | None) -> str:
-    """The earliest date the text states, at its earliest stated time or 23:59."""
+    """The deadline the text names in words («до пятницы»), otherwise the earliest date it
+    states, at its earliest stated time or 23:59."""
     if today is None:
         return ""
+    named = named_deadline(text, today)
+    if named is not None:
+        return f"{named.at:%d.%m.%Y %H:%M}"
     dates = stated_dates(text, today)
     if not dates:
         return ""
@@ -299,6 +299,11 @@ def _not_in_materials(user: str) -> str:
     raise LLMError("needs_model")
 
 
+def _general(user: str) -> str:
+    """General knowledge is the model's: the stand-in has none, the server's text stays."""
+    raise LLMError("needs_model")
+
+
 _ANSWERS = {
     compose.ANSWER_SYSTEM: _first_section_quote,
     compose.LESSON_PLAN_SYSTEM: lambda user: json.dumps(LESSON_PLAN_FIELDS, ensure_ascii=False),
@@ -306,11 +311,16 @@ _ANSWERS = {
     compose.ANNOUNCEMENT_SYSTEM: _announcement,
     compose.ADDITION_SYSTEM: _addition,
     compose.REVISION_SYSTEM: _revision,
-    compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
+    compose.SHORTEN_SYSTEM: _revision,  # what to drop is the model's judgement too
     compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
     compose.REVIEW_ADVICE_SYSTEM: lambda user: REVIEW_COMMENT,
     compose.DECK_SYSTEM: _not_in_materials,
     compose.SUGGESTED_PLAN_SYSTEM: _not_in_materials,
+}
+# The chat requests carry the turn's context after their rules.
+_CHAT_ANSWERS = {
+    compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
+    compose.GENERAL_SYSTEM: _general,
 }
 
 
@@ -333,6 +343,8 @@ class OfflineLLM:
             text = user.removeprefix("Сообщение: ")
             content = offline_plan(text, system[len(PLAN_RULES) :]).model_dump_json()
         else:
-            answer = _ANSWERS.get(system)
+            answer = _ANSWERS.get(system) or next(
+                (chat for rules, chat in _CHAT_ANSWERS.items() if system.startswith(rules)), None
+            )
             content = "" if answer is None else answer(user)
         return LLMResponse(content=content, offline=True)

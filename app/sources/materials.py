@@ -12,6 +12,7 @@ from app.db.connection import write_transaction
 from app.demo.flags import get_demo_flag
 from app.sources.schedule import SourceUnavailable
 from app.sources.text import (
+    QUERY_FILLER_STEMS,
     STEM_VERSION,
     expand_query_stems,
     slugify,
@@ -260,7 +261,8 @@ class MaterialsStore:
     def search(self, *, course_ids: list[str], query: str, limit: int = 5) -> list[SectionHit]:
         self.require_available()
         # The cap counts only the query's own stems; the scale stems of a grading query come after.
-        stems = list(dict.fromkeys(stem_tokens(query)))[:SEARCH_MAX_STEMS]
+        own = [stem for stem in stem_tokens(query) if stem not in QUERY_FILLER_STEMS]
+        stems = list(dict.fromkeys(own))[:SEARCH_MAX_STEMS]
         stems = expand_query_stems(with_synonyms(stems))
         limit = min(max(limit, 1), SEARCH_MAX_LIMIT)
         if not stems or not course_ids:

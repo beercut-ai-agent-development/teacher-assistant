@@ -10,6 +10,7 @@ from typing import Any
 
 from app.agent.drafting import first_sentence, nothing_on
 from app.agent.drafting import where as where
+from app.agent.prompts import WEEKDAYS
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -51,6 +52,9 @@ DATE_GUARD_NOTE = (
     "В ответе модели была дата, которой нет в материалах,"
     " поэтому показываю найденные разделы без пересказа."
 )
+# The model's text had nothing left to show: only numbers, headings, remarks on the sections or
+# a guess the server does not show.
+RETELLING_EMPTY_NOTE = "Пересказа по разделам не получилось, поэтому показываю найденные разделы."
 DATE_GUARD_DRAFT = (
     "Модель добавила дату, которой нет в ваших сообщениях и материалах ({dates})."
     " Черновик не изменён. Назовите дату явно и повторите запрос."
@@ -78,6 +82,27 @@ EDIT_NOT_FOUND = (
     "Не удалось найти в черновике место для правки"
     ". Назовите строку точнее или измените черновик вручную."
 )
+EDIT_REPEATS = (
+    "Правка повторила бы в черновике другие его строки: модель меняет одну строку за раз."
+    " Черновик не изменён. Напишите «Замени … на …» с готовым текстом или измените черновик"
+    " вручную."
+)
+SHORTEN_REPEATS = (
+    "Модель повторила в сокращённом тексте цитату из материалов курса, черновик не изменён."
+    " Повторите просьбу или измените черновик вручную."
+)
+REVIEW_EDIT_SET_ASIDE = (
+    "Текст черновика я не менял: сообщение похоже на просьбу проверить работу студента."
+    " Если нужно изменить черновик, напишите отдельным сообщением, что в нём поменять."
+)
+SHORTEN_BAD_FORMAT = (
+    "Модель ответила не в том формате, поэтому черновик не изменён. Повторите просьбу или"
+    " измените черновик вручную."
+)
+SHORTEN_FAILED = (
+    "Модель не сделала текст короче, черновик не изменён. Назовите, что убрать,"
+    " например «Удали второе предложение», или измените черновик вручную."
+)
 NOT_PUBLISHABLE = "Этот вид черновика не публикуется. Публикуются задания и объявления."
 SUGGESTIONS_SKIPPED_DATES = (
     "Модель добавила в предложения дату, которой нет в материалах,"
@@ -91,6 +116,17 @@ REVIEW_NO_SCALE = (
     "В разделе с критериями не найдена шкала с баллами. Добавьте шкалу в материалы или назовите её."
 )
 REVIEW_NOT_SQL = "Не удалось разобрать работу как SQL. Проверьте файл и отправьте его ещё раз."
+# «Проверь работу» with no work: the web client's own names for the ways to attach one.
+REVIEW_HOW_TO_ATTACH = (
+    "К сообщению не прикреплена работа, поэтому проверять пока нечего. Нажмите «Прикрепить"
+    " работу» (скрепка под полем сообщения): файл .sql или .txt до 64 КБ в кодировке UTF-8"
+    " или текст работы целиком — и отправьте сообщение с заданием, например «Проверь работу"
+    " по практике 4». Загруженную раньше работу можно выбрать там же или открыть в разделе"
+    " «Работы» и нажать «Проверить в чате». Короткую работу (сообщение — до 4000 знаков)"
+    " можно вставить прямо в сообщение после двоеточия: «Проверь по практике 4: SELECT …»."
+    " Одна работа — одно сообщение."
+)
+REVIEW_NO_CRITERIA = "В найденных материалах нет раздела с критериями оценки."
 REVIEW_COMMENT_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому отзыв сохранён без комментария."
 )
@@ -108,6 +144,41 @@ DECK_POINTS_REJECTED = (
     "Модель указала в тексте презентации баллы, поэтому такие строки на слайды не попали."
 )
 LESSON_PLAN_DAY_MISSING = "План занятия не создан: назовите день, когда в расписании есть занятие."
+# Labels of a reply that says more than the materials: a chat reply with facts, an answer the
+# sections do not give (R3.4), and wording the assistant made up from them (R4.2).
+GENERAL_KNOWLEDGE = (
+    "Это общие знания и мои предложения, не из материалов курса — проверьте перед занятием."
+)
+PARTLY_GENERAL = (
+    "Часть ответа без ссылок на источники — общие знания, не из материалов курса:"
+    " проверьте её перед занятием."
+)
+ADD_MATERIALS_HINT = (
+    "Добавьте материал по этой теме в разделе «Материалы» — тогда я отвечу по нему"
+    " со ссылкой на источник."
+)
+SUGGESTED_WORDING = (
+    "Формулировки предложены мной по материалам курса — проверьте их перед занятием."
+)
+# The answer to «что ты умеешь?»: the list of the chat prompt, said by the server.
+CAPABILITIES = (
+    "Вот что я умею:\n"
+    "- показать расписание занятий;\n"
+    "- найти ответ в материалах курса со ссылкой на раздел;\n"
+    "- подготовить план занятия, домашнее задание или объявление как черновик;\n"
+    "- сделать слайды по теме занятия;\n"
+    "- проверить присланную работу студента по критериям задания;\n"
+    "- подготовить публикацию: студенты увидят её только после вашего подтверждения.\n"
+    "Можно и просто поговорить или спросить что-то из общих знаний — такой ответ я помечу."
+)
+DATE_GUARD_CHAT = (
+    "В ответе модели была дата, которой нет ни в ваших сообщениях, ни в материалах,"
+    " поэтому я его не показываю. Повторите вопрос."
+)
+GENERAL_UNAVAILABLE = (
+    "Модель сейчас недоступна ({code}), поэтому ответа из общих знаний нет."
+    " Повторите вопрос чуть позже."
+)
 
 KIND_NAMES = {
     DraftKind.LESSON_PLAN: "план занятия",
@@ -204,6 +275,11 @@ def materials_empty(query: str, course_title: str | None) -> str:
     return f"В материалах {where} по запросу «{query}» ничего не найдено. Уточните тему или курс."
 
 
+def not_in_materials(course_title: str | None) -> str:
+    where = f"курса «{course_title}»" if course_title else "ваших курсов"
+    return f"В материалах {where} об этом ничего нет."
+
+
 def sources_block(numbered: Sequence[tuple[int, SourceRef]]) -> str:
     return "\n".join(["Источники:", *(f"[{n}] {ref.title}" for n, ref in numbered)])
 
@@ -246,12 +322,73 @@ def draft_saved(
     return "\n".join(head) + f"\n\n{body}"
 
 
+def deadline_named(at: datetime, phrase: str, *, same_weekday: bool) -> str:
+    """How the server read a deadline the teacher named in words: «до пятницы»."""
+    weekday = WEEKDAYS[at.astimezone(TZ).weekday()]
+    text = f"Срок: {_deadline(at)} ({weekday}) — так я понял «{phrase}»."
+    if same_weekday:
+        text += (
+            f" Сегодня тоже {weekday}, поэтому срок через неделю. Если имели в виду сегодня,"
+            " напишите «срок сегодня 23:59»."
+        )
+    return text
+
+
+def deadline_year(at: datetime, phrase: str) -> str:
+    """How the server read a date written without a year that falls in a later year."""
+    return (
+        f"Срок: {_deadline(at)} — в «{phrase}» нет года, поэтому это {at.astimezone(TZ).year} год."
+    )
+
+
+def deadline_in_past(at: datetime) -> str:
+    return f"Срок {_deadline(at)} уже прошёл, поэтому не сохранён. Назовите новый срок."
+
+
 def draft_updated(
     *, kind: DraftKind, version: int, body: str | None, deadline: datetime | None
 ) -> str:
     head = [f"Черновик обновлён: {KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
     text = "\n".join(head)
     return f"{text}\n\n{body}" if body is not None else text
+
+
+def review_criteria(criteria: Section) -> str:
+    """The criteria a work will be checked by, quoted verbatim, and their source."""
+    return "\n\n".join(
+        [
+            f"Работу проверю по критериям из «{criteria.document_title}» [1]:\n{criteria.text}",
+            sources_block([(1, criteria.ref())]),
+        ]
+    )
+
+
+def edit_of_a_quote(source: str) -> str:
+    return (
+        f"Эта строка — цитата из материалов курса («{source}»): её я не переписываю, чтобы"
+        " задание совпадало с источником. Черновик не изменён. Чтобы изменить её своими словами,"
+        " напишите «Замени … на …» или измените черновик вручную."
+    )
+
+
+def shorten_only_quotes(headers: Sequence[str], *, whole_draft: bool = True) -> str:
+    """Nothing to shorten: the draft is only quotes, or the request names only quotes."""
+    what = (
+        "В черновике только цитаты из материалов курса"
+        if whole_draft
+        else "Вы просите сократить цитаты из материалов курса"
+    )
+    return (
+        f"{what} ({_quoted(headers)}), а их я не сокращаю, чтобы задание совпадало с источником."
+        " Черновик не изменён. Если часть цитаты не нужна, измените черновик вручную."
+    )
+
+
+def quotes_kept(headers: Sequence[str]) -> str:
+    return (
+        f"Сокращён только мой текст; цитаты из материалов курса ({_quoted(headers)})"
+        " оставлены дословно."
+    )
 
 
 def slides_ready(name: str, count: int) -> str:
@@ -366,6 +503,19 @@ def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -
 
 def course_selected(title: str) -> str:
     return f"Курс выбран в списке: {title}."
+
+
+def course_kept(title: str) -> str:
+    """The course a search that fits several courses took from the conversation."""
+    return f"Беру курс «{title}», о котором шла речь. Если нужен другой, назовите его."
+
+
+def course_taken(title: str) -> str:
+    """The course a creative ask took, as its best section's: the course does not change it."""
+    return (
+        f"Тема есть в нескольких курсах, беру материалы курса «{title}»."
+        " Если нужен другой, назовите его."
+    )
 
 
 def chosen_requirement(title: str) -> str:

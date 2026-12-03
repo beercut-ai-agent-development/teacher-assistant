@@ -440,15 +440,28 @@ def test_the_date_guard_reads_the_answer_as_it_is_shown(deps, written):
 
 
 def test_nothing_found_in_materials(deps):
-    agent, llm = make_agent([plan(search="квантовая хромодинамика", group="ИС-21")])
+    agent, llm = make_agent(
+        [
+            plan(search="квантовая хромодинамика", group="ИС-21"),
+            said("Квантовая хромодинамика описывает сильное взаимодействие."),
+        ]
+    )
     reply = ask(
         agent,
         deps,
         deps.conversations.create(TEACHER),
         "Что есть про квантовую хромодинамику для ИС-21?",
     )
-    assert reply.text == render.materials_empty("квантовая хромодинамика", "Базы данных")
-    assert steps(reply) == [("search_course", "empty")] and len(llm.calls) == 1
+    assert reply.text == "\n\n".join(
+        [
+            render.not_in_materials("Базы данных"),
+            "Квантовая хромодинамика описывает сильное взаимодействие.",
+            render.GENERAL_KNOWLEDGE,
+            render.ADD_MATERIALS_HINT,
+        ]
+    )
+    assert steps(reply) == [("search_course", "empty")] and len(llm.calls) == 2
+    assert reply.sources == []
 
 
 def test_materials_source_failure(deps):  # E2
@@ -488,7 +501,7 @@ def test_small_talk(deps):
     agent, llm = make_agent([plan(), said("Здравствуйте!")])
     reply = ask(agent, deps, deps.conversations.create(TEACHER), "Привет")
     assert reply.text == "Здравствуйте!" and reply.trace == []
-    assert llm.calls[1][0][0].content == SMALL_TALK_SYSTEM
+    assert llm.calls[1][0][0].content.startswith(f"{SMALL_TALK_SYSTEM}\n\nСегодня 02.12.2026")
     assert llm.calls[1][0][-1].content == "Привет"
 
 
@@ -1458,7 +1471,7 @@ def test_no_preview_after_a_partly_failed_creation(deps):  # F6
     assert render.DATE_GUARD_DRAFT.format(dates="05.12.2026") in reply.text
 
 
-def test_small_talk_never_sees_the_assistant_replies(deps):  # F8
+def test_small_talk_sees_the_assistant_replies_without_their_sources(deps):  # F8, chat mode
     agent, llm = make_agent(
         [
             plan(search="JOIN", group="ИС-21"),
@@ -1471,9 +1484,9 @@ def test_small_talk_never_sees_the_assistant_replies(deps):  # F8
     ask(agent, deps, cid, "Что сдавать по JOIN для ИС-21?")
     ask(agent, deps, cid, "Спасибо")
     request = llm.calls[3][0]
-    assert request[0].content == SMALL_TALK_SYSTEM
-    assert [m.role for m in request[1:]] == ["user", "user"]
-    assert not any("shop" in m.content or "Источники" in m.content for m in request)
+    assert request[0].content.startswith(SMALL_TALK_SYSTEM)
+    assert [m.role for m in request[1:]] == ["user", "assistant", "user"]
+    assert not any("Источники" in m.content or "[1]" in m.content for m in request)
 
 
 # --- the offline stand-in ---------------------------------------------------------------------

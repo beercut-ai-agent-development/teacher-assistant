@@ -83,6 +83,16 @@ _GRADING_STEMS = frozenset(stem_tokens(f"{_GRADING_QUESTION_WORDS} {_GRADING_SCA
 _SCALE_STEMS = tuple(dict.fromkeys(stem_tokens(_GRADING_SCALE_WORDS)))
 
 
+# Words of a question's form, not of its topic: «что такое», «объясни подробнее», «расскажи про».
+# A query drops their stems: «такое» stems to «так», as does «так, чтобы» in a section, and that
+# rare stem outranked «left join». The index keeps every word, so `STEM_VERSION` stays.
+_QUERY_FILLER_WORDS = (
+    "такое такой такая такие так между про объясни объясните поясни поясните расскажи"
+    " расскажите подробнее подробно пожалуйста"
+)
+QUERY_FILLER_STEMS = frozenset(stem_tokens(_QUERY_FILLER_WORDS))
+
+
 def expand_query_stems(stems: list[str]) -> list[str]:
     """The query's stems as given, then the scale stems it lacks if it has a grading stem."""
     if _GRADING_STEMS.isdisjoint(stems):
