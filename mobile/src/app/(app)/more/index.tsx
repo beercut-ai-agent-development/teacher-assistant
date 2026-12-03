@@ -20,15 +20,15 @@ export default function MoreScreen() {
       <View style={{ gap: theme.space.sm }}>
         <AppText variant="heading" accessibilityRole="header">Материалы и документы</AppText>
         <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
-          <WorkspaceTile title="Материалы" subtitle="Лекции и практики" icon="library-outline" background="lavender"
+          <WorkspaceTile title="Материалы" subtitle="Лекции и практики" icon="library-outline"
             onPress={() => router.push('/more/materials')} />
-          <WorkspaceTile title="Файлы" subtitle="Готовые презентации" icon="easel-outline" background="mint" accent="stamp"
+          <WorkspaceTile title="Файлы" subtitle="Готовые презентации" icon="easel-outline"
             onPress={() => router.push('/more/files')} />
         </View>
         <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
-          <WorkspaceTile title="Черновики" subtitle="Планы и задания" icon="document-text-outline" background="sand"
+          <WorkspaceTile title="Черновики" subtitle="Планы и задания" icon="document-text-outline"
             onPress={() => router.push('/drafts')} />
-          <WorkspaceTile title="Публикации" subtitle="Что уже отправлено" icon="paper-plane-outline" background="lavender"
+          <WorkspaceTile title="Публикации" subtitle="Что уже отправлено" icon="paper-plane-outline"
             onPress={() => router.push('/more/publications')} />
         </View>
       </View>

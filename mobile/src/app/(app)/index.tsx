@@ -221,12 +221,12 @@ export default function ChatScreen() {
           <AppText tone="graphite">Спросите о занятиях или попросите подготовить материалы.</AppText>
         </View>
         <View style={{ gap: theme.space.sm }}>
-          <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon} background="lavender"
+          <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon}
             onPress={() => quickReply(prompts[0].text)} />
           <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
-            <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon} background="mint" accent="stamp"
+            <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon}
               onPress={() => quickReply(prompts[1].text)} />
-            <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon} background="sand"
+            <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon}
               onPress={() => quickReply(prompts[2].text)} />
           </View>
         </View>
