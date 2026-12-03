@@ -2,7 +2,7 @@ import { Text, type TextProps } from 'react-native'
 
 import { useTheme, type Palette, type TextVariant } from '@/theme'
 
-export type TextTone = 'ink' | 'graphite' | 'blue' | 'redPen' | 'stamp' | 'onBlue'
+export type TextTone = 'ink' | 'graphite' | 'quiet' | 'blue' | 'focus' | 'redPen' | 'stamp' | 'onBlue'
 
 export interface AppTextProps extends TextProps {
   /** A step of the type scale; `body` by default. */
@@ -16,7 +16,10 @@ export interface AppTextProps extends TextProps {
 const TONES: Record<TextTone, keyof Palette> = {
   ink: 'ink',
   graphite: 'graphite',
+  quiet: 'quiet',
   blue: 'blue',
+  // Links, as on the web (`--color-text-accent`).
+  focus: 'focus',
   redPen: 'redPen',
   stamp: 'stamp',
   onBlue: 'onBlue',
@@ -28,7 +31,8 @@ const TONES: Record<TextTone, keyof Palette> = {
 const MAX_SCALE: Record<TextVariant, number> = {
   display: 1.4,
   title: 1.5,
-  // 18 pt × 2 = 36 pt, the final size of a title (24 pt × 1.5): a topic never outgrows «Расписание».
+  subtitle: 1.6,
+  // 19 pt × 2 = 38 pt, under the final size of a title (26 pt × 1.5): a topic never outgrows «Расписание».
   heading: 2,
   body: 2.4,
   bodyStrong: 2.4,

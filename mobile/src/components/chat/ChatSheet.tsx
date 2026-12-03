@@ -133,7 +133,7 @@ export function ChatSheet({ item, onClose }: { item: ChatSheetItem | null; onClo
   return (
     <Modal visible={item !== null} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       {item ? (
-        <View style={{ flex: 1, backgroundColor: theme.colors.paper }}>
+        <View style={{ flex: 1, backgroundColor: theme.colors.menu }}>
           <View
             style={{
               flexDirection: 'row',

@@ -6,12 +6,14 @@ import { useMe, usePublications } from '@/api/queries'
 import { courseTitle, PlainText, Stamp } from '@/components'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, Button, EmptyView, ErrorView, Facts, LoadingView, PaperSheet } from '@/ui'
 
 export default function PublicationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const publications = usePublications()
   const me = useMe()
   const publication = publications.data?.publications.find(p => p.id === id)
@@ -57,7 +59,7 @@ export default function PublicationScreen() {
   return (
     <ScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, paddingBottom: theme.space.xxl, flexGrow: 1 }}>
+      contentContainerStyle={{ padding: theme.space.lg, paddingBottom: theme.space.xxl + tabBarInset, flexGrow: 1 }}>
       {content}
     </ScrollView>
   )

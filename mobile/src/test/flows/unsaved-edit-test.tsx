@@ -1,7 +1,8 @@
 // A 401 unmounts every signed-in screen. The text typed into the draft editor is kept outside the
 // screen, so after signing in again the editor opens with it.
 import { userEvent } from '@testing-library/react-native'
-import { renderRouter, screen } from 'expo-router/testing-library'
+import { router } from 'expo-router'
+import { act, renderRouter, screen } from 'expo-router/testing-library'
 
 import { TEACHER_KEY, TOKEN_KEY } from '@/session'
 import { DRAFT_ASSIGNMENT, DRAFT_VERSIONS } from '../fixtures'
@@ -27,7 +28,8 @@ it('keeps the unsaved draft edit through a 401 and restores it for the same teac
 
   await user.press(await screen.findByRole('button', { name: 'Войти' }))
   await screen.findByText('Спросите о занятиях или попросите подготовить материалы.')
-  await user.press(screen.getByRole('button', { name: /^Ещё/ }))
+  // The tab bar is the system's (UIKit), out of the test's reach: «Ещё» is chosen as a tap on it does.
+  await act(() => router.navigate('/more'))
   await user.press(await screen.findByRole('button', { name: 'Черновики' }))
   await user.press(await screen.findByText(DRAFT_ASSIGNMENT.current.title))
   await user.press(await screen.findByRole('button', { name: 'Изменить' }))

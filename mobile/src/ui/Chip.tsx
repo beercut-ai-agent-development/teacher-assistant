@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics'
 import { Pressable, StyleSheet, View } from 'react-native'
 
 import { useTheme } from '@/theme'
@@ -12,14 +13,19 @@ export interface ChipProps {
 }
 
 /**
- * A filter chip: a 36 pt pill drawn inside a 44 pt touch area. The area is the pressable itself
- * (not a hit slop), so a horizontal scroll row cannot clip it.
+ * A filter chip, drawn as the web's tab: a 32 pt face (radius 12) inside a 44 pt touch area. The
+ * area is the pressable itself (not a hit slop), so a horizontal scroll row cannot clip it.
+ * Unselected: an edge and muted text; selected: the menu-option fill. A change ticks the
+ * selection haptic.
  */
 export function Chip({ label, isSelected, onPress, accessibilityLabel }: ChipProps) {
   const theme = useTheme()
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        if (!isSelected) void Haptics.selectionAsync().catch(() => undefined)
+        onPress()
+      }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: isSelected }}
@@ -29,14 +35,18 @@ export function Chip({ label, isSelected, onPress, accessibilityLabel }: ChipPro
           style={[
             styles.chip,
             {
-              minHeight: theme.touchTarget - 8,
+              minHeight: 32,
               paddingHorizontal: theme.space.md,
-              borderRadius: theme.radius.pill,
-              borderColor: isSelected ? theme.colors.blue : theme.colors.controlBorder,
-              backgroundColor: isSelected ? theme.colors.blue : pressed ? theme.colors.surface : theme.colors.paper,
+              borderRadius: theme.radius.control,
+              borderWidth: isSelected ? 0 : 1,
+              borderColor: theme.colors.hairline,
+              backgroundColor: isSelected ? theme.colors.menuOption : pressed ? theme.colors.controlHover : 'transparent',
             },
           ]}>
-          <AppText variant="label" tone={isSelected ? 'onBlue' : 'ink'}>
+          <AppText
+            variant="label"
+            tone="graphite"
+            style={isSelected ? { color: theme.colors.onMenuOption, fontFamily: theme.fonts.uiSemiBold } : undefined}>
             {label}
           </AppText>
         </View>
@@ -47,5 +57,5 @@ export function Chip({ label, isSelected, onPress, accessibilityLabel }: ChipPro
 
 const styles = StyleSheet.create({
   area: { justifyContent: 'center' },
-  chip: { borderWidth: StyleSheet.hairlineWidth * 2, justifyContent: 'center', alignItems: 'center' },
+  chip: { justifyContent: 'center', alignItems: 'center' },
 })

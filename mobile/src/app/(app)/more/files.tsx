@@ -9,13 +9,15 @@ import type { StoredFile } from '@/api/types'
 import { courseTitle } from '@/components'
 import { formatBytes, formatDayTime, plural } from '@/lib/format'
 import { saveFailure, saveFile } from '@/lib/saveFile'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row, usePullRefresh } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row, SectionItem, usePullRefresh } from '@/ui'
 
 const KIND_LABELS: Record<string, string> = { pptx: 'Презентация PowerPoint' }
 
 export default function FilesScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const files = useFiles()
   const pull = usePullRefresh(files.refetch)
   const me = useMe()
@@ -74,30 +76,32 @@ export default function FilesScreen() {
 
   return (
     <FlatList
-      style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1 }}
+      style={{ backgroundColor: theme.colors.canvas }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.space.lg + tabBarInset }}
       data={files.error ? [] : rows}
       keyExtractor={item => item.id}
       ListHeaderComponent={files.error ? undefined : header}
       ListEmptyComponent={empty}
       refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}
-      renderItem={({ item }) => (
-        <Row
-          testID={`file-${item.id}`}
-          title={item.name}
-          subtitle={`${KIND_LABELS[item.kind] ?? item.kind} · ${courseTitle(courses, item.course_id)} · ${formatBytes(item.size)} · ${formatDayTime(item.created_at)}`}
-          trailing={
-            <Button
-              label="Скачать"
-              variant="secondary"
-              icon="share-outline"
-              accessibilityHint={`Скачивает ${item.name} и открывает меню «Поделиться»`}
-              isLoading={downloading === item.id}
-              disabled={downloading !== null && downloading !== item.id}
-              onPress={() => void download(item)}
-            />
-          }
-        />
+      renderItem={({ item, index }) => (
+        <SectionItem isFirst={index === 0} isLast={index === rows.length - 1}>
+          <Row
+            testID={`file-${item.id}`}
+            title={item.name}
+            subtitle={`${KIND_LABELS[item.kind] ?? item.kind} · ${courseTitle(courses, item.course_id)} · ${formatBytes(item.size)} · ${formatDayTime(item.created_at)}`}
+            trailing={
+              <Button
+                label="Скачать"
+                variant="secondary"
+                icon="share-outline"
+                accessibilityHint={`Скачивает ${item.name} и открывает меню «Поделиться»`}
+                isLoading={downloading === item.id}
+                disabled={downloading !== null && downloading !== item.id}
+                onPress={() => void download(item)}
+              />
+            }
+          />
+        </SectionItem>
       )}
     />
   )

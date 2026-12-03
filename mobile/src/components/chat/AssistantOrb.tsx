@@ -17,7 +17,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 
-import { useTheme } from '@/theme'
+import { step, useTheme } from '@/theme'
 import { AppText } from '@/ui'
 
 const TURN_MS = 7000
@@ -148,8 +148,8 @@ export function Composing() {
     AccessibilityInfo.announceForAccessibility(THINKING)
   }, [])
   return (
-    <View testID="composing" style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.md, paddingVertical: theme.space.xs }}>
-      <AssistantOrb size={32} isThinking />
+    <View testID="composing" style={{ flexDirection: 'row', alignItems: 'center', gap: step(5), paddingVertical: theme.space.xs }}>
+      <AssistantOrb size={42} isThinking />
       <ShimmerText text={THINKING} />
     </View>
   )

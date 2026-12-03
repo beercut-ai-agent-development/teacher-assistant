@@ -5,7 +5,7 @@
 import { focusManager, QueryClient } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
-import { AccessibilityInfo, Platform } from 'react-native'
+import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
 import * as Reanimated from 'react-native-reanimated'
 
 import { chatKeys, refreshAfterTurn } from '@/api/queries'
@@ -124,6 +124,21 @@ describe('quick replies', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Первое' })).toBeNull())
     expect(composerValue()).toBe('черновик ответа')
     expect(screen.getByText(`Прикреплена работа «${WORK.name}»`)).toBeOnTheScreen()
+  })
+
+  it('wrapped quick replies sit far enough apart that a tap between rows reaches neither', async () => {
+    chatServer({
+      'POST /api/chat': { body: REPLY_S2_CLARIFY },
+      [`GET /api/conversations/${REPLY_S2_CLARIFY.conversation_id}/messages`]: { body: { messages: [] } },
+    })
+    await renderRouter('./src/app', { initialUrl: '/' })
+    await type('Что сдавать по JOIN?')
+    await pressSend()
+    const reply = await screen.findByRole('button', { name: 'Анализ данных' })
+    const slop = reply.props.hitSlop as { top: number; bottom: number }
+    expect(slop.top).toBeGreaterThan(0)
+    const { rowGap } = StyleSheet.flatten(screen.getByTestId('quick-replies').props.style)
+    expect(rowGap).toBeGreaterThanOrEqual(slop.top + slop.bottom)
   })
 
   it('S2: the course clarification offers the courses it names; a button sends the title', async () => {

@@ -9,11 +9,13 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { usePutMaterial } from '@/api/queries'
 import type { DocumentContent } from '@/api/types'
 import { forgetEdit, recallEdit, rememberEdit } from '@/lib/unsavedEdits'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { Button, DiscardEditNotice, Notice, TextField, useHeaderAction } from '@/ui'
 
 export function DocumentEditor({ document, onSaved, onClose }: { document: DocumentContent; onSaved: () => void; onClose: () => void }) {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const key = `material:${document.course_id}/${document.slug}`
   const [markdown, setMarkdown] = useState(() => recallEdit<string>(key) ?? document.markdown)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
@@ -68,7 +70,7 @@ export function DocumentEditor({ document, onSaved, onClose }: { document: Docum
   return (
     <KeyboardAwareScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl }}
+      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl + tabBarInset }}
       bottomOffset={theme.space.xl}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive">

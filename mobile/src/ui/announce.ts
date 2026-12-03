@@ -4,7 +4,8 @@
 // not announced as well: it would be said twice. Announcements wait their turn: two lines that
 // appear together (the stand's switches and its quota failing at once) are both heard, where a
 // second announcement would cut the first off.
-import { useEffect, useState } from 'react'
+import { NavigationContext } from 'expo-router/react-navigation'
+import { use, useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
 /** Tells VoiceOver `message`, after what it is saying. Nothing on Android: the line's live region tells TalkBack. */
@@ -19,11 +20,23 @@ export function announce(message: string) {
  *
  * `asked` counts the teacher's own presses that end in this line at once (a second «Сохранить»
  * that meets the same field error): each new count tells the line again, in the same words too.
+ *
+ * The native tabs keep all four tabs mounted, so a screen that is not shown (another tab, a screen
+ * under a pushed one) keeps its line to itself and tells it when it is shown.
  */
 export function useAnnouncement(message: string | null | undefined | false, asked?: number) {
+  const navigation = use(NavigationContext)
+  const untold = useRef<string | null>(null)
   useEffect(() => {
-    if (message) announce(message)
-  }, [message, asked])
+    untold.current = null
+    if (!message) return
+    if (navigation && !navigation.isFocused()) untold.current = message
+    else announce(message)
+  }, [message, asked, navigation])
+  useEffect(() => navigation?.addListener('focus', () => {
+    if (untold.current) announce(untold.current)
+    untold.current = null
+  }), [navigation])
 }
 
 /**

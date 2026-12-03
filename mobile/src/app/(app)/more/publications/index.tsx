@@ -7,11 +7,13 @@ import { useMe, usePublications } from '@/api/queries'
 import { CountingNumber, courseTitle } from '@/components'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
-import { AppText, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
+import { AppText, EmptyView, ErrorView, LoadingView, Row, SectionItem, usePullRefresh } from '@/ui'
 
 export default function PublicationsScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const publications = usePublications()
   const pull = usePullRefresh(publications.refetch)
   const me = useMe()
@@ -63,20 +65,22 @@ export default function PublicationsScreen() {
   return (
     <FlatList
       testID="publications-list"
-      style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1 }}
+      style={{ backgroundColor: theme.colors.canvas }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.space.lg + tabBarInset }}
       data={publications.error ? [] : rows}
       keyExtractor={item => item.id}
       ListHeaderComponent={publications.error ? undefined : header}
       ListEmptyComponent={empty}
       refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}
-      renderItem={({ item }) => (
-        <Row
-          testID={`publication-${item.id}`}
-          title={item.title}
-          subtitle={`${DRAFT_KIND_LABELS[item.kind]}, версия ${item.version} · ${courseTitle(courses, item.course_id)}, ${item.group_id} · ${formatDayTime(item.published_at)}`}
-          onPress={() => router.push({ pathname: '/more/publications/[id]', params: { id: item.id } })}
-        />
+      renderItem={({ item, index }) => (
+        <SectionItem isFirst={index === 0} isLast={index === rows.length - 1}>
+          <Row
+            testID={`publication-${item.id}`}
+            title={item.title}
+            subtitle={`${DRAFT_KIND_LABELS[item.kind]}, версия ${item.version} · ${courseTitle(courses, item.course_id)}, ${item.group_id} · ${formatDayTime(item.published_at)}`}
+            onPress={() => router.push({ pathname: '/more/publications/[id]', params: { id: item.id } })}
+          />
+        </SectionItem>
       )}
     />
   )

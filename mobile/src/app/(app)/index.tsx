@@ -7,7 +7,6 @@
 import { useMutationState } from '@tanstack/react-query'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { router, useLocalSearchParams } from 'expo-router'
-import { Tabs } from 'expo-router/js-tabs'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Platform, ScrollView, View, useWindowDimensions } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
@@ -47,9 +46,10 @@ import {
 } from '@/lib/chatDraft'
 import { formatDayTime, plural } from '@/lib/format'
 import type { PresentationTemplate } from '@/lib/replyParts'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useSession } from '@/session'
 import { useTheme } from '@/theme'
-import { AppText, Button, EmptyView, ErrorView, LoadingView, Row, useAnnouncement, useRetry } from '@/ui'
+import { AppText, Button, EmptyView, ErrorView, LoadingView, Row, ScreenHeader, useAnnouncement, useRetry } from '@/ui'
 
 const prompts = [
   { text: 'Что у меня сегодня?', icon: 'calendar-outline' },
@@ -101,6 +101,8 @@ export default function ChatScreen() {
   const theme = useTheme()
   const { width, fontScale } = useWindowDimensions()
   const columns = width >= 340 && fontScale <= 1.4
+  // The composer stays above the floating tab bar; with the keyboard up it sits right on the keyboard.
+  const tabBarInset = useTabBarInset()
   const { token } = useSession()
   const draft = useChatDraft()
   const id = draft.thread
@@ -219,12 +221,12 @@ export default function ChatScreen() {
           <AppText tone="graphite">Спросите о занятиях или попросите подготовить материалы.</AppText>
         </View>
         <View style={{ gap: theme.space.sm }}>
-          <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon} background="lavender"
+          <WorkspaceTile title={prompts[0].text} subtitle="Занятия и аудитории" icon={prompts[0].icon}
             onPress={() => quickReply(prompts[0].text)} />
           <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
-            <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon} background="mint" accent="stamp"
+            <WorkspaceTile title={prompts[1].text} icon={prompts[1].icon}
               onPress={() => quickReply(prompts[1].text)} />
-            <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon} background="sand"
+            <WorkspaceTile title={prompts[2].label} icon={prompts[2].icon}
               onPress={() => quickReply(prompts[2].text)} />
           </View>
         </View>
@@ -282,50 +284,48 @@ export default function ChatScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" automaticOffset>
-      <Tabs.Screen options={{
-        title: showThreads ? 'Разговоры' : 'Чат',
-        tabBarLabel: 'Чат',
-        headerRight: () => (
-          <View style={{ flexDirection: 'row' }}>
-            <ChatIcon icon={showThreads ? 'arrow-back' : 'time-outline'} label={showThreads ? 'Вернуться к разговору' : 'Разговоры'}
-              onPress={() => { stickToBottom.current = true; setShowThreads(value => !value) }} />
-            <ChatIcon icon="create-outline" label="Новый разговор" disabled={!id && isBusy}
-              onPress={() => selectThread(NEW_CONVERSATION)} />
-          </View>
-        ),
-      }} />
-      <ScrollView ref={scroll} style={{ flex: 1 }}
-        keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        contentContainerStyle={{ gap: theme.space.lg, padding: theme.space.lg, flexGrow: 1 }}
-        scrollEventThrottle={32}
-        onScroll={({ nativeEvent }) => {
-          if (showThreads) return
-          const { contentOffset, contentSize, layoutMeasurement } = nativeEvent
-          stickToBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < theme.space.xxxl
-        }}
-        onContentSizeChange={() => {
-          if (!showThreads && stickToBottom.current) scroll.current?.scrollToEnd({ animated: false })
-        }}>
-        {showThreads ? <Conversations currentId={id} onSelect={selectThread} query={conversations} /> : transcript}
-      </ScrollView>
-      {!showThreads && (
-        <ChatComposer key={id} text={text} onChangeText={value => setComposerText(id, value)}
-          onSend={() => void sendMessage(text, true, work)} busy={isBusy}
-          disabled={!text.trim() || isLoadingView || isErrorView}
-          error={sendError?.thread === id ? sendError.text : undefined}
-          attachment={work ? { name: work.name, isUnavailable: namedWork.isError } : undefined}
-          onRemoveAttachment={() => {
-            if (work) letGoOfWork(work)
-            attachWork(null)
+    <View style={{ flex: 1 }}>
+      <ScreenHeader title={showThreads ? 'Разговоры' : 'Чат'} right={
+        <View style={{ flexDirection: 'row' }}>
+          <ChatIcon icon={showThreads ? 'arrow-back' : 'time-outline'} label={showThreads ? 'Вернуться к разговору' : 'Разговоры'}
+            onPress={() => { stickToBottom.current = true; setShowThreads(value => !value) }} />
+          <ChatIcon icon="create-outline" label="Новый разговор" disabled={!id && isBusy}
+            onPress={() => selectThread(NEW_CONVERSATION)} />
+        </View>
+      } />
+      <KeyboardAvoidingView style={{ flex: 1, marginBottom: tabBarInset }} behavior="padding" automaticOffset>
+        <ScrollView ref={scroll} style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          contentContainerStyle={{ gap: theme.space.lg, padding: theme.space.lg, flexGrow: 1 }}
+          scrollEventThrottle={32}
+          onScroll={({ nativeEvent }) => {
+            if (showThreads) return
+            const { contentOffset, contentSize, layoutMeasurement } = nativeEvent
+            stickToBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < theme.space.xxxl
           }}
-          onReviewAttachment={() => void sendMessage(REVIEW_REQUEST, true, work)}
-          isReviewDisabled={isLoadingView || isErrorView}
-          template={template} onTemplateChange={setTemplate}
-          courses={courses} courseId={draft.courseId} onCourseChange={courseId => chooseCourse(id, courseId)} />
-      )}
+          onContentSizeChange={() => {
+            if (!showThreads && stickToBottom.current) scroll.current?.scrollToEnd({ animated: false })
+          }}>
+          {showThreads ? <Conversations currentId={id} onSelect={selectThread} query={conversations} /> : transcript}
+        </ScrollView>
+        {!showThreads && (
+          <ChatComposer key={id} text={text} onChangeText={value => setComposerText(id, value)}
+            onSend={() => void sendMessage(text, true, work)} busy={isBusy}
+            disabled={!text.trim() || isLoadingView || isErrorView}
+            error={sendError?.thread === id ? sendError.text : undefined}
+            attachment={work ? { name: work.name, isUnavailable: namedWork.isError } : undefined}
+            onRemoveAttachment={() => {
+              if (work) letGoOfWork(work)
+              attachWork(null)
+            }}
+            onReviewAttachment={() => void sendMessage(REVIEW_REQUEST, true, work)}
+            isReviewDisabled={isLoadingView || isErrorView}
+            template={template} onTemplateChange={setTemplate}
+            courses={courses} courseId={draft.courseId} onCourseChange={courseId => chooseCourse(id, courseId)} />
+        )}
+      </KeyboardAvoidingView>
       <ChatSheet item={sheet} onClose={() => setSheet(null)} />
-    </KeyboardAvoidingView>
+    </View>
   )
 }
 
@@ -365,8 +365,10 @@ function Speaker() {
   const theme = useTheme()
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.sm }}>
-      <AssistantOrb size={18} />
-      <AppText variant="label" tone="blue">Помощник</AppText>
+      <AssistantOrb size={20} />
+      <AppText variant="caption" tone="graphite" style={{ fontFamily: theme.fonts.uiSemiBold, letterSpacing: 0.14 }}>
+        Помощник
+      </AppText>
     </View>
   )
 }
@@ -392,18 +394,20 @@ function StoredReply({ message, courses, isBusy, isLatest, onSend }: {
 function Question({ text, attachmentName = null }: { text: string; attachmentName?: string | null }) {
   const theme = useTheme()
   return (
-    <View style={{ alignSelf: 'flex-end', maxWidth: '88%', gap: theme.space.xs, alignItems: 'flex-end' }}>
+    <View style={{ alignSelf: 'flex-end', maxWidth: '80%', gap: theme.space.xs, alignItems: 'flex-end' }}>
       {attachmentName ? (
         <View accessible accessibilityLabel={`Прикреплённая работа: ${attachmentName}`}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: theme.space.sm, paddingVertical: theme.space.xxs,
-            borderRadius: theme.radius.pill, borderWidth: 1, borderColor: theme.colors.hairline }}>
-          <Ionicons name="attach-outline" size={14} color={theme.colors.graphite} />
-          <AppText variant="caption" tone="graphite">{attachmentName}</AppText>
+          style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: theme.space.sm, minHeight: 20,
+            borderRadius: theme.radius.token, backgroundColor: theme.colors.neutral }}>
+          <Ionicons name="attach-outline" size={16} color={theme.colors.ink} />
+          <AppText variant="caption" style={{ fontFamily: theme.fonts.uiMedium, flexShrink: 1 }}>{attachmentName}</AppText>
         </View>
       ) : null}
       <View style={{
         backgroundColor: theme.colors.surface,
-        borderRadius: theme.space.lg, paddingVertical: theme.space.sm, paddingHorizontal: theme.space.lg,
+        borderWidth: 1, borderColor: theme.colors.hairline,
+        borderRadius: theme.radius.bubble, borderBottomRightRadius: theme.radius.bubbleTail,
+        paddingVertical: theme.space.md, paddingHorizontal: theme.space.lg,
       }}>
         <AppText selectable>{text}</AppText>
       </View>

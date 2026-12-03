@@ -6,12 +6,14 @@ import { ScrollView, StyleSheet, View } from 'react-native'
 import { useSubmission } from '@/api/queries'
 import { openChatWithWork } from '@/lib/attachedWork'
 import { formatBytes, formatDayTime } from '@/lib/format'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, Button, ErrorView, LoadingView } from '@/ui'
 
 export default function SubmissionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const submission = useSubmission(id)
 
   if (submission.isPending) return <LoadingView label="Загружаю работу" />
@@ -27,7 +29,7 @@ export default function SubmissionScreen() {
   return (
     <ScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl }}>
+      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl + tabBarInset }}>
       <View style={{ gap: theme.space.xxs }}>
         <AppText variant="heading" accessibilityRole="header">
           {work.name}

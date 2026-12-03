@@ -80,6 +80,24 @@ describe('the line of the turn', () => {
     expect(within(line).getByLabelText('Материалы: нужно уточнение')).toBeOnTheScreen()
   })
 
+  it('a step that opens something says so by more than its colour: a chevron, the button role and a hint; a plain step has none', async () => {
+    const reply: AgentReply = {
+      ...REPLY_S1,
+      trace: [
+        { tool: 'get_schedule', status: 'ok', detail_code: null, sources: [] },
+        { tool: 'save_draft', status: 'refused', detail_code: 'needs_model', sources: [] },
+      ],
+    }
+    await turn(reply)
+    const plain = screen.getByLabelText('Расписание: получено')
+    expect(within(plain).queryByTestId('turn-step-chevron', { includeHiddenElements: true })).toBeNull()
+    expect(plain).not.toHaveProp('accessibilityHint')
+    const opens = screen.getByLabelText('Черновик: нужна модель')
+    expect(within(opens).getByTestId('turn-step-chevron', { includeHiddenElements: true })).toBeTruthy()
+    expect(opens).toHaveProp('accessibilityRole', 'button')
+    expect(opens).toHaveProp('accessibilityHint', 'Показывает код шага')
+  })
+
   it('opens the sources of a step', async () => {
     await turn(REPLY_S2_ANSWER, { 'GET /api/sources': { body: SOURCE_DA_TEMA4 } })
     const user = userEvent.setup()

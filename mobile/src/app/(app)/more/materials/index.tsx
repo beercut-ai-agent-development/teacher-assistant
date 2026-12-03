@@ -8,11 +8,13 @@ import { useMaterials, useMe } from '@/api/queries'
 import { courseTitle } from '@/components'
 import { formatDayTime } from '@/lib/format'
 import { documentKindLabel } from '@/lib/labels'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
-import { AppText, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
+import { AppText, EmptyView, ErrorView, LoadingView, Row, Section, usePullRefresh } from '@/ui'
 
 export default function MaterialsScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const materials = useMaterials()
   const pull = usePullRefresh(materials.refetch)
   const me = useMe()
@@ -49,7 +51,7 @@ export default function MaterialsScreen() {
             <AppText variant="heading" accessibilityRole="header" style={{ paddingHorizontal: theme.space.lg }}>
               {group.title}
             </AppText>
-            <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.hairline }}>
+            <Section style={{ marginHorizontal: theme.space.lg }}>
               {group.documents.map(doc => (
                 <Row
                   key={doc.slug}
@@ -59,7 +61,7 @@ export default function MaterialsScreen() {
                   onPress={() => router.push({ pathname: '/more/materials/[courseId]/[slug]', params: { courseId: doc.course_id, slug: doc.slug } })}
                 />
               ))}
-            </View>
+            </Section>
           </View>
         ))}
       </View>
@@ -68,8 +70,8 @@ export default function MaterialsScreen() {
 
   return (
     <ScrollView
-      style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.space.xxl }}
+      style={{ backgroundColor: theme.colors.canvas }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.space.xxl + tabBarInset }}
       refreshControl={<RefreshControl {...pull} tintColor={theme.colors.blue} />}>
       <AppText tone="graphite" style={{ paddingHorizontal: theme.space.lg, paddingTop: theme.space.lg }}>
         Лекции, практики и методические указания, на которые помощник ссылается в ответах

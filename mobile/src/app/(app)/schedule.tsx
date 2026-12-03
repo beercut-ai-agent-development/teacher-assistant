@@ -1,5 +1,6 @@
 // «Расписание»: the teacher's lessons for a period, filtered by course and group, with
-// pull-to-refresh and the loading, empty and error states. Texts are the web client's.
+// pull-to-refresh and the loading, empty and error states. Texts are the web client's. The list
+// scrolls under the tab bar and its end stops above it (the bottom inset of the tab's safe area).
 import { useMemo, useState } from 'react'
 import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 
@@ -7,8 +8,9 @@ import { isSourceUnavailable } from '@/api/errors'
 import { useMe, useSchedule } from '@/api/queries'
 import type { CourseInfo, Lesson, SchedulePeriod } from '@/api/types'
 import { formatDayShort, formatTime, plural } from '@/lib/format'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
-import { AppText, Chip, EmptyView, ErrorView, LoadingView, SegmentedControl, usePullRefresh, type SegmentOption } from '@/ui'
+import { AppText, Chip, EmptyView, ErrorView, LoadingView, ScreenHeader, SegmentedControl, usePullRefresh, type SegmentOption } from '@/ui'
 
 const PERIODS: readonly SegmentOption<SchedulePeriod>[] = [
   { value: 'today', label: 'Сегодня' },
@@ -44,16 +46,19 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
           paddingHorizontal: theme.space.lg,
           paddingVertical: theme.space.md,
           gap: theme.space.md,
-          backgroundColor: theme.colors.surface,
-          borderRadius: theme.space.xl,
+          backgroundColor: theme.colors.paper,
+          borderWidth: 1,
+          borderColor: theme.colors.hairline,
+          borderRadius: theme.radius.card,
+          boxShadow: theme.shadow.card,
           marginBottom: theme.space.sm,
         },
       ]}>
-      <View style={[styles.when, { backgroundColor: theme.colors.lavender, padding: theme.space.sm, borderRadius: theme.radius.card }]}>
-        <AppText variant="bodyStrong" tone="blue" tabular>
+      <View style={[styles.when, { backgroundColor: theme.colors.marker, padding: theme.space.sm, borderRadius: theme.radius.tile }]}>
+        <AppText variant="bodyStrong" tabular style={{ color: theme.colors.onMarker }}>
           {formatTime(lesson.starts_at)}
         </AppText>
-        <AppText variant="caption" tone="graphite" tabular>
+        <AppText variant="caption" tabular style={{ color: theme.colors.onMarker }}>
           {formatTime(lesson.ends_at)}
         </AppText>
       </View>
@@ -61,7 +66,9 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
         <AppText variant="caption" tone="graphite">
           {day}
         </AppText>
-        <AppText variant="heading">{lesson.topic}</AppText>
+        <AppText variant="bodyStrong" style={{ fontFamily: theme.fonts.uiSemiBold }}>
+          {lesson.topic}
+        </AppText>
         <AppText variant="caption" tone="graphite">
           {meta}
         </AppText>
@@ -72,6 +79,7 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
 
 export default function ScheduleScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const [period, setPeriod] = useState<SchedulePeriod>('today')
   const [courseId, setCourseId] = useState<string | null>(null)
   const [groupId, setGroupId] = useState<string | null>(null)
@@ -90,20 +98,30 @@ export default function ScheduleScreen() {
   }
 
   const header = (
-    <View style={{ padding: theme.space.md, marginBottom: theme.space.md, borderRadius: theme.space.xl, backgroundColor: theme.colors.surface, gap: theme.space.md }}>
+    <View
+      style={{
+        padding: theme.space.md,
+        marginBottom: theme.space.md,
+        borderRadius: theme.radius.screen,
+        borderWidth: 1,
+        borderColor: theme.colors.hairline,
+        backgroundColor: theme.colors.paper,
+        boxShadow: theme.shadow.card,
+        gap: theme.space.md,
+      }}>
       <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} accessibilityLabel="Период" />
       {courses.length > 0 ? (
         <View style={{ gap: theme.space.sm }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.lg }}
-              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.lg }} accessibilityLabel="Курс">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.md }}
+              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.md }} accessibilityLabel="Курс">
             <Chip label="Все курсы" isSelected={!courseId} onPress={() => chooseCourse(null)} />
             {courses.map(course => (
               <Chip key={course.id} label={course.title} isSelected={courseId === course.id} onPress={() => chooseCourse(course.id)} />
             ))}
           </ScrollView>
           {groups.length > 1 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.lg }}
-              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.lg }} accessibilityLabel="Группа">
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.md }}
+              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.md }} accessibilityLabel="Группа">
               <Chip label="Все группы" isSelected={!groupId} onPress={() => setGroupId(null)} />
               {groups.map(group => (
                 <Chip key={group} label={group} isSelected={groupId === group} onPress={() => setGroupId(group)} />
@@ -166,18 +184,21 @@ export default function ScheduleScreen() {
   }
 
   return (
-    <FlatList
-      data={schedule.error ? [] : lessons}
-      keyExtractor={lesson => lesson.id}
-      renderItem={({ item }) => <LessonRow lesson={item} />}
-      ListHeaderComponent={header}
-      ListEmptyComponent={empty}
-      contentContainerStyle={[styles.grow, { padding: theme.space.lg }]}
-      style={{ backgroundColor: theme.colors.paper }}
-      refreshControl={
-        <RefreshControl {...pull} tintColor={theme.colors.graphite} />
-      }
-    />
+    <View style={styles.flex}>
+      <ScreenHeader title="Расписание" />
+      <FlatList
+        data={schedule.error ? [] : lessons}
+        keyExtractor={lesson => lesson.id}
+        renderItem={({ item }) => <LessonRow lesson={item} />}
+        ListHeaderComponent={header}
+        ListEmptyComponent={empty}
+        contentContainerStyle={[styles.grow, { padding: theme.space.lg, paddingBottom: theme.space.lg + tabBarInset }]}
+        style={{ backgroundColor: theme.colors.canvas }}
+        refreshControl={
+          <RefreshControl {...pull} tintColor={theme.colors.graphite} />
+        }
+      />
+    </View>
   )
 }
 

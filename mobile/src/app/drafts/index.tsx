@@ -9,7 +9,7 @@ import { courseTitle } from '@/components'
 import { formatDayTime, plural } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
 import { useTheme } from '@/theme'
-import { AppText, Chip, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
+import { AppText, Chip, EmptyView, ErrorView, LoadingView, Row, SectionItem, usePullRefresh } from '@/ui'
 
 type KindFilter = DraftKind | 'all'
 
@@ -80,8 +80,8 @@ export default function DraftsScreen() {
 
   return (
     <FlatList
-      style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1 }}
+      style={{ backgroundColor: theme.colors.canvas }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: theme.space.lg }}
       data={drafts.error ? [] : rows}
       keyExtractor={draft => draft.id}
       ListHeaderComponent={header}
@@ -89,13 +89,15 @@ export default function DraftsScreen() {
       refreshControl={
         <RefreshControl {...pull} tintColor={theme.colors.blue} />
       }
-      renderItem={({ item }) => (
-        <Row
-          testID={`draft-${item.id}`}
-          title={item.current.title}
-          subtitle={subtitle(item)}
-          onPress={() => router.push({ pathname: '/drafts/[id]', params: { id: item.id } })}
-        />
+      renderItem={({ item, index }) => (
+        <SectionItem isFirst={index === 0} isLast={index === rows.length - 1}>
+          <Row
+            testID={`draft-${item.id}`}
+            title={item.current.title}
+            subtitle={subtitle(item)}
+            onPress={() => router.push({ pathname: '/drafts/[id]', params: { id: item.id } })}
+          />
+        </SectionItem>
       )}
     />
   )

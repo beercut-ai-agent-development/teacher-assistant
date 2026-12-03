@@ -23,7 +23,9 @@ export function ChatIcon({
   busyLabel?: string
 }) {
   const theme = useTheme()
-  const color = primary ? theme.colors.onBlue : theme.colors.blue
+  // A send that cannot send yet is drawn quiet (tint, edge, muted arrow), not faded, as on the web.
+  const isQuiet = primary && disabled && !busy
+  const color = isQuiet ? theme.colors.graphite : primary ? theme.colors.onBlue : theme.colors.blue
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label}
       accessibilityHint={busy ? busyLabel : undefined}
@@ -31,8 +33,10 @@ export function ChatIcon({
       style={({ pressed }) => ({
         width: theme.touchTarget, height: theme.touchTarget, borderRadius: theme.radius.pill,
         alignItems: 'center', justifyContent: 'center',
-        backgroundColor: primary ? theme.colors.blue : pressed ? theme.colors.surfacePressed : undefined,
-        opacity: disabled ? 0.4 : 1,
+        backgroundColor: isQuiet ? theme.colors.surface : primary ? theme.colors.blue : pressed ? theme.colors.surfacePressed : undefined,
+        borderWidth: isQuiet ? 1 : 0,
+        borderColor: theme.colors.hairline,
+        opacity: disabled && !primary ? 0.4 : 1,
       })}>
       {busy ? <ActivityIndicator color={color} /> : <Ionicons name={icon} size={21} color={color} accessibilityElementsHidden />}
     </Pressable>
@@ -66,6 +70,7 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const theme = useTheme()
   const [showActions, setShowActions] = useState(false)
+  const [isFocused, setIsFocused] = useState(false)
   const isWorkUnavailable = !!attachment?.isUnavailable && !attachment.name
   useAnnouncement(error)
   useAnnouncement(isWorkUnavailable && WORK_UNAVAILABLE)
@@ -90,7 +95,10 @@ export function ChatComposer({
       )}
       {attachment && <Button label="Проверить по критериям" variant="secondary" disabled={busy || isReviewDisabled} onPress={onReviewAttachment} />}
       {showActions && (
-        <View style={{ padding: theme.space.md, gap: theme.space.sm, borderRadius: theme.radius.card, backgroundColor: theme.colors.surface }}>
+        <View style={{
+          padding: theme.space.md, gap: theme.space.sm, borderRadius: theme.radius.panel, backgroundColor: theme.colors.menu,
+          borderWidth: 1, borderColor: theme.colors.hairline, boxShadow: theme.shadow.menu,
+        }}>
           <Button label="Выбрать работу" variant="secondary" icon="attach-outline" onPress={() => {
             setShowActions(false)
             router.push('/submissions')
@@ -123,14 +131,16 @@ export function ChatComposer({
       ) : null}
       <View style={{
         flexDirection: 'row', alignItems: 'flex-end', padding: theme.space.xs, gap: theme.space.xs,
-        backgroundColor: theme.colors.surface, borderRadius: theme.space.xl,
-        borderWidth: 1, borderColor: theme.colors.controlBorder,
+        backgroundColor: theme.colors.paper, borderRadius: theme.radius.panel,
+        borderWidth: 1, borderColor: isFocused ? theme.colors.focus : theme.colors.hairline,
+        boxShadow: isFocused ? `0 0 0 3px ${theme.colors.focusSoft}` : undefined,
       }}>
         <ChatIcon icon={showActions ? 'close' : 'add'} label={showActions ? 'Закрыть действия' : 'Дополнительные действия'}
           onPress={() => setShowActions(value => !value)} />
-        <TextInput accessibilityLabel="Сообщение" placeholder="Напишите сообщение" placeholderTextColor={theme.colors.graphite}
+        <TextInput accessibilityLabel="Сообщение" placeholder="Напишите сообщение" placeholderTextColor={theme.colors.quiet}
           multiline value={text} onChangeText={onChangeText} maxLength={4000} maxFontSizeMultiplier={2}
-          style={[theme.type.body, { flex: 1, color: theme.colors.ink, minHeight: theme.touchTarget, maxHeight: 120, paddingVertical: theme.space.sm }]} />
+          onFocus={() => setIsFocused(true)} onBlur={() => setIsFocused(false)} selectionColor={theme.colors.focus}
+          style={[theme.type.body, { flex: 1, color: theme.colors.ink, minHeight: 48, maxHeight: 120, paddingVertical: theme.space.md }]} />
         <ChatIcon icon="arrow-up" label="Отправить" busyLabel="Помощник отвечает" primary onPress={onSend} busy={busy} disabled={disabled} />
       </View>
     </View>
