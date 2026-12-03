@@ -894,6 +894,11 @@ def test_a_made_up_image_leaves_the_joke():
             "```\n![a](u)\n`````\nТекст.",
             id="a-longer-fence-closes",
         ),
+        pytest.param(
+            "```sql\nSELECT 1;\n```sql\n![a](u)\nТекст.",
+            "```sql\nSELECT 1;\n```sql\nТекст.",
+            id="a-closer-with-a-language",
+        ),
     ],
 )
 def test_free_prose_loses_its_images(text, shown):
@@ -919,11 +924,42 @@ def test_images_are_found_in_linear_time(text):
     assert time.perf_counter() - started < 0.2
 
 
-def test_a_fence_closes_only_on_its_own_mark():
-    """CommonMark: a block closes on a line of its opening mark, at least as long, with nothing
-    after it; `«```python»` inside a block is code."""
-    text = "```\ncode [1]\n```python\nmore [2]\n```\nТекст [3]."
-    assert compose.without_citations(text) == "```\ncode [1]\n```python\nmore [2]\n```\nТекст."
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        pytest.param("```\nx\n```sql\nТекст [9].", "```\nx\n```sql\nТекст.", id="a-language"),
+        pytest.param("```\nx\n``` end\nТекст [9].", "```\nx\n``` end\nТекст.", id="a-word"),
+        pytest.param(
+            "```python\nrow = rows[1]\n```python\nТекст [9].",
+            "```python\nrow = rows[1]\n```python\nТекст.",
+            id="the-language-repeated",
+        ),
+        pytest.param(
+            "```print(1)``` вот [9]\nДальше [8].",
+            "```print(1)``` вот\nДальше.",
+            id="inline-code-is-no-fence",
+        ),
+        pytest.param(
+            "~~~\n```\nrows[1]\n~~~\nТекст [2].",
+            "~~~\n```\nrows[1]\n~~~\nТекст.",
+            id="backticks-do-not-close-tildes",
+        ),
+        pytest.param(
+            "````\n```\nrows[1]\n````\nТекст [2].",
+            "````\n```\nrows[1]\n````\nТекст.",
+            id="a-shorter-fence-does-not-close",
+        ),
+    ],
+)
+def test_a_fence_closes_on_a_line_of_its_own_mark(text, shown):
+    """A block closes on a line of its opening mark, at least as long, whatever follows the mark
+    (a small model repeats the language there): a false «code» would show a citation unchecked.
+    A line of the other mark or a shorter one is code; a backtick line with another backtick
+    after its mark is inline code, not a fence."""
+    assert compose.without_citations(text) == shown
+
+
+def test_a_cut_reply_ends_outside_its_code():
     cut = Recorder("Текст.\n\n~~~\n```\n\nx = 1\n\nобры", truncated=True)
     assert general_answer(cut, history=[ChatMessage(role="user", content="?")]) == "Текст."
 

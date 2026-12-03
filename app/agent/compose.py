@@ -280,9 +280,9 @@ _CITATION_RUN_ONLY = re.compile(rf"(?:{_CITATION.pattern})+")
 _RUN_AFTER = re.compile(rf"[ \t]*{_CITATION_RUN_ONLY.pattern}")
 _TRAILING_STOP = re.compile(r"[.!?…]*\s*$")
 _FENCE = ("```", "~~~")
-# A fence line, as CommonMark reads it: three or more backticks or tildes; a block closes on a
-# line of its opening mark, at least as long, with nothing after it.
-_FENCE_LINE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+# A fence line: three or more backticks or tildes; a backtick line with another backtick after
+# its mark is inline code («```print(1)```»), as in CommonMark.
+_FENCE_LINE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")
 # A list mark the model put before a point: «- », «• », «1. », «1) ».
 _LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
@@ -1122,15 +1122,16 @@ def _sentences(line: str) -> list[tuple[int, int]]:
 
 def _fence_after(line: str, opener: str) -> str:
     """The fence a code block opened with after `line`, given the one before it ("" outside a
-    block): a fence line opens a block outside one, and only its own closing line ends it."""
+    block): a fence line opens a block outside one; a line of the block's own mark, at least as
+    long, closes it, whatever follows the mark (a small model repeats the language there: a
+    false «code» would show a citation unchecked); the other mark or a shorter one is code."""
     fence = _FENCE_LINE.match(line)
     if fence is None:
         return opener
-    mark, rest = fence.groups()
+    mark = fence[1]
     if not opener:
         return mark
-    closes = mark[0] == opener[0] and len(mark) >= len(opener) and not rest.strip()
-    return "" if closes else opener
+    return "" if mark[0] == opener[0] and len(mark) >= len(opener) else opener
 
 
 def _plain_lines(text: str) -> list[tuple[int, bool]]:
