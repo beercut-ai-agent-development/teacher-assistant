@@ -20,6 +20,7 @@ from app.agent.drafting import (
     replace_line,
     replace_segments,
     replace_text,
+    unquoted,
 )
 from app.agent.plan import asks_to_add, replacement_request
 from app.agent.reply import TraceStep, append_step
@@ -29,8 +30,17 @@ from app.llm.client import LLMError
 if TYPE_CHECKING:
     from app.agent.turn import Turn
 
-# «Сделай короче», «сократи», «покороче», «кратко», «сожми».
-_SHORTEN = re.compile(r"короч|сократ|укорот|сжат|сожм|кратк|лаконичн|компактн", re.IGNORECASE)
+# «Сделай короче», «сократи», «покороче», «кратко», «сожми»; not «сжатие» or a quoted «Кратко».
+_SHORTEN_STEMS = ("короч", "покороч", "сократ", "укорот", "сожм", "кратк", "лаконичн", "компактн")
+_SHORTEN_WORDS = frozenset({"коротко", "сжато", "сжатее", "сжать", "сжатый", "сжатым", "сжатой"})
+_WORD = re.compile(r"\w+")
+# The quoted blocks a request to shorten may name: «Сократи условие» names only a quote.
+_QUOTE_NAMES = {
+    "Условие": re.compile(r"(?<!\w)услови"),
+    "Формат сдачи": re.compile(r"(?<!\w)формат\w*\s+сдач"),
+    "Критерии и шкала": re.compile(r"(?<!\w)(?:критери|шкал)"),
+    "Требования из материалов курса": re.compile(r"(?<!\w)требовани"),
+}
 # Kinds shortened as a whole, the quotes from the materials aside. A lesson plan (its minutes)
 # and feedback (its points) are shortened one line at a time.
 _SHORTENED_WHOLE = frozenset({DraftKind.ASSIGNMENT, DraftKind.ANNOUNCEMENT})
@@ -82,7 +92,7 @@ def _edited(turn: Turn, draft: Draft) -> tuple[str, str | None] | None:
     request = turn.question
     replacement = replacement_request(request)
     named = None if replacement is None else replace_text(current, *replacement)
-    shorter = _SHORTEN.search(request) is not None
+    shorter = _asks_to_shorten(request)
     note = None
     try:
         if asks_to_add(request):
@@ -126,6 +136,19 @@ def _edited(turn: Turn, draft: Draft) -> tuple[str, str | None] | None:
     return body, note
 
 
+def _asks_to_shorten(request: str) -> bool:
+    words = _WORD.findall(unquoted(request).lower().replace("ё", "е"))
+    return any(word in _SHORTEN_WORDS or word.startswith(_SHORTEN_STEMS) for word in words)
+
+
+def _quotes_named(request: str, headers: list[str]) -> list[str]:
+    """The quotes of the draft a request to shorten names, unless it names its own text too."""
+    text = unquoted(request).lower().replace("ё", "е")
+    if "предложени" in text:
+        return []
+    return [header for header in headers if _QUOTE_NAMES[header].search(text)]
+
+
 def _line_edit_refusal(
     current: str, sources: set[str], number: int, text: str, *, shorter: bool
 ) -> str | None:
@@ -154,20 +177,24 @@ def _shortened(turn: Turn, current: str, sources: set[str]) -> tuple[str, str, s
     added) when nothing can be shortened or the result is not shorter.
     """
     quoted = [quote.header for quote in quotes(current, sources)]
+    if named := _quotes_named(turn.question, quoted):
+        turn.parts.append(render.shorten_only_quotes(named, whole_draft=False))
+        return None
     segments = own_segments(current, sources)
     if not segments:
         turn.parts.append(render.shorten_only_quotes(quoted) if quoted else render.SHORTEN_FAILED)
         return None
     lines = current.splitlines()
-    texts = [
-        compose.shortened(turn.llm, request=turn.question, text="\n".join(lines[s.start : s.stop]))
-        for s in segments
-    ]
+    texts = compose.shortened(
+        turn.llm,
+        request=turn.question,
+        texts=["\n".join(lines[s.start : s.stop]) for s in segments],
+    )
     written = "\n".join(texts)
     if turn.date_guard(written, [current], []):
         return None
     if repeated_lines(written, [lines[index] for index in kept_lines(current, sources)]):
-        turn.parts.append(render.EDIT_REPEATS)
+        turn.parts.append(render.SHORTEN_REPEATS)
         return None
     body = replace_segments(current, segments, texts)
     if len(body) >= len(current):

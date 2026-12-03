@@ -56,8 +56,9 @@ REVISION_SYSTEM = """Ты помогаешь преподавателю вуза
 ADDITION_SYSTEM = """Ты помогаешь преподавателю вуза править черновик. В блоке data — текущий текст черновика. Преподаватель просит что-то в него добавить. Напиши только новый фрагмент: одно-три предложения или короткий список.
 Правила: не повторяй и не пересказывай текст черновика. Не добавляй даты, сроки и баллы, которых нет в просьбе. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
 
-SHORTEN_SYSTEM = """Ты помогаешь преподавателю вуза сократить черновик. В блоке data — фрагмент черновика. Перепиши его короче, сохранив смысл.
-Правила: верни только новый текст фрагмента, заметно короче исходного. Список оставь списком: каждый пункт — отдельная строка, начинается с «- ». Не добавляй новых фактов, дат, сроков и баллов. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
+SHORTEN_SYSTEM = """Ты помогаешь преподавателю вуза сократить черновик. В блоке data — фрагмент черновика или несколько фрагментов, каждый после строки-пометки вида [фрагмент 1]. Перепиши каждый фрагмент короче, сохранив смысл.
+Правила: верни только новый текст, заметно короче исходного. Если фрагменты помечены, верни каждый после той же пометки на отдельной строке, в том же порядке. Список оставь списком: каждый пункт — отдельная строка, начинается с «- ». Не добавляй новых фактов, дат, сроков и баллов. Без заголовков, пояснений и обращений к преподавателю."""  # noqa: E501
+_FRAGMENT_MARK = re.compile(r"^\[фрагмент (\d+)\][ \t]*$", re.MULTILINE)
 
 EDIT_REPAIR_PROMPT = (
     "Ответ не соответствует формату. Верни один JSON-объект"
@@ -330,9 +331,24 @@ def addition(llm: LLMClient, *, request: str, body: str) -> str:
     return _text(llm, _request(ADDITION_SYSTEM, _edit_request(request, body)), 400)
 
 
-def shortened(llm: LLMClient, *, request: str, text: str) -> str:
-    """A shorter version of one fragment of the draft; quotes never reach the model."""
-    return _text(llm, _request(SHORTEN_SYSTEM, _edit_request(request, text)), 400)
+def shortened(llm: LLMClient, *, request: str, texts: Sequence[str]) -> list[str]:
+    """Shorter versions of the draft's own fragments, in one request; quotes never reach it.
+
+    Several fragments go marked «[фрагмент N]» and must come back under the same marks.
+    """
+    if len(texts) == 1:
+        return [_text(llm, _request(SHORTEN_SYSTEM, _edit_request(request, texts[0])), 400)]
+    marked = "\n".join(f"[фрагмент {n}]\n{text}" for n, text in enumerate(texts, start=1))
+    messages = _request(SHORTEN_SYSTEM, _edit_request(request, marked))
+    content = _text(llm, messages, 400 * len(texts))
+    marks = list(_FRAGMENT_MARK.finditer(content))
+    if [int(mark[1]) for mark in marks] != list(range(1, len(texts) + 1)):
+        raise LLMError("bad_response")
+    ends = [mark.start() for mark in marks[1:]] + [len(content)]
+    parts = [content[mark.end() : end].strip() for mark, end in zip(marks, ends, strict=True)]
+    if content[: marks[0].start()].strip() or not all(parts):
+        raise LLMError("bad_response")
+    return parts
 
 
 def _parse_line_edit(content: str, count: int) -> LineEdit | None:

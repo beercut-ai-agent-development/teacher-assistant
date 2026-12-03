@@ -582,11 +582,26 @@ def quotes(body: str, source_titles: Collection[str]) -> list[Quote]:
         source = line.removeprefix(_SOURCE_PREFIX).strip()
         if not line.startswith(_SOURCE_PREFIX) or source not in source_titles:
             continue
-        header = next((i for i in range(top, index) if lines[i].strip() in _QUOTE_HEADERS), None)
+        header = _header_above(lines, top, index)
         if header is not None:
             found.append(Quote(lines[header].strip(), source, range(header, index + 1)))
         top = index + 1
     return found
+
+
+def _header_above(lines: Sequence[str], top: int, source: int) -> int | None:
+    """The nearest quote header above the «Источник: …» line at `source`, not above `top`.
+
+    None when a line the server wrote that is no header comes first: the placeholder of a
+    missing format or the suggestions' header belongs to no quote.
+    """
+    for index in range(source - 1, top - 1, -1):
+        line = lines[index].strip()
+        if line in _QUOTE_HEADERS:
+            return index
+        if line in _SERVER_LINES:
+            return None
+    return None
 
 
 def quote_at(body: str, number: int, source_titles: Collection[str]) -> Quote | None:

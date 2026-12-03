@@ -8,9 +8,11 @@ twice and was longer than version 1.
 
 import json
 
+import pytest
+
 from app.agent import render
 from app.agent.compose import REVISION_SYSTEM, SUGGESTIONS_SYSTEM
-from app.agent.drafting import assignment_body, find_requirements
+from app.agent.drafting import assignment_body, find_requirements, insert_addition
 from app.agent.offline import OfflineLLM
 from app.agent.orchestrator import Agent
 from app.agent.plan import PLAN_RULES
@@ -181,7 +183,7 @@ def test_a_shorter_text_that_repeats_a_quote_changes_nothing(deps):
     cid = deps.conversations.create(TEACHER)
     made = ask(agent, deps, cid, ASSIGNMENT_TEXT)
     reply = ask(agent, deps, cid, "Сделай короче")
-    assert reply.text == render.EDIT_REPEATS and reply.trace == []
+    assert reply.text == render.SHORTEN_REPEATS and reply.trace == []
     assert deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current.version == 1
 
 
@@ -252,3 +254,83 @@ def test_offline_shortening_changes_nothing(deps):
     assert render.EDIT_NEEDS_MODEL in reply.text
     assert [(s.tool, s.status) for s in reply.trace] == [("update_draft", "refused")]
     assert deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current.version == 1
+
+
+# --- review round 1 ---------------------------------------------------------------------------
+
+
+def test_a_placeholder_before_a_quote_is_not_part_of_the_quote(deps):  # I5
+    task, _, criteria = sections(deps)
+    body = assignment_body(find_requirements([task, criteria], [task, criteria]), None)
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body=body, sources=[task.ref(), criteria.ref()])
+    lines = body_lines(body)
+    number = next(n for n, line in enumerate(lines, 1) if line.startswith("В материалах курса"))
+    agent, _ = make_agent([plan(edit=True), said(line_reply(number, "Один SQL-файл."))])
+    reply = ask(agent, deps, cid, "Укажи формат сдачи: один SQL-файл")
+    assert steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert "Формат сдачи\nОдин SQL-файл." in current.body and criteria.text in current.body
+
+
+def body_lines(body):
+    return [line for line in body.splitlines() if line.strip()]
+
+
+EXTRA = (
+    "Дополнительно: перед сдачей запустите оба запроса на учебной базе shop и убедитесь,"
+    " что они выполняются без ошибок и возвращают ожидаемое число строк."
+)
+
+
+def test_two_own_blocks_are_shortened_in_one_request(deps):  # Minor: one model call
+    hits = sections(deps)
+    body = insert_addition(
+        assignment_body(find_requirements(hits, hits), GIGACHAT_SUGGESTIONS), EXTRA
+    )
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body=body, sources=[s.ref() for s in hits])
+    shortened = (
+        "[фрагмент 1]\nПеред сдачей запустите запросы на базе shop.\n"
+        "[фрагмент 2]\n- Подсказка: LEFT JOIN оставляет всех клиентов."
+    )
+    agent, llm = make_agent([plan(edit=True), said(shortened)])
+    reply = ask(agent, deps, cid, "Сделай короче")
+    assert len(llm.calls) == 2 and steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert "Перед сдачей запустите запросы на базе shop." in current.body
+    assert current.body.endswith("- Подсказка: LEFT JOIN оставляет всех клиентов.")
+    assert EXTRA not in current.body and "[фрагмент" not in current.body
+
+
+def test_a_request_to_shorten_a_quote_is_refused(deps):  # Minor: «Сократи условие задания»
+    agent, llm = gigachat_agent(plan(edit=True))
+    cid = deps.conversations.create(TEACHER)
+    made = ask(agent, deps, cid, ASSIGNMENT_TEXT)
+    calls = len(llm.systems)
+    reply = ask(agent, deps, cid, "Сократи условие задания")
+    assert reply.text == render.shorten_only_quotes(["Условие"], whole_draft=False)
+    assert len(llm.systems) == calls + 1  # the planner only
+    assert deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current.version == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "body", "line"),
+    [
+        ("Перепиши первую строку: «Кратко о JOIN»", "Два запроса", "Кратко о JOIN"),
+        (
+            "Исправь строку про сжатие таблиц",
+            "Сжатие таблиц в PostgreSQL",
+            "Сжатие таблиц в PostgreSQL 16",
+        ),
+    ],
+)
+def test_a_shorten_word_in_quotes_or_a_noun_is_no_request_to_shorten(
+    deps, text, body, line
+):  # Minor
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, body=body, sources=[])
+    agent, _ = make_agent([plan(edit=True), said(line_reply(1, line))])
+    reply = ask(agent, deps, cid, text)
+    assert steps(reply) == [("update_draft", "ok")]
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.body == line
