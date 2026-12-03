@@ -4,6 +4,7 @@ from datetime import datetime
 
 import pytest
 
+from app.agent import plan as plan_module
 from app.agent.plan import (
     PLAN_REPAIR_PROMPT,
     PLAN_RESPONSE_FORMAT,
@@ -317,10 +318,82 @@ def test_match_course(text, expected):
         ("Задание уже создано, опубликуй", False),
         ("Сделай срок 06.12.2026 18:00", False),
         ("Поставь дедлайн", False),
+        ("Какой состав задания по JOIN?", False),  # M1: nouns are not requests
+        ("Подготовка к практике 4", False),
+        ("Что входит в разработку запроса?", False),
+        ("Можешь подготовить задание по JOIN?", True),
+        ("Помогите составить план занятия", True),
     ],
 )
 def test_asks_to_create(text, expected):
     assert asks_to_create(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Напиши стих про SQL", True),
+        ("Сочини стишок про JOIN", True),
+        ("Придумай загадку про индексы", True),
+        ("Расскажи анекдот про базы данных", True),
+        ("Напиши шутку про NULL", True),
+        ("Расскажи историю", True),
+        ("Сочините песню о нормализации", True),
+        ("Придумай 5 вопросов для контрольной по JOIN", False),
+        ("Напиши объявление для ИС-21", False),
+        ("Что такое стих?", False),
+        ("Расскажи про LEFT JOIN", False),
+    ],
+)
+def test_asks_for_a_composition(text, expected):  # R1
+    assert plan_module.asks_for_composition(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Какая погода в Якутске?", True),
+        ("Какой сейчас курс доллара?", True),
+        ("Что нового в новостях?", True),
+        ("Какие котировки у Сбербанка?", True),
+        ("Большие ли пробки в центре?", True),
+        ("Какой курс у группы ИС-21?", False),
+        ("Что сдавать по курсу Базы данных?", False),
+    ],
+)
+def test_asks_live_data(text, expected):  # R5
+    assert plan_module.asks_live_data(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("что ты умеешь?", True),
+        ("Что ты можешь?", True),
+        ("Привет! Что умеешь делать?", True),
+        ("Чем можешь помочь?", True),
+        ("Какие у тебя возможности?", True),
+        ("Что ты умеешь делать со слайдами?", False),
+        ("Что можешь сказать про JOIN?", False),
+    ],
+)
+def test_asks_capabilities(text, expected):  # R4
+    assert plan_module.asks_capabilities(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("дарова", True),
+        ("Привет!", True),
+        ("Спасибо большое", True),
+        ("Добрый день", True),
+        ("расскажи че нибудь", False),
+        ("Привет, что у меня завтра?", False),
+    ],
+)
+def test_is_greeting_or_thanks(text, expected):  # I5
+    assert plan_module.is_greeting_or_thanks(text) is expected
 
 
 @pytest.mark.parametrize(

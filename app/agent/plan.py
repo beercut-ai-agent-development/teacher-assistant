@@ -126,20 +126,21 @@ PLAN_RESPONSE_FORMAT: dict[str, Any] = {
     },
 }
 
-_CREATION_CUES = (
-    "подготов",
-    "состав",
-    "созда",
-    "сдела",
-    "напиш",
-    "напис",
-    "сгенерир",
-    "придума",
-    "разработ",
-    "наброса",
-    "сформир",
+# A request to make something: the imperative of a verb of making, or its infinitive after
+# «можешь», «помоги» and the like. A noun («состав задания», «подготовка») asks for nothing.
+_CREATION_IMPERATIVE = re.compile(
+    r"(?:подготов|состав)ь(?:те)?"
+    r"|(?:созда|сдела|сгенериру|придума|разработа|наброса|сформиру)й(?:те)?"
+    r"|напиши(?:те)?"
 )
-# Past tense and participles of a cue verb («подготовил», «создано») are not a request.
+_CREATION_INFINITIVE = re.compile(
+    r"(?:подготови|состави|созда|сдела|написа|сгенерирова|придума|разработа|наброса"
+    r"|сформирова)ть"
+)
+_REQUEST_HELPERS = frozenset(
+    "можешь можете сможешь сможете мог могли могла помоги помогите прошу".split()
+)
+# Past tense and participles of a verb («подготовил», «создано») are not a request.
 _NOT_A_REQUEST_ENDINGS = ("л", "ла", "ло", "ли", "н", "на", "но", "ны")
 _ADDITION_CUES = ("добав", "допиш", "дополн", "припиш", "впиш", "включи")
 _WORD = re.compile(r"\w+")
@@ -333,19 +334,18 @@ def match_side(text: str, formats: Sequence[Collection[str]]) -> int | None:
     return sides.pop() if len(sides) == 1 else None
 
 
-def _is_creation_request(word: str, following: str) -> bool:
-    return (
-        word.startswith(_CREATION_CUES)
-        and not _past_or_participle(word)
-        and not following.startswith(("срок", "дедлайн"))  # «Сделай срок …» sets a deadline
-    )
+def _is_creation_request(word: str, following: str, helped: bool) -> bool:
+    verb = _CREATION_IMPERATIVE.fullmatch(word) or (helped and _CREATION_INFINITIVE.fullmatch(word))
+    # «Сделай срок …» sets a deadline.
+    return bool(verb) and not following.startswith(("срок", "дедлайн"))
 
 
 def asks_to_create(text: str) -> bool:
     """Whether the message itself asks to make something (spec 3.5)."""
-    words = _WORD.findall(text.lower())
+    words = _WORD.findall(text.lower().replace("ё", "е"))
+    helped = not _REQUEST_HELPERS.isdisjoint(words)
     return any(
-        _is_creation_request(word, words[index + 1] if index + 1 < len(words) else "")
+        _is_creation_request(word, words[index + 1] if index + 1 < len(words) else "", helped)
         for index, word in enumerate(words)
     )
 
@@ -353,6 +353,78 @@ def asks_to_create(text: str) -> bool:
 def asks_to_add(text: str) -> bool:
     """Whether the message asks to add something to the draft: it picks the way of editing."""
     return any(word.startswith(_ADDITION_CUES) for word in _WORD.findall(text.lower()))
+
+
+# What the chat answers whatever the planner put in `search` (the materials have nothing on
+# it): a piece of writing to compose, live data, the assistant itself.
+_COMPOSING_VERB = re.compile(r"(?:напиши|сочини|придумай|расскажи)(?:те)?")
+_COMPOSITION = (
+    "стих",
+    "стиш",
+    "поэм",
+    "шутк",
+    "шуточ",
+    "анекдот",
+    "загадк",
+    "песн",
+    "песен",
+    "сказк",
+    "рэп",
+)
+_LIVE_DATA = ("погод", "новост", "котировк", "пробк")
+_CURRENCIES = ("валют", "доллар", "евро", "рубл", "юан", "биткоин", "крипт")
+_CAPABILITIES = re.compile(
+    r"(?:(?:привет|здравствуй(?:те)?|добрый день|а|и|так|скажи(?:те)?|подскажи(?:те)?"
+    r"|расскажи(?:те)?|напомни(?:те)?)\s+)*"
+    r"(?:(?:что|чем)\s+(?:ты\s+|вы\s+)?(?:вообще\s+)?(?:умеешь|умеете|можешь|можете)"
+    r"(?:\s+(?:делать|сделать|помочь))?(?:\s+(?:мне|вообще|еще))?"
+    r"|какие\s+у\s+(?:тебя|вас)\s+(?:есть\s+)?(?:возможности|функции|умения|навыки)"
+    r"|(?:твои|ваши)\s+(?:возможности|функции|умения)"
+    r"|помощь|справка|help)"
+)
+# A greeting, thanks or goodbye and nothing else: the chat's answer to it is not labelled.
+_SOCIAL_WORDS = frozenset(
+    """привет приветик приветствую здравствуй здравствуйте здрасте здрасьте дарова здарова
+    здорово хай хелло hello hi hey салют добрый доброе доброй день утро утра вечер вечера
+    ночи спасибо спасибочки спс благодарю пасиб сенкс thanks thank you пока до свидания
+    встречи увидимся ок окей ok хорошо понятно ясно отлично супер класс круто как дела ты вы
+    поживаешь поживаете а и ну все большое огромное тебе вам очень""".split()
+)
+
+
+def _words(text: str) -> list[str]:
+    return _WORD.findall(text.lower().replace("ё", "е"))
+
+
+def asks_for_composition(text: str) -> bool:
+    """«Напиши стих», «расскажи анекдот», «расскажи историю»: writing for the chat to do."""
+    words = _words(text)
+    if not any(_COMPOSING_VERB.fullmatch(word) for word in words):
+        return False
+    if any(word.startswith(_COMPOSITION) for word in words):
+        return True
+    story = any(word.startswith("истори") for word in words)
+    return story and not {"расскажи", "расскажите"}.isdisjoint(words)
+
+
+def asks_live_data(text: str) -> bool:
+    """Weather, news, quotes, traffic or an exchange rate: data no one has without internet."""
+    words = _words(text)
+    if any(word.startswith(_LIVE_DATA) for word in words):
+        return True
+    return any(word.startswith("курс") for word in words) and any(
+        word.startswith(_CURRENCIES) for word in words
+    )
+
+
+def asks_capabilities(text: str) -> bool:
+    """«Что ты умеешь?» and nothing else."""
+    return _CAPABILITIES.fullmatch(" ".join(_words(text))) is not None
+
+
+def is_greeting_or_thanks(text: str) -> bool:
+    words = _words(text)
+    return bool(words) and _SOCIAL_WORDS.issuperset(words)
 
 
 def _quoted(text: str, start: int) -> tuple[str, int] | None:

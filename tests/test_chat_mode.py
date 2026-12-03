@@ -109,11 +109,16 @@ def test_empty_search_gets_a_general_answer_with_the_label(deps):
     assert llm.calls[1][0][-1].content == "Что такое индекс?"
 
 
-def test_empty_search_without_the_model_keeps_the_server_text(deps):
+def test_empty_search_without_the_model_says_the_model_failed(deps):  # M4
     agent, _ = make_agent([plan(search="квантовая хромодинамика"), LLMError("timeout")])
     reply = ask(agent, deps, new_conversation(deps), "Что есть про квантовую хромодинамику?")
     assert reply.status == "llm_unavailable"
-    assert reply.text == render.materials_empty("квантовая хромодинамика", None)
+    assert reply.text == "\n\n".join(
+        [
+            render.materials_empty("квантовая хромодинамика", None),
+            render.GENERAL_UNAVAILABLE.format(code="timeout"),
+        ]
+    )
 
 
 def test_sections_that_do_not_answer_give_a_labelled_general_answer(deps):
@@ -136,21 +141,26 @@ def test_sections_that_do_not_answer_give_a_labelled_general_answer(deps):
     assert reply.sources == [] and "Источники" not in reply.text
 
 
-def test_an_uncited_answer_the_sections_do_not_support_is_general(deps):
-    """The stand's case: no number in the text, and the intro of «Практика 4» was cited."""
+def test_an_answer_the_sections_do_not_support_is_not_called_absent(deps):  # I2
+    """The stand's case: no number in the text, and the intro of «Практика 4» was cited. The
+    heuristic may reject a paraphrase of a covered topic, so the reply does not say the
+    materials lack it: the text stays, labelled."""
     agent, _ = make_agent(
         [plan(search="нормализация базы данных", course="Базы данных"), said(NORMALIZATION)]
     )
     reply = ask(agent, deps, new_conversation(deps), "Что такое нормализация базы данных?")
-    assert reply.text.startswith(render.not_in_materials("Базы данных") + "\n\n")
-    assert render.GENERAL_KNOWLEDGE in reply.text and reply.sources == []
+    assert reply.text == f"{NORMALIZATION}\n\n{render.PARTLY_GENERAL}"
+    assert reply.sources == []
 
 
-def test_an_uncited_answer_cites_the_section_that_supports_it(deps):
+def test_an_uncited_answer_cites_the_section_that_supports_it(deps):  # M8
+    """R3.3: the number stands at the end of the sentence the section supports."""
     agent, _ = make_agent([plan(search="LEFT JOIN"), said(LEFT_JOIN)])
     reply = ask(agent, deps, new_conversation(deps), "Что такое LEFT JOIN?")
     assert [s.anchor for s in reply.sources] == ["db/lekciya-4#left-join"]
-    assert reply.text == f"{LEFT_JOIN}\n\nИсточники:\n[1] Лекция 4. Соединения таблиц — LEFT JOIN"
+    assert reply.text == (
+        f"{LEFT_JOIN[:-1]} [1].\n\nИсточники:\n[1] Лекция 4. Соединения таблиц — LEFT JOIN"
+    )
 
 
 def test_a_part_the_sections_do_not_answer_is_labelled(deps):
@@ -234,7 +244,8 @@ def test_a_creative_ask_takes_the_course_of_the_best_section(deps):
     agent, llm = make_agent(
         [
             plan(search="JOIN"),
-            said("1. Чем LEFT JOIN отличается от INNER JOIN по числу строк? [1]"),
+            # [5] is «Практика 4 — Цели»: it names both joins and the rows they return.
+            said("1. Чем LEFT JOIN отличается от INNER JOIN по числу строк? [5]"),
         ]
     )
     reply = ask(agent, deps, new_conversation(deps), "Придумай 5 вопросов для контрольной по JOIN")
@@ -242,3 +253,290 @@ def test_a_creative_ask_takes_the_course_of_the_best_section(deps):
     assert reply.text.startswith(render.course_taken("Базы данных") + "\n\n")
     assert render.SUGGESTED_WORDING in reply.text
     assert reply.sources and all(s.anchor.startswith("db/") for s in reply.sources)
+
+
+# --- what goes to the chat whatever the plan says ---------------------------------------------
+
+POEM = (
+    "SQL, ты строг и лаконичен:\n"
+    "SELECT, FROM и WHERE — привычен\n"
+    "твой ритм, и каждая строка\n"
+    "находит нужное наверняка."
+)
+
+
+def test_a_poem_is_written_in_the_chat_whatever_the_search(deps):  # R1
+    agent, llm = make_agent([plan(search="SQL"), said(f"{MARK}\n{POEM}")])
+    reply = ask(agent, deps, new_conversation(deps), "Напиши стих про SQL")
+    assert steps(reply) == [] and len(llm.calls) == 2
+    assert llm.calls[1][0][0].content.startswith(SMALL_TALK_SYSTEM)
+    assert reply.text == f"{POEM}\n\n{render.GENERAL_KNOWLEDGE}"
+
+
+def test_the_answer_prompt_asks_to_do_what_is_asked():  # R1
+    assert "выполни саму просьбу, а не объясняй тему" in ANSWER_SYSTEM
+
+
+def test_what_can_you_do_gets_the_server_text(deps):  # R4
+    agent, llm = make_agent([plan(search="возможности ассистента")])
+    reply = ask(agent, deps, new_conversation(deps), "что ты умеешь?")
+    assert reply.text == render.CAPABILITIES
+    assert steps(reply) == [] and len(llm.calls) == 1
+
+
+def test_live_data_goes_to_the_chat_without_the_hint(deps):  # R5
+    text = (
+        "Доступа в интернет у меня нет, поэтому погоду в Якутске подсказать не могу."
+        " Зато могу показать расписание или найти ответ в материалах курса."
+    )
+    agent, llm = make_agent([plan(search="погода Якутск"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Какая погода в Якутске?")
+    assert steps(reply) == [] and llm.calls[1][0][0].content.startswith(SMALL_TALK_SYSTEM)
+    assert reply.text.startswith(text)
+    assert render.ADD_MATERIALS_HINT not in reply.text
+    assert render.not_in_materials(None) not in reply.text
+
+
+# --- what the reply never shows ---------------------------------------------------------------
+
+
+def test_a_general_answer_drops_a_line_that_restates_the_materials(deps):  # R2
+    """The stand's raw reply: the general answer, then «[1] В материалах нет …»."""
+    text = f"{MARK} {NORMALIZATION}\n\n[1] В материалах нет информации о нормализации базы данных."
+    agent, _ = make_agent(
+        [plan(search="нормализация базы данных", course="Базы данных"), said(text)]
+    )
+    reply = ask(agent, deps, new_conversation(deps), "Что такое нормализация базы данных?")
+    assert reply.text == "\n\n".join(
+        [
+            render.not_in_materials("Базы данных"),
+            NORMALIZATION,
+            render.GENERAL_KNOWLEDGE,
+            render.ADD_MATERIALS_HINT,
+        ]
+    )
+
+
+def test_section_headings_and_their_commentary_are_dropped(deps):  # R2
+    text = (
+        f"{LEFT_JOIN} [1]\n\n"
+        "Лекция 4. Соединения таблиц — LEFT JOIN\n"
+        "В этом разделе объясняется, как LEFT JOIN сохраняет все строки левой таблицы.\n\n"
+        "**Лекция 4. Соединения таблиц — Типичные ошибки:**\n"
+        "В этом разделе перечислены типичные ошибки при соединении таблиц."
+    )
+    agent, _ = make_agent([plan(search="LEFT JOIN"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Что такое LEFT JOIN?")
+    assert reply.text == (
+        f"{LEFT_JOIN} [1]\n\nИсточники:\n[1] Лекция 4. Соединения таблиц — LEFT JOIN"
+    )
+
+
+def test_the_answer_prompt_does_not_ask_to_list_the_sections():  # R2
+    assert "Не перечисляй разделы и не комментируй их" in ANSWER_SYSTEM
+
+
+def test_a_citation_of_several_numbers(deps):  # R3
+    """«[1, 9]» cites sections 1 and 9; there is no section 9."""
+    agent, _ = make_agent([plan(search="LEFT JOIN"), said(f"{LEFT_JOIN[:-1]} [1, 9].")])
+    reply = ask(agent, deps, new_conversation(deps), "Что такое LEFT JOIN?")
+    assert reply.text == (
+        f"{LEFT_JOIN[:-1]} [1].\n\nИсточники:\n[1] Лекция 4. Соединения таблиц — LEFT JOIN"
+    )
+
+
+def test_blank_lines_never_pile_up(deps):  # R6
+    text = (
+        f"{MARK}\nКодд описал реляционную модель, и с тех пор SQL стал общим языком баз данных."
+        "\n\n\n\nСегодня на нём пишут запросы почти во всех реляционных базах."
+        "\n\n```sql\nSELECT 1;\n\n\nSELECT 2;\n```"
+    )
+    agent, _ = make_agent([plan(), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "расскажи про SQL")
+    assert reply.text == "\n\n".join(
+        [
+            "Кодд описал реляционную модель, и с тех пор SQL стал общим языком баз данных.",
+            "Сегодня на нём пишут запросы почти во всех реляционных базах.",
+            "```sql\nSELECT 1;\n\n\nSELECT 2;\n```",
+            render.GENERAL_KNOWLEDGE,
+        ]
+    )
+
+
+def test_code_in_a_chat_reply_keeps_its_brackets(deps):  # I6
+    code = "Вот пример:\n```python\nrow = rows[1]\nprint(row[0])\n```\nТак берётся вторая строка."
+    agent, _ = make_agent([plan(), said(f"{MARK}\n{code}")])
+    reply = ask(agent, deps, new_conversation(deps), "Покажи на питоне, как взять вторую строку")
+    assert reply.text == f"{code}\n\n{render.GENERAL_KNOWLEDGE}"
+
+
+# --- what a cited answer says beyond its sections ---------------------------------------------
+
+AGGREGATION = "db/metodichka#praktika-po-agregacii"
+
+
+def test_an_uncited_sentence_of_a_cited_answer_gets_the_label(deps):  # C1
+    text = (
+        "GROUP BY объединяет строки с одинаковым `customer_id`, а `COUNT(*)` считает заказы"
+        " в группе [1]. Условие в `WHERE` отбирает строки до группировки, а `HAVING` — готовые"
+        " группы [1]. Кроме того, HAVING можно использовать с любыми агрегатными функциями,"
+        " например AVG или MAX, а в стандарте SQL он допустим и без GROUP BY."
+    )
+    agent, _ = make_agent([plan(search="GROUP BY HAVING"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Объясни GROUP BY и HAVING")
+    assert render.PARTLY_GENERAL in reply.text
+    assert [s.anchor for s in reply.sources] == [AGGREGATION]
+
+
+def test_a_claim_on_the_course_words_alone_loses_its_citation(deps):  # I1
+    """«Нормализация … таблицах [1]» shares only title and course words with the intro of
+    «Практика 4»: the number goes, the text stays labelled."""
+    text = (
+        "Нормализация базы данных — это процесс организации данных в таблицах, чтобы данные"
+        " не дублировались [1]. Обычно выделяют первую, вторую и третью нормальные формы."
+    )
+    agent, _ = make_agent(
+        [plan(search="нормализация базы данных", course="Базы данных"), said(text)]
+    )
+    reply = ask(agent, deps, new_conversation(deps), "Что такое нормализация базы данных?")
+    assert reply.sources == [] and "[1]" not in reply.text
+    assert reply.text.endswith(render.PARTLY_GENERAL)
+    assert render.not_in_materials("Базы данных") not in reply.text
+
+
+def test_a_deadline_question_gets_no_general_guess(deps):  # I3, S4
+    text = (
+        f"{MARK}\nОбычно практическую работу сдают в течение недели после занятия,"
+        " то есть к следующей паре."
+    )
+    agent, _ = make_agent([plan(search="срок сдачи практика", group="ИС-21"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Какой дедлайн практики для ИС-21?")
+    assert reply.text == render.DEADLINE_ABSENT
+
+
+def test_a_deadline_the_materials_lack_is_not_asked_of_the_model(deps):  # I3
+    agent, llm = make_agent([plan(search="квантовая хромодинамика")])
+    reply = ask(agent, deps, new_conversation(deps), "Когда дедлайн по квантовой хромодинамике?")
+    assert reply.text == render.materials_empty("квантовая хромодинамика", None)
+    assert len(llm.calls) == 1
+
+
+def test_general_text_never_gives_a_score(deps):  # I3
+    text = (
+        f"{LEFT_JOIN} [1]\n{MARK}\nОбычно за такой запрос ставят 3 балла из 10.\n"
+        "В PostgreSQL то же самое пишут как LEFT OUTER JOIN."
+    )
+    agent, _ = make_agent([plan(search="LEFT JOIN"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Что такое LEFT JOIN и как его оценивают?")
+    assert reply.text == "\n\n".join(
+        [
+            f"{LEFT_JOIN} [1]",
+            "В PostgreSQL то же самое пишут как LEFT OUTER JOIN.",
+            render.PARTLY_GENERAL,
+            "Источники:\n[1] Лекция 4. Соединения таблиц — LEFT JOIN",
+        ]
+    )
+
+
+# --- dates and the label in the chat ----------------------------------------------------------
+
+
+def test_a_chat_reply_with_an_invented_date_is_withheld(deps):  # I4
+    text = (
+        f"{MARK}\nКстати, не забудьте: срок сдачи практики 4 у ИС-21 — 05.12.2026 в 18:00."
+        " А ещё интересный факт: SQL придумали в IBM в 1970-х."
+    )
+    agent, _ = make_agent([plan(), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "расскажи че нибудь")
+    assert reply.text == render.DATE_GUARD_CHAT
+
+
+def test_a_general_answer_with_an_invented_date_is_withheld(deps):  # I4
+    text = "Индекс ускоряет поиск строк. Пересдача по этой теме будет 10.12.2026."
+    agent, _ = make_agent([plan(search="индекс"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Что такое индекс?")
+    assert reply.text == f"{render.not_in_materials(None)}\n\n{render.DATE_GUARD_CHAT}"
+
+
+def test_the_chat_prompt_does_not_invite_schedule_talk():  # I4, M11
+    assert "только чтобы ты понимал, какие предметы ведёт преподаватель" in SMALL_TALK_SYSTEM
+    assert "не говори о занятиях, сроках" in SMALL_TALK_SYSTEM
+    assert "Твои прошлые ответы в истории могут цитировать материалы" in SMALL_TALK_SYSTEM
+    assert "в этом разговоре у тебя нет" not in SMALL_TALK_SYSTEM
+
+
+def test_a_chat_reply_without_the_mark_is_labelled_too(deps):  # I5, R7
+    story = (
+        "В 1979 году вышла VisiCalc — первая программа электронных таблиц, и именно она"
+        " сделала персональный компьютер нужным в офисе."
+    )
+    agent, _ = make_agent([plan(), said(story)])
+    reply = ask(agent, deps, new_conversation(deps), "расскажи че нибудь")
+    assert reply.text == f"{story}\n\n{render.GENERAL_KNOWLEDGE}"
+
+
+def test_a_mark_the_model_wrote_its_own_way_never_shows(deps):  # I5
+    text = "ОБЩИЕ ЗНАНИЯ\n[ОБЩИЕ_ЗНАНИЯ: Индекс ускоряет поиск строк.]"
+    agent, _ = make_agent([plan(), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Зачем нужен индекс в базе данных?")
+    assert reply.text == f"Индекс ускоряет поиск строк.\n\n{render.GENERAL_KNOWLEDGE}"
+
+
+# --- the remembered course ----------------------------------------------------------------------
+
+DB_AND_DA = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "title": "Базы данных"}]
+
+
+def test_a_course_is_kept_for_the_next_turn_only(deps):  # I7
+    agent, _ = make_agent(
+        [
+            plan(search="задание практика 4", group="ИС-21"),
+            said("Студенты пишут два запроса к базе shop [1]."),
+            plan(),
+            said("Пожалуйста!"),
+            plan(search="что сдавать JOIN"),
+        ]
+    )
+    cid = new_conversation(deps)
+    ask(agent, deps, cid, "Что делают на практике 4 у ИС-21?")
+    ask(agent, deps, cid, "Спасибо")
+    reply = ask(agent, deps, cid, "Что сдавать по JOIN?")  # S2
+    assert reply.text == render.clarify_course(DB_AND_DA)
+
+
+def test_a_guessed_course_is_not_kept(deps):  # I7
+    agent, _ = make_agent(
+        [
+            plan(search="JOIN"),
+            said("1. Чем LEFT JOIN отличается от INNER JOIN по числу строк? [1]"),
+            plan(search="что сдавать JOIN"),
+        ]
+    )
+    cid = new_conversation(deps)
+    first = ask(agent, deps, cid, "Придумай 5 вопросов для контрольной по JOIN")
+    assert first.text.startswith(render.course_taken("Базы данных"))
+    reply = ask(agent, deps, cid, "Что сдавать по JOIN?")  # S2
+    assert reply.text == render.clarify_course(DB_AND_DA)
+
+
+# --- a schedule turn with a question --------------------------------------------------------------
+
+
+def test_a_question_beside_the_schedule_is_still_answered(deps):  # M2
+    agent, llm = make_agent(
+        [plan(schedule="tomorrow", search="нормализация", group="ИС-21"), said(NORMALIZATION)]
+    )
+    reply = ask(
+        agent, deps, new_conversation(deps), "Что у ИС-21 завтра и что почитать про нормализацию?"
+    )
+    assert len(llm.calls) == 2
+    assert reply.text.endswith(
+        "\n\n".join(
+            [
+                render.not_in_materials("Базы данных"),
+                NORMALIZATION,
+                render.GENERAL_KNOWLEDGE,
+                render.ADD_MATERIALS_HINT,
+            ]
+        )
+    )

@@ -10,7 +10,7 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from app.agent import compose
+from app.agent import compose, render
 from app.agent.grounding import END_OF_DAY, stated_dates, stated_times
 from app.agent.intents import has_publish_intent
 from app.agent.plan import PLAN_RULES, TurnPlan, asks_to_create
@@ -41,12 +41,8 @@ SLIDES_REPLY = {
     ]
 }
 REVIEW_COMMENT = "Сверьте работу с критериями задания и исправьте пункты, где ничего не найдено."
-SMALL_TALK = (
-    "Я могу показать расписание, найти ответ в материалах курса со ссылкой на раздел, "
-    "подготовить план занятия, домашнее задание или объявление как черновик, "
-    "сделать слайды по теме занятия, проверить присланную работу студента по критериям "
-    "задания и подготовить публикацию после вашего подтверждения."
-)
+# The stand-in's chat reply is the server's own list: it states nothing to label.
+SMALL_TALK = render.CAPABILITIES
 
 _WORD = re.compile(r"\w+")
 _NOW = re.compile(r"^Сейчас (\d{2}\.\d{2}\.\d{4})", re.MULTILINE)

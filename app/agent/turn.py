@@ -174,7 +174,7 @@ class TurnRunner:
         if llm.offline:
             # The last part of the turn: the orchestrator only adds notices and a preview after it.
             turn.parts.append(render.OFFLINE_NOTE)
-        reply.text = "\n\n".join(turn.parts)
+        reply.text = compose.without_blank_runs("\n\n".join(turn.parts))
         return turn.preview_id
 
 
@@ -215,6 +215,9 @@ class Turn:
         self.plan = TurnPlan()
         self.question = ""
         self.course: dict[str, str] | None = None
+        # A course the turn took without the teacher settling it: kept from the previous turn
+        # or the best hit's (`_course_of_ambiguous`). The next turn does not keep it.
+        self.course_guessed = False
         self.group: str | None = None
         self.draft_sources: list[SourceRef] = []
         self.saved_kinds: set[str] = set()
@@ -249,6 +252,7 @@ class Turn:
         if not resumed:
             # After the deadline rule: an echoed deadline it drops does not clear `make`.
             plan = self._only_what_was_asked(plan, text)
+            plan = turn_answer.for_chat(plan, text)
         chosen = self._selected_course(plan, course_id, resumed=resumed)
         if chosen is not None:
             plan = plan.model_copy(update={"course": chosen["title"]})
@@ -596,17 +600,21 @@ class Turn:
         kept = self.deps.conversations.get_state(self.cid).get("last_course_id")
         if keep_course and kept in offered and (course := self.course_by_id(kept)) is not None:
             self.parts.append(render.course_kept(course["title"]))
+            self.course_guessed = True
             return course
         best = data.get("best_course")
         if any_course and (course := self.course_by_id(best if best in offered else offered[0])):
             self.parts.append(render.course_taken(course["title"]))
+            self.course_guessed = True
             return course
         return None
 
     def remember_course(self) -> None:
-        """Keep the course the turn settled for the next turns of the conversation."""
-        if self.course is not None:
-            self.deps.conversations.update_state(self.cid, last_course_id=self.course["id"])
+        """Keep for the next turn only the course this turn settled: named, chosen in the client,
+        given as the answer to «какой курс?», implied by a group, or the only one a search found.
+        A turn that settles none (or only guesses one) forgets it."""
+        settled = None if self.course is None or self.course_guessed else self.course["id"]
+        self.deps.conversations.update_state(self.cid, last_course_id=settled)
 
     def ask_course(self, courses: Sequence[dict[str, str]]) -> None:
         pending = {
