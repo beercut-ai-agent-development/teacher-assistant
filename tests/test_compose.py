@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import date
 
 import pytest
@@ -876,11 +877,55 @@ def test_a_made_up_image_leaves_the_joke():
             id="a-link-stays",
         ),
         pytest.param("Это важно![1][2]", "Это важно![1][2]", id="citations-after-a-bang-stay"),
+        pytest.param("- ![i](u.png)\n- b", "- b", id="a-list-item-of-an-image-goes"),
+        pytest.param("1. ![i](u.png)\n2. Текст", "2. Текст", id="a-numbered-item-goes"),
+        pytest.param(
+            "~~~\n![a](u)\n```\n![b](u)\n~~~",
+            "~~~\n![a](u)\n```\n![b](u)\n~~~",
+            id="backticks-do-not-close-tildes",
+        ),
+        pytest.param(
+            "````markdown\n```\n![a](u)\n```\n````",
+            "````markdown\n```\n![a](u)\n```\n````",
+            id="a-shorter-fence-does-not-close-a-longer-one",
+        ),
+        pytest.param(
+            "```\n![a](u)\n`````\n![b](u)\nТекст.",
+            "```\n![a](u)\n`````\nТекст.",
+            id="a-longer-fence-closes",
+        ),
     ],
 )
 def test_free_prose_loses_its_images(text, shown):
     history = [ChatMessage(role="user", content="?")]
     assert general_answer(scripted(text), history=history) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" + " " * 20000 + "x",
+        "<img " * 5000,
+        "![" * 10000,
+        "![a](" * 5000,
+        "![a](u) x " * 3000,
+        "`c` ![a](u) " * 3000,
+    ],
+    ids=["spaces", "open-tags", "open-alts", "open-addresses", "many-images", "many-code-spans"],
+)
+def test_images_are_found_in_linear_time(text):
+    started = time.perf_counter()
+    general_answer(scripted(text), history=[ChatMessage(role="user", content="?")])
+    assert time.perf_counter() - started < 0.2
+
+
+def test_a_fence_closes_only_on_its_own_mark():
+    """CommonMark: a block closes on a line of its opening mark, at least as long, with nothing
+    after it; `«```python»` inside a block is code."""
+    text = "```\ncode [1]\n```python\nmore [2]\n```\nТекст [3]."
+    assert compose.without_citations(text) == "```\ncode [1]\n```python\nmore [2]\n```\nТекст."
+    cut = Recorder("Текст.\n\n~~~\n```\n\nx = 1\n\nобры", truncated=True)
+    assert general_answer(cut, history=[ChatMessage(role="user", content="?")]) == "Текст."
 
 
 def test_a_cut_reply_loses_its_images_too():

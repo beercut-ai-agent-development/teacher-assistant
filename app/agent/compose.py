@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Callable, Collection, Sequence
 from datetime import date
+from functools import partial
 from typing import Any
 
 from pydantic import ValidationError
@@ -278,7 +279,10 @@ _SENTENCE_STOP = re.compile(r"[.!?…]+(?=\s|$)")
 _CITATION_RUN_ONLY = re.compile(rf"(?:{_CITATION.pattern})+")
 _RUN_AFTER = re.compile(rf"[ \t]*{_CITATION_RUN_ONLY.pattern}")
 _TRAILING_STOP = re.compile(r"[.!?…]*\s*$")
-_FENCE = "```"
+_FENCE = ("```", "~~~")
+# A fence line, as CommonMark reads it: three or more backticks or tildes; a block closes on a
+# line of its opening mark, at least as long, with nothing after it.
+_FENCE_LINE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 # A list mark the model put before a point: «- », «• », «1. », «1) ».
 _LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
@@ -302,10 +306,12 @@ _WORD = re.compile(r"\w+")
 # A run of images the model made up, with the spaces around it: «![alt](url)», «![alt](url
 # "title")», «![alt][id]» and HTML «<img …>». The clients show replies as plain text, so the
 # teacher would see the markup and an invented address. «Важно![1][2]» is citations, not an image.
-_IMAGE_ALT = r"\[[^\]\n]*\]"
+# Linear time: the spaces before a run start after a non-space, and no part reads past the next
+# bracket or «<».
+_IMAGE_BRACKETS = r"\[[^\[\]\n]*\]"
 _IMAGE = re.compile(
-    rf"(?P<lead>[ \t]*)(?:(?:!{_IMAGE_ALT}\((?:[^()\n]|\([^()\n]*\))*\)"
-    rf"|!(?!{_ANY_CITATION.pattern}){_IMAGE_ALT}\[[^\]\n]*\]|<img\b[^>\n]*>)[ \t]*)+",
+    rf"(?<![ \t])(?P<lead>[ \t]*)(?:(?:!{_IMAGE_BRACKETS}\((?:[^()\n]|\([^()\n]*\))*\)"
+    rf"|!(?!{_ANY_CITATION.pattern}){_IMAGE_BRACKETS}{_IMAGE_BRACKETS}|<img\b[^<>\n]*>)[ \t]*)+",
     re.IGNORECASE,
 )
 
@@ -358,30 +364,37 @@ def _prose(llm: LLMClient, messages: list[ChatMessage], temperature: float = 0.0
     return content
 
 
-def _image_gap(match: re.Match[str]) -> str:
-    """What a run of images leaves in its line: itself in inline code; the line's indent at its
-    start; nothing at its end or before a mark that follows a word; one space between words."""
-    line = match.string
-    if _in_code(match.start(), _code_spans(line)):
-        return match[0]
-    if not line[: match.start()].strip():
+def _image_gap(match: re.Match[str], *, first: bool, last: bool) -> str:
+    """What a run of images leaves in a plain part of its line (`first`, `last`: the line's
+    first, last part): the line's indent at its start; nothing at its end or before a mark that
+    follows a word; one space between words or before inline code."""
+    if first and match.start() == 0:
         return match["lead"]
-    after = line[match.end() :]
-    return "" if not after.strip() or after[0] in _ATTACHED else " "
+    after = match.string[match.end() : match.end() + 1]
+    return "" if after in _ATTACHED or (last and not after) else " "
+
+
+def _line_without_images(line: str) -> str:
+    """The line without its images; inline code keeps them."""
+    parts = _line_parts(line)
+    for j in range(0, len(parts), 2):
+        gap = partial(_image_gap, first=j == 0, last=j == len(parts) - 1)
+        parts[j] = _IMAGE.sub(gap, parts[j])
+    return "`".join(parts)
 
 
 def _without_images(text: str) -> str:
-    """The text without images outside code: a line they leave empty goes, and so does a run of
-    blank lines; a text with no image is returned as it is."""
+    """The text without images outside code: a line they leave empty or with a bare list mark
+    goes, and so does a run of blank lines; a text with no image is returned as it is."""
     pieces = _LINE_BREAK.split(text)
     dropped, changed = set(), False
     for index, prose in _plain_lines(text):
         line = pieces[index]
-        kept = _IMAGE.sub(_image_gap, line) if prose else line
+        kept = _line_without_images(line) if prose else line
         if kept == line:
             continue
         changed = True
-        if kept.strip():
+        if _LIST_MARK.sub("", kept.strip()):
             pieces[index] = kept
         else:
             dropped.add(index)
@@ -390,12 +403,12 @@ def _without_images(text: str) -> str:
 
 def _whole_paragraphs(text: str) -> str:
     """The text up to its last paragraph that is not cut, outside an open code block."""
-    whole, done, fenced = [], "", False
+    whole, done, opener = [], "", ""
     for paragraph in text.split("\n\n")[:-1]:  # the last one was cut
         whole.append(paragraph)
-        fences = sum(line.lstrip().startswith(_FENCE) for line in paragraph.splitlines())
-        fenced = fenced != (fences % 2 == 1)
-        if not fenced:
+        for line in paragraph.splitlines():
+            opener = _fence_after(line, opener)
+        if not opener:
             done = "\n\n".join(whole)
     return done.strip()
 
@@ -550,7 +563,6 @@ def _json_with_repair[Parsed](
 # The keys of the deck: a list item that is one of them is the model's broken JSON (D3).
 _DECK_KEYS = frozenset({"title", "goals", "slides", "points", "example", "practice"})
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
-_FENCE = ("```", "~~~")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
 _JSON_STRING = r'"(?:[^"\\]|\\.)*"'
 _STRING = re.compile(_JSON_STRING, re.DOTALL)
@@ -1108,15 +1120,28 @@ def _sentences(line: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _fence_after(line: str, opener: str) -> str:
+    """The fence a code block opened with after `line`, given the one before it ("" outside a
+    block): a fence line opens a block outside one, and only its own closing line ends it."""
+    fence = _FENCE_LINE.match(line)
+    if fence is None:
+        return opener
+    mark, rest = fence.groups()
+    if not opener:
+        return mark
+    closes = mark[0] == opener[0] and len(mark) >= len(opener) and not rest.strip()
+    return "" if closes else opener
+
+
 def _plain_lines(text: str) -> list[tuple[int, bool]]:
     """Each line's index in `_LINE_BREAK.split(text)` and whether it is prose: a fenced code
     block and its fences are not."""
     pieces = _LINE_BREAK.split(text)
-    lines, fenced = [], False
+    lines, opener = [], ""
     for index in range(0, len(pieces), 2):
-        fence = pieces[index].lstrip().startswith(_FENCE)
-        lines.append((index, not fenced and not fence))
-        fenced = fenced != fence
+        after = _fence_after(pieces[index], opener)
+        lines.append((index, not opener and not after))
+        opener = after
     return lines
 
 
