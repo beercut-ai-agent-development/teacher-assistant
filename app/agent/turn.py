@@ -163,6 +163,7 @@ class TurnRunner:
         )
         try:
             turn.execute(text, course_id=course_id)
+            turn.echo_deadline()
         except _TimeLimit:
             reply.status = "time_limit"
             reply.sources = []
@@ -217,6 +218,7 @@ class Turn:
         self.group: str | None = None
         self.draft_sources: list[SourceRef] = []
         self.saved_kinds: set[str] = set()
+        self.deadline_in_words: NamedDeadline | None = None  # «до пятницы», resolved
 
     # --- 4.1 the plan -------------------------------------------------------------------------
 
@@ -446,7 +448,9 @@ class Turn:
             stated = parse_local_datetime(plan.deadline)
         except ValueError:
             return plan  # the tool reports a deadline it cannot read
-        named = named_deadline(self.question, self.today)
+        # Words in an announcement («занятия отменены до пятницы») are never its deadline.
+        announcement = "announcement" in plan.make and "assignment" not in plan.make
+        named = None if announcement else named_deadline(self.question, self.today)
         if named is not None:
             return self._named_deadline(plan, stated, named)
         if stated.astimezone(TZ).date() in stated_dates(self.question, self.today):
@@ -480,11 +484,23 @@ class Turn:
         local = stated.astimezone(TZ)
         if local.date() != named.at.date() or (named.time_stated and local != named.at):
             plan = plan.model_copy(update={"deadline": f"{named.at:%d.%m.%Y %H:%M}"})
-        if named.relative:
-            self.parts.append(
-                render.deadline_named(named.at, named.phrase, same_weekday=named.same_weekday)
-            )
+        self.deadline_in_words = named
         return plan
+
+    def echo_deadline(self) -> None:
+        """How the server read a deadline named relative to today, told after the tools from
+        the deadline a draft of this turn was saved with."""
+        named = self.deadline_in_words
+        if named is None or not named.relative:
+            return
+        for item in self.reply.drafts:
+            draft = self.deps.drafts.get(draft_id=item.id, teacher_id=self.teacher_id)
+            saved = draft.current.deadline
+            if saved is not None and saved.astimezone(TZ).date() == named.at.date():
+                self.parts.append(
+                    render.deadline_named(saved, named.phrase, same_weekday=named.same_weekday)
+                )
+                return
 
     @staticmethod
     def _has_action(plan: TurnPlan) -> bool:

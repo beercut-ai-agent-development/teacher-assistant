@@ -145,11 +145,23 @@ _WEEKDAY_FORMS = (
     ("суббота", "субботы", "субботе", "субботу"),
     ("воскресенье", "воскресенья", "воскресенью", "воскресенье"),
 )
+_ABBREVIATIONS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 _NOMINATIVE, _GENITIVE, _DATIVE, _ACCUSATIVE = range(4)
-_WEEKDAY_CASES: dict[str, tuple[int, set[int]]] = {}
-for _weekday, _forms in enumerate(_WEEKDAY_FORMS):
-    for _case, _form in enumerate(_forms):
-        _WEEKDAY_CASES.setdefault(_form, (_weekday, set()))[1].add(_case)
+
+
+def _weekday_cases() -> dict[str, tuple[int, frozenset[int]]]:
+    """Every written form of a weekday: the weekday and the cases the form can stand in."""
+    cases: dict[str, tuple[int, set[int]]] = {}
+    for weekday, forms in enumerate(_WEEKDAY_FORMS):
+        for case, form in enumerate(forms):
+            cases.setdefault(form, (weekday, set()))[1].add(case)
+    for weekday, short in enumerate(_ABBREVIATIONS):
+        cases[short] = (weekday, {_NOMINATIVE, _GENITIVE, _DATIVE, _ACCUSATIVE})  # «до пт»
+    cases["пятници"] = (4, {_GENITIVE})  # a common misspelling of «пятницы»
+    return {form: (weekday, frozenset(found)) for form, (weekday, found) in cases.items()}
+
+
+_WEEKDAY_CASES = _weekday_cases()
 _DAY_WORDS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
 # The cases a preposition takes; "" is no preposition, right after a deadline word.
 _PREPOSITION_CASES = {
@@ -161,10 +173,10 @@ _PREPOSITION_CASES = {
     "на": {_ACCUSATIVE},
     "": {_NOMINATIVE, _ACCUSATIVE},
 }
-# «до», «к» and «по» name a deadline by themselves. «На» does only after a deadline word earlier
-# in the sentence («перенеси срок на среду», not «план занятия на среду»); no preposition only
-# right after one («срок: пятница», «сдать завтра»).
-_WEAK_PREPOSITIONS = frozenset({"на", ""})
+# Prepositions that name a deadline in a sentence about one; «на» needs a deadline word before
+# it in the sentence («перенеси срок на среду», not «план занятия на среду»), and no preposition
+# needs one right before it («срок: пятница», «сдать завтра»).
+_STRONG_PREPOSITIONS = frozenset({"до", "не позднее", "к", "ко", "по"})
 _COUNTS = {
     "один": 1,
     "одну": 1,
@@ -185,6 +197,14 @@ _DAY_NAME = re.compile(
     rf"(?<!\w)(?:{_PREPOSITION}\s+)?(?P<day>{'|'.join([*_WEEKDAY_CASES, *_DAY_WORDS])})(?!\w)",
     re.IGNORECASE,
 )
+# «До пятницы следующей недели»: that weekday of the next calendar week.
+_NEXT_WEEK = re.compile(r"[ \t]+следующей[ \t]+недели(?!\w)", re.IGNORECASE)
+# «Среда» followed by a word is a program's environment («к среде выполнения»), unless the word
+# is one a weekday takes.
+_WORD_AFTER = re.compile(r"[ \t]+(?P<word>[A-Za-z]\w*|[а-яё]{4,})")
+_WEEKDAY_FOLLOWERS = frozenset(
+    {"следующей", "этой", "текущей", "включительно", "вечером", "утром", "днем", "днём", "после"}
+)
 _WEEK_END = re.compile(
     r"(?<!\w)(?:(?:до|не\s+позднее)\s+конца|к\s+концу)\s+(?:этой\s+)?недели(?!\w)", re.IGNORECASE
 )
@@ -196,7 +216,12 @@ _IN_DAYS = re.compile(
 _PREPOSITION_BEFORE = re.compile(rf"(?<!\w){_PREPOSITION}\s+$", re.IGNORECASE)
 _DEADLINE_WORD = re.compile(r"(?<!\w)(?:срок|дедлайн|сда[вдейлмнстчшю])\w*", re.IGNORECASE)
 _DEADLINE_WORD_BEFORE = re.compile(rf"{_DEADLINE_WORD.pattern}\s*[:—–-]?\s*$", re.IGNORECASE)
+_ASSIGNMENT_WORD = re.compile(r"(?<!\w)(?:задани\w*|домашн\w*|дз)(?!\w)", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"[.!?;…](?=\s)|\n")
+# Between a weekday and the date next to it: «до пятницы, 11 декабря», «до 11.12 (пятница)».
+_NEXT_TO = re.compile(r"[\s,(—–-]*")
+_YEAR = re.compile(r"\d{4}")
+PAST_DAYS = 30  # a date without a year up to this many days back is this year's, in the past
 # The time right after the date of a deadline: «18:00», «в 18:00», «, 18:00», «в 18.00»,
 # «до 18 часов». A dotted «10.12» without «в», «к» or «до» is a date, not a time.
 _TIME_AFTER = re.compile(
@@ -228,6 +253,10 @@ class _Found:
     preposition: str  # normalised; "" when there is none
     relative: bool
     same_weekday: bool = False
+    weekday: int | None = None  # for a weekday's name
+
+
+_Item = tuple[_Found, tuple[time, int] | None]  # an expression and the time stated after it
 
 
 def _preposition(value: str | None) -> str:
@@ -239,19 +268,35 @@ def _days_ahead(weekday: int, today: date) -> int:
     return (weekday - today.weekday()) % 7 or 7
 
 
+def _environment(text: str, word: str, end: int) -> bool:
+    """«Среда выполнения», «среде разработки»: a program's environment, not a Wednesday."""
+    after = _WORD_AFTER.match(text, end)
+    return (
+        word.startswith("сред")
+        and after is not None
+        and (after["word"].lower() not in _WEEKDAY_FOLLOWERS)
+    )
+
+
 def _relative_days(text: str, today: date) -> list[_Found]:
     found = []
     for match in _DAY_NAME.finditer(text):
-        word, preposition = match["day"].lower(), _preposition(match["prep"])
+        word, preposition, end = match["day"].lower(), _preposition(match["prep"]), match.end()
         if word in _DAY_WORDS:
-            day, same = today + timedelta(days=_DAY_WORDS[word]), False
+            day = today + timedelta(days=_DAY_WORDS[word])
+            found.append(_Found(day, match.start(), end, preposition, True))
+            continue
+        weekday, cases = _WEEKDAY_CASES[word]
+        if not cases & _PREPOSITION_CASES[preposition] or _environment(text, word, end):
+            continue
+        next_week = _NEXT_WEEK.match(text, end)
+        if next_week is not None:
+            monday = today + timedelta(days=7 - today.weekday())
+            day, same, end = monday + timedelta(days=weekday), False, next_week.end()
         else:
-            weekday, cases = _WEEKDAY_CASES[word]
-            if not cases & _PREPOSITION_CASES[preposition]:
-                continue
             ahead = _days_ahead(weekday, today)
             day, same = today + timedelta(days=ahead), ahead == 7
-        found.append(_Found(day, match.start(), match.end(), preposition, True, same))
+        found.append(_Found(day, match.start(), end, preposition, True, same, weekday))
     for match in _WEEK_END.finditer(text):
         sunday = today + timedelta(days=(6 - today.weekday()) % 7)
         found.append(_Found(sunday, match.start(), match.end(), "до", True))
@@ -263,9 +308,22 @@ def _relative_days(text: str, today: date) -> list[_Found]:
     return found
 
 
+def _recent(day: date, written: str, today: date) -> date:
+    """A date written without a year up to PAST_DAYS back is that past date: «до 01.12» on
+    02.12 is yesterday, not next year's 1 December."""
+    if day <= today or _YEAR.search(written):
+        return day
+    try:
+        earlier = day.replace(year=day.year - 1)
+    except ValueError:  # 29 February
+        return day
+    return earlier if today - earlier <= timedelta(days=PAST_DAYS) else day
+
+
 def _absolute_days(text: str, today: date) -> list[_Found]:
     found = []
-    for day, start, end in _date_matches(text, today):
+    for stated, start, end in _date_matches(text, today):
+        day = _recent(stated, text[start:end], today)
         before = _PREPOSITION_BEFORE.search(text, 0, start)
         if before is None:
             found.append(_Found(day, start, end, "", False))
@@ -290,23 +348,11 @@ def _time_after(text: str, end: int) -> tuple[time, int] | None:
     return (time(hour, minute), match.end()) if _valid(hour, minute) else None
 
 
-def _names_deadline(text: str, found: _Found) -> bool:
-    """Whether a weak expression is a deadline: a deadline word right before it, or earlier in
-    its sentence for «на»."""
-    if found.preposition == "":
-        return _DEADLINE_WORD_BEFORE.search(text, 0, found.start) is not None
-    breaks = [match.end() for match in _SENTENCE_BREAK.finditer(text, 0, found.start)]
-    return _DEADLINE_WORD.search(text, breaks[-1] if breaks else 0, found.start) is not None
+def _expressions(text: str, today: date) -> list[_Item] | None:
+    """The dates the text names, in order, with the time after each.
 
-
-def named_deadline(text: str, today: date) -> NamedDeadline | None:
-    """The deadline the text names, resolved on `today`; None if it names none or several.
-
-    Read: «до/к/по» or «не позднее» a weekday (the next one; on that weekday, the one a week
-    later), «сегодня», «завтра», «послезавтра» or a date; «до конца недели» (Sunday); «через
-    N дней/недель». «На» or no preposition count only after a deadline word («срок», «дедлайн»,
-    «сдать»). A time right after the date is kept («до пятницы 18:00»), otherwise 23:59. Of
-    several, the ones with «до/к/по» win; two different deadlines left give None.
+    A weekday or a day next to a date is that date when they agree («до пятницы, 11 декабря»,
+    11.12 being a Friday); when they do not, the text names no clear deadline: None.
     """
     relative = [(found, _time_after(text, found.end)) for found in _relative_days(text, today)]
     # A date that is the time of a weekday («до пятницы к 12.10») is no date of its own.
@@ -316,22 +362,88 @@ def named_deadline(text: str, today: date) -> NamedDeadline | None:
         for found in _absolute_days(text, today)
         if not any(start <= found.start < end for start, end in taken)
     ]
-    candidates = []
+    items: list[_Item] = []
     for found, stated in sorted([*relative, *absolute], key=lambda item: item[0].start):
-        weak = found.preposition in _WEAK_PREPOSITIONS
-        if weak and not _names_deadline(text, found):
+        previous = items[-1][0] if items else None
+        if (
+            previous is None
+            or previous.relative == found.relative
+            or not _NEXT_TO.fullmatch(text, previous.end, found.start)
+        ):
+            items.append((found, stated))
             continue
+        named, dated = (previous, found) if previous.relative else (found, previous)
+        if named.weekday is not None:
+            agree = dated.day.weekday() == named.weekday
+        else:
+            agree = dated.day == named.day
+        if not agree:
+            return None
+        joined = _Found(dated.day, previous.start, found.end, previous.preposition, False)
+        items[-1] = (joined, _time_after(text, joined.end))
+    return items
+
+
+def _sentence(text: str, start: int, end: int) -> tuple[int, int]:
+    """Where the sentence with text[start:end] begins and ends, its final mark included."""
+    breaks = [match.end() for match in _SENTENCE_BREAK.finditer(text, 0, start)]
+    after = _SENTENCE_BREAK.search(text, end)
+    return (breaks[-1] if breaks else 0), (len(text) if after is None else after.end())
+
+
+def _rank(text: str, found: _Found, end: int) -> int | None:
+    """0 for a deadline right after a deadline word («срок до пятницы») or the whole message,
+    1 for one in a sentence about a deadline or an assignment («задание к среде»), None for
+    words that are no deadline: a question, an event («занятия отменены до пятницы»)."""
+    begin, finish = _sentence(text, found.start, end)
+    if "?" in text[begin:finish]:
+        return None
+    phrase = " ".join(text[found.start : end].split())
+    if _DEADLINE_WORD_BEFORE.search(text, begin, found.start) or phrase == " ".join(
+        text.split()
+    ).strip(" .!"):
+        return 0
+    if found.preposition == "на":
+        return 1 if _DEADLINE_WORD.search(text, begin, found.start) else None
+    if found.preposition in _STRONG_PREPOSITIONS and (
+        _DEADLINE_WORD.search(text, begin, finish) or _ASSIGNMENT_WORD.search(text, begin, finish)
+    ):
+        return 1
+    return None
+
+
+def named_deadline(text: str, today: date) -> NamedDeadline | None:
+    """The deadline the text names, resolved on `today`; None if it names none or several.
+
+    Read: «до/к/по» or «не позднее» a weekday (the next one; on that weekday, the one a week
+    later; «… следующей недели», the one of next week), «сегодня», «завтра», «послезавтра» or a
+    date; «до конца недели» (Sunday); «через N дней/недель». A time right after the date is
+    kept («до пятницы 18:00»), otherwise 23:59.
+
+    Only a deadline counts: words right after «срок», «дедлайн» or «сдать», «до/к/по» in a
+    sentence about a deadline or an assignment, «на» after a deadline word in the sentence, or
+    a message that is the phrase alone. Not a question. Words right after a deadline word win
+    over the others; two different deadlines left give None.
+    """
+    items = _expressions(text, today)
+    if items is None:
+        return None
+    ranked: tuple[list[NamedDeadline], list[NamedDeadline]] = ([], [])
+    for found, stated in items:
         at_time, end = stated if stated is not None else (time(*END_OF_DAY), found.end)
-        deadline = NamedDeadline(
-            at=datetime.combine(found.day, at_time, tzinfo=TZ),
-            phrase=text[found.start : end].strip(),
-            relative=found.relative,
-            time_stated=stated is not None,
-            same_weekday=found.same_weekday,
+        rank = _rank(text, found, end)
+        if rank is None:
+            continue
+        ranked[rank].append(
+            NamedDeadline(
+                at=datetime.combine(found.day, at_time, tzinfo=TZ),
+                phrase=text[found.start : end].strip(),
+                relative=found.relative,
+                time_stated=stated is not None,
+                same_weekday=found.same_weekday,
+            )
         )
-        candidates.append((weak, deadline))
-    strong = [deadline for weak, deadline in candidates if not weak]
-    chosen = strong or [deadline for _, deadline in candidates]
+    chosen = ranked[0] or ranked[1]
     if len({deadline.at for deadline in chosen}) != 1:
         return None
     return chosen[0]

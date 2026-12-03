@@ -235,3 +235,161 @@ def test_friday_said_on_a_friday_is_next_friday_and_the_reply_says_so(conn):
     assert saved.deadline == at("11.12.2026 23:59")
     assert "Срок: 11.12.2026 23:59 (пятница)" in reply.text
     assert "Сегодня тоже пятница" in reply.text
+
+
+# --- review round 1 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # C1: a weekday next to a date that agrees with it is that date.
+        ("Сделай задание по JOIN для ИС-21, срок до пятницы, 11 декабря", "11.12.2026 23:59"),
+        ("Срок до 11.12 (пятница)", "11.12.2026 23:59"),
+        # C1: a «до» in another sentence does not beat a date right after a deadline word.
+        (
+            "Сделай задание по JOIN для ИС-21 с дедлайном 10.12. Консультации до пятницы.",
+            "10.12.2026 23:59",
+        ),
+        ("Срок 10.12, консультации до пятницы", "10.12.2026 23:59"),
+        # C1: «… следующей недели» is that weekday of the next calendar week.
+        ("Сделай задание со сроком до пятницы следующей недели", "11.12.2026 23:59"),
+        ("Срок к четвергу следующей недели", "10.12.2026 23:59"),
+        # I1: a date without a year a few days back is this year's, in the past.
+        ("Поставь срок до 01.12", "01.12.2026 23:59"),
+        ("Срок до 30 ноября", "30.11.2026 23:59"),
+        ("Срок до 01.12.2027", "01.12.2027 23:59"),
+        # Abbreviations and a common typo.
+        ("Срок до пт", "04.12.2026 23:59"),
+        ("Сдать к ср", "09.12.2026 23:59"),
+        ("Срок до пятници", "04.12.2026 23:59"),
+        ("Задание к среде, 18:00", "09.12.2026 18:00"),
+    ],
+)
+def test_review_round_deadlines(text, expected):
+    named = named_deadline(text, TODAY)
+    assert named is not None and named.at == at(expected)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Срок до пятницы, 10 декабря",  # C1: 10.12 is a Thursday: nothing is resolved
+        "Срок до пятницы, верно?",  # C2: a question
+        "Напиши объявление для ИС-21: занятия отменены до пятницы",  # C2: no deadline word
+        "Консультации до пятницы",
+        "Подготовь задание по Docker к среде выполнения",  # «среда» of a program
+        "Пример настройки в среде разработки к среде исполнения",
+    ],
+)
+def test_review_round_no_deadline(text):
+    assert named_deadline(text, TODAY) is None
+
+
+def test_the_weekday_tables_leave_no_loop_variables_in_the_module():
+    from app.agent import grounding
+
+    assert not {"_weekday", "_forms", "_case", "_form"} & set(vars(grounding))
+
+
+def saved_deadline(deps, reply):
+    return deps.drafts.get(draft_id=reply.draft_id, teacher_id=TEACHER).current.deadline
+
+
+@pytest.mark.parametrize(
+    ("text", "planned", "expected"),
+    [
+        (
+            "Сделай задание по JOIN для ИС-21, срок до пятницы, 11 декабря",
+            "11.12.2026 23:59",
+            "11.12.2026 23:59",
+        ),
+        (
+            "Сделай задание по JOIN для ИС-21 с дедлайном 10.12. Консультации до пятницы.",
+            "10.12.2026 23:59",
+            "10.12.2026 23:59",
+        ),
+        (
+            "Сделай задание по JOIN для ИС-21 со сроком до пятницы следующей недели",
+            "04.12.2026 23:59",
+            "11.12.2026 23:59",
+        ),
+    ],
+)
+def test_a_date_the_teacher_wrote_is_not_beaten_by_a_weekday(deps, text, planned, expected):  # C1
+    agent, _ = make_agent(
+        [
+            plan(
+                make=["assignment"],
+                search="JOIN практика задание",
+                group="ИС-21",
+                deadline=planned,
+            ),
+            said(SUGGESTION),
+        ]
+    )
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    assert saved_deadline(deps, reply) == at(expected)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Напиши объявление для ИС-21: занятия отменены до пятницы",
+        "Напиши объявление для ИС-21: срок сдачи практики 4 — до пятницы",
+    ],
+)
+def test_an_announcement_gets_no_deadline_even_if_the_planner_gives_one(deps, text):  # C2
+    agent, _ = make_agent(
+        [
+            plan(make=["announcement"], group="ИС-21", deadline="04.12.2026 23:59"),
+            said("Уважаемые студенты! Занятия отменены до пятницы."),
+        ]
+    )
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    assert saved_deadline(deps, reply) is None
+    assert "Срок сдачи" not in reply.text and "Срок: " not in reply.text
+    assert render.DEADLINE_NOTICES["deadline_ignored"] in reply.text  # as on main
+
+
+def test_a_question_about_the_deadline_sets_none_even_if_the_planner_gives_one(deps):  # C2
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([plan(deadline="04.12.2026 23:59")])
+    reply = ask(agent, deps, cid, "Срок до пятницы, верно?")
+    assert "update_draft" not in [s.tool for s in reply.trace]
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+    assert reply.text == render.DEADLINE_NOTICES["deadline_ignored"]  # as on main
+
+
+@pytest.mark.parametrize(
+    ("text", "planned"),
+    [
+        ("Поставь срок до 01.12", "01.12.2027 23:59"),
+        ("Поставь срок до 30 ноября", "30.11.2027 23:59"),
+    ],
+)
+def test_a_past_date_without_a_year_is_refused(deps, text, planned):  # I1
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid, deadline=DEADLINE)
+    agent, _ = make_agent([plan(deadline=planned)])
+    reply = ask(agent, deps, cid, text)
+    past = at(planned).replace(year=2026)
+    assert reply.text == render.deadline_in_past(past) and reply.trace == []
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+def test_the_echo_states_the_deadline_that_was_saved(deps):  # I6
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent([plan(deadline="04.12.2026 18:00")])
+    reply = ask(agent, deps, cid, "Поставь срок до пятницы, время 18:00")
+    saved = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert saved.deadline == at("04.12.2026 18:00")
+    assert "Срок: 04.12.2026 18:00 (пятница)" in reply.text and "23:59" not in reply.text
+
+
+def test_the_echo_follows_the_saved_draft(deps):  # I6, the Minor «echo before tools run»
+    agent, _ = make_agent([plan(deadline="04.12.2026 23:59")])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), "Поставь срок до пятницы")
+    assert reply.text == render.NO_DRAFT  # nothing saved, so no «Срок: … так я понял»
