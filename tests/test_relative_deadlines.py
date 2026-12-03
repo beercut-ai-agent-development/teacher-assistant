@@ -416,7 +416,7 @@ def test_the_echo_follows_the_saved_draft(deps):  # I6, the Minor «echo before 
         ("Сдать до среды студентам ИС-21", "09.12.2026 23:59"),
         # N7: a date without a year up to about six months back is this year's, in the past.
         ("Срок до 01.11", "01.11.2026 23:59"),
-        ("Срок до 15.06", "15.06.2026 23:59"),
+        ("Срок до 01.10", "01.10.2027 23:59"),
         ("Срок до 01.05", "01.05.2027 23:59"),
     ],
 )
@@ -499,3 +499,42 @@ def test_a_date_rolled_to_next_year_names_the_year(deps):  # N7
     saved = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
     assert saved.deadline == at("01.05.2027 23:59")
     assert render.deadline_year(at("01.05.2027 23:59"), "до 01.05") in reply.text
+
+
+# --- review round 3 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # R2: a clause that goes on with the assignment keeps its deadline.
+        ("Сделай задание по JOIN для ИС-21, выполнить до пятницы", "04.12.2026 23:59"),
+        ("Сделай задание по JOIN для ИС-21, прислать до пятницы", "04.12.2026 23:59"),
+        ("Сделай задание по JOIN для ИС-21, решения принимаются до пятницы", "04.12.2026 23:59"),
+        ("Сделай задание по JOIN для ИС-21, работы принимаются до пятницы", "04.12.2026 23:59"),
+        # R3: a date without a year more than 45 days back is next year's.
+        ("Срок до 30.06", "30.06.2027 23:59"),
+        ("Срок до 15 июня", "15.06.2027 23:59"),
+    ],
+)
+def test_review_round_3_deadlines(text, expected):
+    named = named_deadline(text, TODAY)
+    assert named is not None and named.at == at(expected)
+
+
+def test_an_assignment_clause_keeps_the_planner_s_deadline(deps):  # R2
+    agent, _ = make_agent(
+        [
+            plan(
+                make=["assignment"],
+                search="JOIN практика задание",
+                group="ИС-21",
+                deadline="04.12.2026 23:59",
+            ),
+            said(SUGGESTION),
+        ]
+    )
+    text = "Сделай задание по JOIN для ИС-21, решения принимаются до пятницы"
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    assert saved_deadline(deps, reply) == at("04.12.2026 23:59")
+    assert render.DEADLINE_NOTICES["deadline_ignored"] not in reply.text

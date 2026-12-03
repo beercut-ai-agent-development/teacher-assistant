@@ -220,6 +220,13 @@ _DEADLINE_WORD_BEFORE = re.compile(rf"{_DEADLINE_WORD.pattern}\s*[:—–-]?\s*$
 _ASSIGNMENT_WORD = re.compile(r"(?<!\w)(?:задани\w*|домашн\w*|дз)(?!\w)", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"[.!?;…](?=\s)|\n")
 _CLAUSE_BREAK = re.compile(r",")
+# A clause that goes on with the assignment of its sentence: «…, выполнить до пятницы»,
+# «…, решения принимаются до пятницы».
+_INFINITIVE = re.compile(r"[\s—–-]*[а-яё]+(?:ть|ти|чь)(?:ся)?(?!\w)", re.IGNORECASE)
+_ASSIGNMENT_GOES_ON = re.compile(
+    r"(?<!\w)(?:работы|решения|ответы|сдача|сдать|прислать|выполнить|принимаются)(?!\w)",
+    re.IGNORECASE,
+)
 # A question that asks to set a deadline is a request: «Можешь поставить срок до пятницы?».
 _DEADLINE_REQUEST = re.compile(
     r"(?<!\w)(?:поставь|поставьте|поставить|установи|установите|установить|назначь|назначьте"
@@ -230,7 +237,7 @@ _DEADLINE_REQUEST = re.compile(
 # Between a weekday and the date next to it: «до пятницы, 11 декабря», «до 11.12 (пятница)».
 _NEXT_TO = re.compile(r"[\s,(—–-]*")
 _YEAR = re.compile(r"\d{4}")
-PAST_DAYS = 183  # a date without a year up to this many days back is this year's, in the past
+PAST_DAYS = 45  # a date without a year up to this many days back is this year's, in the past
 # The time right after the date of a deadline: «18:00», «в 18:00», «, 18:00», «в 18.00»,
 # «до 18 часов». A dotted «10.12» without «в», «к» or «до» is a date, not a time.
 _TIME_AFTER = re.compile(
@@ -410,13 +417,14 @@ def _sentence(text: str, start: int, end: int) -> tuple[int, int]:
 
 def _clause(text: str, start: int, end: int, begin: int, finish: int) -> tuple[int, int]:
     """Where the clause with text[start:end] begins and ends within its sentence. A clause
-    that is the phrase alone («…, до пятницы») belongs to the sentence."""
+    that is the phrase alone («…, до пятницы») or goes on with the assignment («…, выполнить
+    до пятницы») belongs to the sentence."""
     breaks = [match.end() for match in _CLAUSE_BREAK.finditer(text, begin, start)]
     after = _CLAUSE_BREAK.search(text, end, finish)
     left, right = (breaks[-1] if breaks else begin), (finish if after is None else after.start())
-    if not text[left:start].strip(" \t\n—–-(") and not text[end:right].strip(" \t\n.!;…)"):
-        return begin, finish
-    return left, right
+    alone = not text[left:start].strip(" \t\n—–-(") and not text[end:right].strip(" \t\n.!;…)")
+    goes_on = _INFINITIVE.match(text, left) or _ASSIGNMENT_GOES_ON.search(text, left, right)
+    return (begin, finish) if alone or goes_on else (left, right)
 
 
 def _rank(text: str, found: _Found, end: int) -> int | None:
