@@ -2033,6 +2033,51 @@ def test_an_offline_deck_on_another_topic_is_named_after_its_material(deps):
     assert stored.name == OWASP_FILE and deck.slides[0].shapes.title.text == OWASP_TITLE
 
 
+NEXT_LESSON_TEXT = "Сделай презентацию к следующему занятию по базам данных"
+
+
+# The plans GigaChat gave for these requests on the stand clock: every deck is schedule="next".
+@pytest.mark.parametrize(
+    ("text", "search", "name", "title"),
+    [
+        (OWASP_TEXT, "OWASP Top 10 примеры базы данных", OWASP_FILE, OWASP_TITLE),
+        (S9_TEXT, "JOIN лекции практика", "SQL JOIN, ИС-21.pptx", "SQL JOIN"),
+        (NEXT_LESSON_TEXT, "презентация базы данных занятие", "SQL JOIN, ИС-21.pptx", "SQL JOIN"),
+    ],
+    ids=["owasp", "s9", "next-lesson"],
+)
+def test_decks_from_the_planner_s_real_plans(deps, text, search, name, title):
+    add_owasp_lecture(deps)
+    gigachat = plan(schedule="next", search=search, course="Базы данных", make=["slides"])
+    agent, _ = make_agent([gigachat, points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == name and deck.slides[0].shapes.title.text == title
+    assert deck.slides[0].placeholders[1].text == "Базы данных, группа ИС-21"
+
+
+@pytest.mark.parametrize(
+    ("text", "lesson"),
+    [
+        ("Сделай презентацию по OWASP Top 10 к следующему занятию", True),
+        ("Сделай презентацию по OWASP Top 10 к ближайшей паре", True),
+        ("Сделай презентацию по OWASP Top 10 к уроку", True),
+        ("Сделай презентацию по OWASP Top 10 на среду", True),
+        ("Сделай презентацию по OWASP Top 10 на 02.12", True),
+        # «параметры», «пароли», «партиции» are no «пара»; a group is no time.
+        ("Сделай презентацию по OWASP Top 10: параметры запросов, пароли, партиции", False),
+        ("Сделай презентацию по OWASP Top 10 для ИС-21", False),
+    ],
+    ids=["next", "nearest-pair", "lesson", "weekday", "date", "parametr-parol-partition", "group"],
+)
+def test_the_planned_period_takes_the_lesson_only_when_the_teacher_names_a_time(deps, text, lesson):
+    add_owasp_lecture(deps)
+    agent, _ = make_agent([owasp_plan(schedule="next"), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    _, deck = deck_of(deps, reply)
+    assert deck.slides[0].shapes.title.text == ("SQL JOIN" if lesson else OWASP_TITLE)
+
+
 # --- review of a submission -------------------------------------------------------------------
 
 S10_TEXT = "Проверь работу по практике 4 для ИС-21"

@@ -5,6 +5,7 @@ Every function takes the turn (`app.agent.turn.Turn`) and adds its parts to the 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,9 @@ from app.agent.drafting import (
     slides_plan,
     stage_durations,
 )
+from app.agent.grounding import stated_dates
+from app.agent.offline import LESSON_PLAN_OBJECTS, SCHEDULE_CUES
+from app.agent.prompts import WEEKDAYS
 from app.agent.reply import ReplyFile, TraceStep, append_step
 from app.agent.tools import ToolResult
 from app.drafts import DraftKind
@@ -34,6 +38,9 @@ if TYPE_CHECKING:
 # The assignment is saved last and becomes current; slides are a file, not a draft.
 _CREATION_ORDER = ("lesson_plan", "slides", "announcement", "assignment")
 EXAMPLE_LOOKUP_LIMIT = 20  # the sections the slides' example lookup reads: a demo course whole
+_WORD = re.compile(r"\w+")
+# «занятие», «пара», «урок» and the weekdays as stems: «пару» is a lesson, «параметр» is not.
+_LESSON_OR_DAY_STEMS = frozenset(stem_tokens(" ".join([*LESSON_PLAN_OBJECTS, *WEEKDAYS])))
 
 
 def create(turn: Turn) -> None:
@@ -105,9 +112,21 @@ def create(turn: Turn) -> None:
 
 
 def _pointed_at(turn: Turn, lesson: dict[str, Any]) -> bool:
-    """Whether the teacher pointed at the lesson: by time (the plan names a period) or by its
-    topic (a stem shared with the question or the plan's search)."""
-    if turn.plan.schedule != "none":
+    """Whether the teacher pointed at the lesson: by time or by its topic (a stem shared with
+    the question or the plan's search).
+
+    The planner marks every deck request with the next period, so the period counts only when
+    the question names a time or the lesson too: a period cue of the offline planner at the start
+    of a word («следующему»), a lesson noun or a weekday as a whole stem («паре», not
+    «параметры»), or a date.
+    """
+    words = _WORD.findall(turn.question.lower().replace("ё", "е"))
+    names_a_time = (
+        any(word.startswith(cue) for word in words for cue, _ in SCHEDULE_CUES)
+        or not _LESSON_OR_DAY_STEMS.isdisjoint(stem_tokens(turn.question))
+        or bool(stated_dates(turn.question, turn.today))
+    )
+    if turn.plan.schedule != "none" and names_a_time:
         return True
     asked = set(stem_tokens(f"{turn.question} {turn.plan.search}"))
     return not asked.isdisjoint(stem_tokens(lesson["topic"]))
