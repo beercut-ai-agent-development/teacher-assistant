@@ -71,3 +71,20 @@ def stem_tokens(text: str) -> list[str]:
         if token not in STOP_WORDS
     ]
     return ["сда" if _SDAT_RE.fullmatch(stem) else stem for stem in stems]
+
+
+# A teacher asks how a practice «оценивается»; the section that answers is written in «критерии»,
+# «шкала», «баллы». A query with a stem of either list gets the stems of the scale words added.
+# The «оцен…» stems are not added: a section on grading in general («Оценивание») would then
+# outrank the practice's own scale. The index keeps each word's own stem: `STEM_VERSION` stays.
+_GRADING_QUESTION_WORDS = "оценка оценки оценок оценивание оценивается оценить оценивать"
+_GRADING_SCALE_WORDS = "критерий критерии балл баллы баллов шкала"
+_GRADING_STEMS = frozenset(stem_tokens(f"{_GRADING_QUESTION_WORDS} {_GRADING_SCALE_WORDS}"))
+_SCALE_STEMS = tuple(dict.fromkeys(stem_tokens(_GRADING_SCALE_WORDS)))
+
+
+def expand_query_stems(stems: list[str]) -> list[str]:
+    """The query's stems as given, then the scale stems it lacks if it has a grading stem."""
+    if _GRADING_STEMS.isdisjoint(stems):
+        return stems
+    return [*stems, *(stem for stem in _SCALE_STEMS if stem not in stems)]
