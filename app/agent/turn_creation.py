@@ -29,7 +29,7 @@ from app.agent.drafting import (
     suggested_deck_plan,
     suggested_plan_note,
 )
-from app.agent.grounding import stated_dates
+from app.agent.grounding import named_deadline, stated_dates
 from app.agent.offline import LESSON_PLAN_OBJECTS, SCHEDULE_CUES
 from app.agent.prompts import WEEKDAYS
 from app.agent.reply import ReplyFile, TraceStep, append_step
@@ -52,6 +52,7 @@ _WORD = re.compile(r"\w+")
 # its inner hyphen, plus or hash («SQL-инъекции», «C++», «C#»), or one mark.
 _PIECE = re.compile(r"\d+(?:\.\d+)+|\w(?:[\w+#-]*[\w+#])?|[^\w\s]")
 _LATIN = re.compile(r"[a-z]", re.IGNORECASE)
+_CYRILLIC = re.compile(r"[а-яё]", re.IGNORECASE)
 # «занятие», «пара», «урок» and the weekdays as stems: «пару» is a lesson, «параметр» is not.
 _LESSON_OR_DAY_STEMS = frozenset(stem_tokens(" ".join([*LESSON_PLAN_OBJECTS, *WEEKDAYS])))
 
@@ -68,6 +69,11 @@ _DATIVE_PREPOSITIONS = frozenset({"к", "ко"})
 # «к пятничной паре», «на понедельничное занятие»: a weekday adjective after a preposition.
 _WEEKDAY_ADJECTIVES = ("понедельничн", "вторничн", "средов", "четвергов", "пятничн", "субботн")
 _WEEKDAY_ADJECTIVES += ("воскресн",)
+# «К среде выполнения»: a program's environment, not a Wednesday; the deadline's reading
+# (`grounding.named_deadline`) has the same nouns.
+_ENVIRONMENT_NOUNS = frozenset(
+    "выполнения разработки исполнения программирования окружения запуска тестирования".split()
+)
 # «сегодня», «завтра», «послезавтра» and their adjectives («к завтрашнему занятию»).
 _RELATIVE_DAYS = (("послезавтра", 2), ("завтра", 1), ("сегодня", 0))
 # A word after a preposition that makes the preposition a time, not part of the topic.
@@ -182,14 +188,20 @@ class Topic:
     named: bool = False  # a topic other than the courses themselves: not «по базам данных»
 
     def heading(self, kind: str) -> str:
-        """The topic as a title: the teacher's words after «про» or «на тему» and a topic that
-        starts with a Latin word («OWASP Top 10»), else the planner's words («Нормализация»),
-        else `kind` with the teacher's phrase («Презентация по нормализации»)."""
-        if self.preposition in ("про", "на тему") or _LATIN.match(self.phrase):
+        """The topic as a title, in the nominative: the teacher's words after «на тему» or with
+        no Russian word to inflect («OWASP Top 10», «JOIN в PostgreSQL»), else the planner's
+        words that hold the topic («Репликация»), else `kind` with the teacher's phrase
+        («Презентация про репликацию»), never an oblique form cut out of it («Репликацию»)."""
+        if self.preposition == "на тему" or not _inflected(self.phrase):
             return _capitalized(self.phrase)
         if self.search:
             return _capitalized(self.search)
         return f"{kind} {self.said}" if self.preposition else _capitalized(self.phrase)
+
+
+def _inflected(phrase: str) -> bool:
+    """The phrase has a Russian word with a stem, which a preposition puts in its case."""
+    return any(_CYRILLIC.search(word) and stem_tokens(word) for word in phrase.split())
 
 
 def _lesson_topic(lesson: dict[str, Any]) -> Topic:
@@ -582,7 +594,8 @@ def named_day(text: str, today: date, *, besides: Sequence[date] = ()) -> date |
     and month after «на», «к» or «в» («Python 3.12» is no date; nor is a date of `besides`, the
     deadline's), «сегодня», «завтра», «послезавтра» and their adjectives, or a weekday after
     a preposition in its case (its nearest date from today on, or in the next week after
-    «следующую» or before «следующей недели»); None if it names none."""
+    «следующую» or before «следующей недели»; not «к среде выполнения», nor a day of
+    `besides`); None if it names none."""
     found = [m[0] for m in _FULL_DATE.finditer(text)]
     found += [m[1] for m in _SHORT_DATE.finditer(text)]
     dates = {day for piece in found for day in stated_dates(piece, today)} - set(besides)
@@ -595,15 +608,18 @@ def named_day(text: str, today: date, *, besides: Sequence[date] = ()) -> date |
     for index, word in enumerate(words):
         before = words[max(0, index - 2) : index]
         weekday = _weekday(word, before)
-        if weekday is None:
-            continue
         after = words[index + 1 : index + 3]
+        if weekday is None or (word.startswith("сред") and _ENVIRONMENT_NOUNS & set(after[:1])):
+            continue
         if any(w.startswith("следующ") for w in before) or (
             after[:1] and after[0].startswith("следующ") and after[1:2] == ["недели"]
         ):
             monday = today + timedelta(days=7 - today.weekday())
-            return monday + timedelta(days=weekday)
-        return today + timedelta(days=(weekday - today.weekday()) % 7)
+            day = monday + timedelta(days=weekday)
+        else:
+            day = today + timedelta(days=(weekday - today.weekday()) % 7)
+        if day not in besides:
+            return day
     return None
 
 
@@ -622,10 +638,18 @@ def _weekday(word: str, before: Sequence[str]) -> int | None:
 
 
 def _deadline_day(turn: Turn) -> list[date]:
+    """The days of the deadline, which name no lesson: the planner's, and the assignment's in
+    the teacher's words («срок к пятнице») whether or not the planner set it."""
+    days = []
     try:
-        return [datetime.strptime(turn.plan.deadline[:10], "%d.%m.%Y").date()]
+        days.append(datetime.strptime(turn.plan.deadline[:10], "%d.%m.%Y").date())
     except ValueError:
-        return []
+        pass
+    if "assignment" in turn.plan.make:
+        named = named_deadline(turn.question, turn.today)
+        if named is not None:
+            days.append(named.at.date())
+    return days
 
 
 _ANNOUNCEMENT_TEXT = re.compile(r":|(?<!\w)что(?!\w)|(?<!\w)объявлени", re.IGNORECASE)
@@ -1174,13 +1198,14 @@ def _suggested_slides(
     named only when the teacher named or implied them. False if the model failed."""
     topic = asked.topic
     if topic.named:
-        wanted = topic.heading("Презентация")
+        title = topic.heading("Презентация")
     elif lesson is not None:
-        wanted = lesson["topic"]
+        title = lesson["topic"]
     else:
         turn.parts.append(render.DECK_TOPIC_NEEDED)
         return True
     course_title = course["title"] if asked.attributed else None
+    # The model gets the topic in the teacher's words: «про репликацию», «по теме «X»».
     searched, about = render.where(course_title), _about(asked, lesson)
     count = slides_asked(turn.question)
     total = None if count is None else min(max(count, DECK_TOTAL_MIN), DECK_TOTAL_MAX)
@@ -1188,7 +1213,8 @@ def _suggested_slides(
         written = compose.deck(
             turn.llm,
             request=turn.question,
-            topic=wanted,
+            topic=about,
+            title=title,
             course_title=course_title,
             slides=None if total is None else total - DECK_FRAME_SLIDES,
         )

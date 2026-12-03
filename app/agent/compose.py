@@ -112,16 +112,16 @@ SLIDES_POINTS = 3
 
 DECK_SYSTEM = """Ты помогаешь преподавателю вуза подготовить презентацию к занятию. В материалах курса этой темы нет, поэтому содержание предлагаешь ты: преподаватель проверит его перед занятием. Верни один JSON-объект без текста вокруг.
 Поля:
-- title: тема презентации — короткий заголовок титульного слайда. Начни объект с этого поля.
+- title: тема презентации в именительном падеже — короткий заголовок титульного слайда. Начни объект с этого поля.
 - goals: ровно 3 цели занятия, каждая — одно предложение.
-- slides: слайды с объяснением темы по порядку, столько, сколько указано в запросе. У каждого слайда: title — заголовок до 60 символов; points — 2–4 тезиса; example — пример к слайду или пустая строка.
 - practice: практическое задание для студентов — 2–4 пункта.
-Закрой объект сразу после поля practice. Правила: пиши по-русски, точно и по существу, для студентов вуза. Хотя бы на одном слайде дай пример в example: для технической темы — фрагмент кода до 8 строк, иначе — пример из 1–3 коротких строк; каждая строка примера до 80 символов, без пояснений вокруг. Каждый тезис и пункт — одно предложение до 160 символов. Не называй даты, сроки, баллы, аудитории и группы. Не ссылайся на материалы курса и источники."""  # noqa: E501
+- slides: слайды с объяснением темы по порядку, столько, сколько указано в запросе. У каждого слайда: title — заголовок до 60 символов; points — 2–4 тезиса; example — пример к слайду или пустая строка.
+Закрой объект сразу после поля slides. Правила: пиши по-русски, точно и по существу, для студентов вуза. Хотя бы на одном слайде дай пример в example: для технической темы — фрагмент кода до 8 строк, иначе — пример из 1–3 коротких строк; каждая строка примера до 80 символов, без пояснений вокруг. Каждый тезис и пункт — одно предложение до 160 символов. Не называй даты, сроки, баллы, аудитории и группы. Не ссылайся на материалы курса и источники."""  # noqa: E501
 
 DECK_REPAIR_PROMPT = (
     "Ответ не соответствует формату. Верни один JSON-объект с полями title (строка),"
-    " goals (список строк), slides (список объектов с полями title, points и example)"
-    " и practice (список строк)."
+    " goals (список строк), practice (список строк) и slides (список объектов с полями"
+    " title, points и example)."
 )
 
 SUGGESTED_PLAN_SYSTEM = """Ты помогаешь преподавателю вуза составить план занятия. В материалах курса темы занятия нет, поэтому содержание этапов предлагаешь ты: преподаватель проверит его перед занятием. Этапы и их длительность уже заданы. Заполни содержание: один JSON-объект без текста вокруг.
@@ -606,9 +606,9 @@ def _deck_slide(value: Any) -> DeckSlide:
     return DeckSlide(title=title, points=points, example=_deck_example(value.get("example")))
 
 
-def _parse_deck(content: str, most: int, topic: str) -> SuggestedDeck | None:
+def _parse_deck(content: str, most: int, title: str) -> SuggestedDeck | None:
     """The model's deck, checked strictly and with harmless variants coerced; None if it is
-    not a deck. A missing title falls back to the topic. A reply cut off at max_tokens is
+    not a deck. A missing title falls back to `title`. A reply cut off at max_tokens is
     closed after its last complete value, and a last slide it cut short is dropped."""
     obj, cut = _deck_object(content)
     if obj is None:
@@ -628,12 +628,12 @@ def _parse_deck(content: str, most: int, topic: str) -> SuggestedDeck | None:
         practice = _deck_lines(obj.get("practice"))
     except _Malformed:
         return None
-    title = obj.get("title")
-    title = _clean(title, DECK_TITLE_CHARS) if isinstance(title, str) else ""
+    own = obj.get("title")
+    own = _clean(own, DECK_TITLE_CHARS) if isinstance(own, str) else ""
     if len(goals) < DECK_GOALS or not slides or not practice:
         return None
     return SuggestedDeck(
-        title=title or _clean(topic, DECK_TITLE_CHARS),
+        title=own or _clean(title, DECK_TITLE_CHARS),
         goals=goals[:DECK_GOALS],
         slides=slides[:most],
         practice=practice[:DECK_PRACTICE],
@@ -645,22 +645,26 @@ def deck(
     *,
     request: str,
     topic: str,
+    title: str,
     course_title: str | None,
     slides: int | None,
 ) -> SuggestedDeck:
     """A whole deck on a topic the materials do not have, in one request (one repair if
-    unusable). `slides` is the number of explanation slides; None lets the model write three
-    to five. No course is named when nobody named or implied one.
+    unusable). `topic` is the teacher's own words («про репликацию»): an oblique form cut out
+    of them is no title. `title`, in the nominative, is the deck's title when the model gives
+    none. `slides` is the number of explanation slides; None lets the model write three to
+    five. No course is named when nobody named or implied one.
 
     No strict schema: under it GigaChat writes the keys in alphabetical order and, after the
     slides, loops on whitespace until cut off. A reply cut off after a complete deck is closed
-    and used without a repair request.
+    and used without a repair request. The prompt asks for the slides last, so a cut inside
+    them drops trailing slides only.
     """
     wanted = f"ровно {slides}" if slides else f"от {DECK_EXPLANATION_MIN} до {DECK_EXPLANATION_MAX}"
     user = "\n".join(
         [
             f"Просьба преподавателя: {request}",
-            f"Тема презентации: {topic}",
+            f"Тема словами преподавателя: {topic}",
             *([f"Курс: {course_title}"] if course_title else []),
             f"Слайдов с объяснением: {wanted} (титульный слайд, цели, задание"
             " и заключительный слайд сервер добавит сам).",
@@ -670,7 +674,7 @@ def deck(
     return _json_with_repair(
         llm,
         _request(DECK_SYSTEM, user),
-        lambda content: _parse_deck(content, most, topic),
+        lambda content: _parse_deck(content, most, title),
         DECK_REPAIR_PROMPT,
         max_tokens=DECK_TOKENS + DECK_SLIDE_TOKENS * most,
         response_format=None,
