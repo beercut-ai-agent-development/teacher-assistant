@@ -528,9 +528,14 @@ class Turn:
     def course_by_id(self, course_id: str) -> dict[str, str] | None:
         return next((c for c in self.courses if c["id"] == course_id), None)
 
-    def schedule(self, period: str, *, infer_course: bool) -> ToolResult:
+    def schedule(self, period: str, *, infer_course: bool, day: date | None = None) -> ToolResult:
+        """The lessons of the period (of the `day` for period «day») in the turn's scope."""
         result = self.tool(
-            "get_schedule", period=period, course=self._course_id(), group=self.group
+            "get_schedule",
+            period=period,
+            course=self._course_id(),
+            group=self.group,
+            day=None if day is None else f"{day:%d.%m.%Y}",
         )
         course_ids = {lesson["course_id"] for lesson in result.data.get("lessons", [])}
         if infer_course and self.course is None and len(course_ids) == 1:
@@ -538,17 +543,20 @@ class Turn:
         return result
 
     def search(
-        self, query: str, *, empty_text: str | None = None
+        self, query: str, *, empty_text: str | None = None, allow_empty: bool = False
     ) -> tuple[list[SectionHit] | None, str]:
         """The hits of the search (None when a server text ends the turn) and the tool's status.
 
-        `empty_text` replaces the server's text for a search that found nothing.
+        `empty_text` replaces the server's text for a search that found nothing; with
+        `allow_empty` such a search gives no hits and no text, and the turn goes on.
         """
         course_title = None if self.course is None else self.course["title"]
         result = self.tool("search_course", query=query, course=self._course_id())
         if result.status == "needs_clarification":
             self.ask_course(result.data["courses"])
             return None, result.status
+        if result.status == "empty" and allow_empty:
+            return [], result.status
         if result.status == "empty":
             self.parts.append(empty_text or render.materials_empty(query, course_title))
             return None, result.status

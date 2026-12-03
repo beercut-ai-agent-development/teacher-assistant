@@ -92,6 +92,14 @@ SLIDES_POINTS_REJECTED = (
 REVIEW_COMMENT_REJECTED = (
     "Комментарий модели содержал оценку или дату, поэтому отзыв сохранён без него."
 )
+DECK_TOPIC_NEEDED = (
+    "Назовите тему презентации, например: «Сделай презентацию про индексы в PostgreSQL»,"
+    " или занятие, к которому она нужна."
+)
+DECK_POINTS_REJECTED = (
+    "Модель указала в тексте презентации баллы, поэтому такие строки на слайды не попали."
+)
+LESSON_PLAN_DAY_MISSING = "План занятия не создан: назовите день, когда в расписании есть занятие."
 
 KIND_NAMES = {
     DraftKind.LESSON_PLAN: "план занятия",
@@ -243,6 +251,73 @@ def slides_ready(name: str, count: int) -> str:
         f"Презентация готова: {name}, слайдов: {count}."
         " Скачайте её кнопкой под ответом или в разделе «Файлы»."
     )
+
+
+def deck_suggested(course_title: str, topic: str) -> str:
+    """The reply to a deck the model wrote: the materials have no such topic."""
+    return (
+        f"В материалах курса «{course_title}» нет темы «{topic}», поэтому содержание презентации"
+        " — предложение ассистента, а не материал курса. Проверьте его перед занятием."
+        " Чтобы презентация опиралась на ваши материалы, добавьте их в разделе «Материалы»."
+    )
+
+
+def deck_needs_model(course_title: str, request: str) -> str:
+    """`request` is the topic as the teacher wrote it, in any case: «по нормализации»."""
+    return (
+        f"В материалах курса «{course_title}» нет ничего по запросу «{request}», а без модели"
+        " презентацию на такую тему не составить. Повторите запрос, когда модель будет доступна,"
+        " или добавьте материал по теме в разделе «Материалы»."
+    )
+
+
+def plan_suggested(course_title: str, topic: str) -> str:
+    """The reply to a lesson plan whose stages the model wrote: the materials have no such topic."""
+    return (
+        f"В материалах курса «{course_title}» нет темы «{topic}», поэтому этапы плана"
+        " — предложение ассистента, а не материал курса. Проверьте план перед занятием."
+        " Чтобы план опирался на ваши материалы, добавьте их в разделе «Материалы»."
+    )
+
+
+def plan_needs_model(course_title: str, topic: str) -> str:
+    return (
+        f"В материалах курса «{course_title}» нет темы «{topic}», а без модели этапы плана"
+        " не составить, поэтому план не создан. Повторите запрос, когда модель будет доступна,"
+        " или добавьте материал по теме в разделе «Материалы»."
+    )
+
+
+def slides_capped(asked: int, count: int, most: int) -> str:
+    return f"Вы просили слайдов: {asked}, но больше {most} я не делаю. В презентации их {count}."
+
+
+def slides_raised(asked: int, count: int) -> str:
+    return (
+        f"Вы просили слайдов: {asked}. В презентации их {count}: меньше не получается —"
+        " титульный слайд, цели, объяснение, задание и заключительный слайд."
+    )
+
+
+def slides_fewer(asked: int, count: int) -> str:
+    return (
+        f"Вы просили слайдов: {asked}. В презентации их {count}:"
+        " модель подготовила меньше слайдов с объяснением."
+    )
+
+
+def day_without_lessons(
+    day: date,
+    nearest: Sequence[dict[str, Any]],
+    *,
+    course_title: str | None = None,
+    group: str | None = None,
+) -> str:
+    """The named day has no lesson: the server names the nearest ones instead of guessing."""
+    head = f"На {_day(day)} занятий в расписании нет{_scope(course_title, group)}."
+    if not nearest:
+        return f"{head} Ближайших занятий в расписании тоже нет."
+    return "\n".join([f"{head} Ближайшие занятия:", *(lesson_line(item) for item in nearest)])
 
 
 def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -> str:

@@ -84,6 +84,8 @@ SCHEDULE_CUES = (
 LESSON_PLAN_OBJECTS = ("заняти", "пар", "урок")  # «план занятия», «план пары», «план урока»
 _ASSIGNMENT_CUES = ("задани", "домашк", "домашн")
 _SLIDES_CUES = ("слайд", "презентаци")
+# «преза», «презу», «презка», «презуха»: the slang for a deck, as whole words («президент» is not).
+_SLIDES_SLANG = re.compile(r"през(?:а|у|ы|е|ой|ам|ами|ах|к[аиуеой]\w*|ух\w*)")
 _EDIT_CUES = ("измени", "поправ", "исправ", "замени", "добав", "допиш", "убери", "удали")
 _DEADLINE_CUES = ("срок", "дедлайн")
 _COURSE_WORDS = frozenset({"курс", "курса", "курсе", "курсу", "курсом"})
@@ -140,7 +142,7 @@ def _make(words: list[str]) -> list[str]:
         make.append("assignment")
     if any(word.startswith("объявлени") for word in words):
         make.append("announcement")
-    if any(word.startswith(_SLIDES_CUES) for word in words):
+    if any(word.startswith(_SLIDES_CUES) or _SLIDES_SLANG.fullmatch(word) for word in words):
         make.append("slides")
     return make
 
@@ -291,6 +293,12 @@ def _revision(user: str) -> str:
     raise LLMError("needs_model")
 
 
+def _not_in_materials(user: str) -> str:
+    """A deck or a lesson plan on a topic the materials do not have is the model's own text:
+    the stand-in copies nothing and invents nothing."""
+    raise LLMError("needs_model")
+
+
 _ANSWERS = {
     compose.ANSWER_SYSTEM: _first_section_quote,
     compose.LESSON_PLAN_SYSTEM: lambda user: json.dumps(LESSON_PLAN_FIELDS, ensure_ascii=False),
@@ -301,6 +309,8 @@ _ANSWERS = {
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
     compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
     compose.REVIEW_ADVICE_SYSTEM: lambda user: REVIEW_COMMENT,
+    compose.DECK_SYSTEM: _not_in_materials,
+    compose.SUGGESTED_PLAN_SYSTEM: _not_in_materials,
 }
 
 

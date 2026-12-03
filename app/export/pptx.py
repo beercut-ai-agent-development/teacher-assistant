@@ -16,7 +16,7 @@ from pptx.dml.color import RGBColor
 from pptx.oxml.ns import qn
 from pptx.slide import SlideLayout
 from pptx.util import Emu, Pt
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 TemplateName = Literal["sage", "midnight"]
 TEMPLATES_DIR = Path(__file__).with_name("templates")
@@ -31,6 +31,10 @@ Bullet = Annotated[
 
 TITLE_LAYOUT = "Title Slide"
 BODY_LAYOUT = "Title and Body"
+EXPLANATION_TITLE = "Объяснение с примером"
+PRACTICE_TITLE = "Практическое задание"
+# The last slide of a deck the model wrote: its content is not from the course materials.
+NOTICE_TITLE = "Не из материалов курса"
 CODE_FONT = "Courier New"
 EXAMPLE_LINES = 8  # a longer example is cut and the line «…» added
 EXAMPLE_LINE_CHARS = 100  # a longer example line is cut and «…» added
@@ -60,13 +64,33 @@ _UNSAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _ITEM_MARK = "- "
 
 
+class ExplanationSlide(BaseModel):
+    """One explanation slide of a deck the model wrote: its own title, points and example."""
+
+    title: Bullet
+    points: list[Bullet] = Field(min_length=1)
+    example: str | None = None  # a code block, shown verbatim in a monospace font
+
+
 class PresentationPlan(BaseModel):
+    """A deck from the materials has one explanation slide (`explanation`, `example`); a deck
+    the model wrote has its own explanation slides (`slides`) and a last slide (`notice`) that
+    says its content is not from the course."""
+
     title: Bullet
     subtitle: Bullet
     goals: list[Bullet] = Field(min_length=1)
-    explanation: list[Bullet] = Field(min_length=1)
+    explanation: list[Bullet] = Field(default_factory=list)
     example: str | None = None  # a code block, shown verbatim in a monospace font
     practice: list[Bullet] = Field(min_length=1)
+    slides: list[ExplanationSlide] = Field(default_factory=list)
+    notice: list[Bullet] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _explained(self) -> "PresentationPlan":
+        if not self.explanation and not self.slides:
+            raise ValueError("a deck needs an explanation or explanation slides")
+        return self
 
 
 def file_name(topic: str, group: str | None) -> str:
@@ -289,18 +313,24 @@ def render_presentation(
 ) -> bytes:
     """The deck as PPTX bytes; `sources` are (anchor, title) pairs linked under `origin`.
 
-    Without sources the deck has no sources slide.
+    Without sources the deck has no sources slide. A plan with explanation slides shows them
+    in place of the one explanation slide, and its notice as the last content slide.
     """
     deck = Presentation(str(TEMPLATES_DIR / f"{template}.pptx"))
     deck.core_properties.title = plan.title
     _title_slide(deck, plan.title, plan.subtitle)
     _body_slide(deck, "Цели", plan.goals)
-    if plan.example:
-        code = _example_lines(plan.example)
-        _example_slide(deck, "Объяснение с примером", plan.explanation, code, CODE_FILLS[template])
-    else:
-        _body_slide(deck, "Объяснение с примером", plan.explanation)
-    _body_slide(deck, "Практическое задание", plan.practice, nested=True)
+    explained = [(slide.title, slide.points, slide.example) for slide in plan.slides]
+    for title, points, example in explained or [
+        (EXPLANATION_TITLE, plan.explanation, plan.example)
+    ]:
+        if example:
+            _example_slide(deck, title, points, _example_lines(example), CODE_FILLS[template])
+        else:
+            _body_slide(deck, title, points)
+    _body_slide(deck, PRACTICE_TITLE, plan.practice, nested=True)
+    if plan.notice:
+        _body_slide(deck, NOTICE_TITLE, plan.notice)
     if sources:
         base = origin.rstrip("/")
         _body_slide(

@@ -8,7 +8,7 @@ deterministic confirmation path.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -50,6 +50,7 @@ AUDIT_STATUS: dict[str, AuditStatus] = {
 
 HIT_TEXT_LIMIT = 1200
 SEARCH_LIMIT = 5
+FORTNIGHT_DAYS = 14  # the `fortnight` period: today and the 13 days after it
 
 
 class ToolResult(BaseModel):
@@ -250,12 +251,14 @@ class _ToolArgs(BaseModel):
 
 
 class GetScheduleArgs(_ToolArgs):
-    period: Literal["today", "tomorrow", "week", "next"] = Field(
+    period: Literal["today", "tomorrow", "week", "next", "fortnight", "day"] = Field(
         description="Период: today — сегодня, tomorrow — завтра, week — ближайшие 7 дней, "
-        "next — ближайшее занятие"
+        "next — ближайшее занятие, fortnight — ещё не начавшиеся занятия ближайших 14 дней, "
+        "day — занятия дня day"
     )
     course: str | None = Field(None, description="Идентификатор или название курса")
     group: str | None = Field(None, description="Учебная группа, например ИС-21")
+    day: str | None = Field(None, description="Дата для period=day в формате ДД.ММ.ГГГГ")
 
 
 def _lesson_data(lesson: Lesson) -> dict[str, Any]:
@@ -287,7 +290,18 @@ def _get_schedule(ctx: ToolContext, args: GetScheduleArgs) -> ToolResult:
         )
         lessons = [] if lesson is None else [lesson]
     else:
-        date_from, date_to = resolve_period(args.period, now)
+        today = now.astimezone(TZ).date()
+        if args.period == "day":
+            if args.day is None:
+                raise _Rejected("day_required")
+            try:
+                date_from = date_to = datetime.strptime(args.day, "%d.%m.%Y").date()
+            except ValueError:
+                raise _Rejected("bad_day") from None
+        elif args.period == "fortnight":
+            date_from, date_to = today, today + timedelta(days=FORTNIGHT_DAYS - 1)
+        else:
+            date_from, date_to = resolve_period(args.period, now)
         lessons = schedule.get_lessons(
             teacher_id=ctx.teacher_id,
             date_from=date_from,
@@ -295,6 +309,8 @@ def _get_schedule(ctx: ToolContext, args: GetScheduleArgs) -> ToolResult:
             course_id=course_id,
             group_id=group,
         )
+        if args.period == "fortnight":
+            lessons = [lesson for lesson in lessons if lesson.starts_at > now]
     return ToolResult(
         status="ok" if lessons else "empty",
         data={"lessons": [_lesson_data(lesson) for lesson in lessons]},
