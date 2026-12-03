@@ -54,19 +54,26 @@ export function EmptyView({ title, description, icon = 'document-text-outline', 
   const theme = useTheme()
   return (
     <Frame>
-      <View testID={testID} style={{ gap: theme.space.sm }}>
-        <Ionicons name={icon} size={28} color={theme.colors.graphite} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-        <AppText variant="heading" accessibilityRole="header">
-          {title}
-        </AppText>
-        {description ? <AppText tone="graphite">{description}</AppText> : null}
+      {/* The web's empty state: centred, a 24 pt icon, the title and a muted line, 360 pt at most. */}
+      <View testID={testID} style={[styles.empty, { gap: theme.space.lg, paddingVertical: theme.space.xxl }]}>
+        <Ionicons name={icon} size={24} color={theme.colors.graphite} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+        <View style={{ gap: theme.space.xs }}>
+          <AppText variant="heading" accessibilityRole="header" style={styles.centred}>
+            {title}
+          </AppText>
+          {description ? (
+            <AppText tone="graphite" style={styles.centred}>
+              {description}
+            </AppText>
+          ) : null}
+        </View>
         {action ? (
           <Button
             label={action.label}
             onPress={action.onPress}
             isLoading={action.isLoading}
             variant="secondary"
-            style={{ marginTop: theme.space.sm }}
+            style={styles.centredSelf}
           />
         ) : null}
       </View>
@@ -98,19 +105,25 @@ export function ErrorView({ title, error, onRetry, isRetrying, testID }: ErrorVi
           styles.banner,
           {
             gap: theme.space.sm,
-            padding: theme.space.lg,
-            borderRadius: theme.radius.control,
-            backgroundColor: theme.colors.redPenWash,
-            borderLeftColor: theme.colors.redPen,
+            paddingVertical: theme.space.md,
+            paddingHorizontal: theme.space.lg,
+            borderRadius: theme.radius.banner,
+            backgroundColor: theme.colors.errorMuted,
           },
         ]}>
-        <AppText variant="bodyStrong" tone="redPen">
-          {title}
-        </AppText>
-        <AppText>{errorMessage(error)}</AppText>
-        {onRetry ? (
-          <Button label="Повторить" variant="secondary" onPress={() => asked.retry(onRetry)} isLoading={isRetrying} style={{ marginTop: theme.space.xs }} />
-        ) : null}
+        <Ionicons name="alert-circle" size={20} color={theme.colors.onErrorMuted} style={styles.bannerIcon}
+          accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+        <View style={{ flex: 1, gap: theme.space.xxs }}>
+          <AppText variant="bodyStrong" style={{ color: theme.colors.onErrorMuted, fontFamily: theme.fonts.uiSemiBold }}>
+            {title}
+          </AppText>
+          <AppText variant="caption" style={{ color: theme.colors.onErrorMuted }}>
+            {errorMessage(error)}
+          </AppText>
+          {onRetry ? (
+            <Button label="Повторить" variant="secondary" onPress={() => asked.retry(onRetry)} isLoading={isRetrying} style={{ marginTop: theme.space.xs }} />
+          ) : null}
+        </View>
       </View>
     </Frame>
   )
@@ -119,5 +132,9 @@ export function ErrorView({ title, error, onRetry, isRetrying, testID }: ErrorVi
 const styles = StyleSheet.create({
   frame: { flexGrow: 1 },
   center: { alignItems: 'center', paddingVertical: 24 },
-  banner: { borderLeftWidth: 3 },
+  banner: { flexDirection: 'row', alignItems: 'flex-start' },
+  bannerIcon: { marginTop: 2 },
+  empty: { alignItems: 'center', alignSelf: 'center', width: '100%', maxWidth: 360 },
+  centred: { textAlign: 'center' },
+  centredSelf: { alignSelf: 'center' },
 })

@@ -19,7 +19,7 @@ import { useTheme } from '@/theme'
 import { AppText, Button, Notice } from '@/ui'
 import { Stamp } from '../Stamp'
 
-/** A card: a rounded tinted frame with one group label for screen readers. */
+/** A card: paper with an edge, radius 14 and a light shadow, with one group label for screen readers. */
 export function Card({ label, children, testID }: { label: string; children: ReactNode; testID?: string }) {
   const theme = useTheme()
   return (
@@ -33,21 +33,22 @@ export function Card({ label, children, testID }: { label: string; children: Rea
         borderWidth: 1,
         borderColor: theme.colors.hairline,
         backgroundColor: theme.colors.paper,
+        boxShadow: theme.shadow.card,
       }}>
       {children}
     </View>
   )
 }
 
-/** The kind of a card, as an icon on a mint tile. */
+/** The kind of a card, as an icon on a marker tile. */
 function CardIcon({ icon }: { icon: ComponentProps<typeof Ionicons>['name'] }) {
   const theme = useTheme()
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={{ width: 40, height: 40, borderRadius: theme.radius.control, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.mint }}>
-      <Ionicons name={icon} size={20} color={theme.colors.blue} />
+      style={{ width: 40, height: 40, borderRadius: theme.radius.tile, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.marker }}>
+      <Ionicons name={icon} size={20} color={theme.colors.onMarker} />
     </View>
   )
 }

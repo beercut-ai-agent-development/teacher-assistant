@@ -176,7 +176,7 @@ describe('the draft editor', () => {
         mockScheme.value = 'dark'
         mockScheme.listeners.forEach(listener => listener())
       })
-      expect(screen.getByText('Не сохранено').parent).toHaveStyle({ backgroundColor: palettes.dark.redPenWash })
+      expect(screen.getByText('Не сохранено')).toHaveStyle({ color: palettes.dark.onErrorMuted })
       expect(told(announce, 'Не сохранено. Внутренняя ошибка сервера. Повторите запрос позже.')).toHaveLength(1)
     })
   })

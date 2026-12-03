@@ -12,8 +12,9 @@ export interface PaperSheetProps {
 }
 
 /**
- * A printed handout: square corners, a hairline border, the paper colour. Drafts, previews,
- * publications and materials put their bodies on it (in `AppText variant="reading"`).
+ * A printed handout: square corners, a 1 pt edge, the sheet colour and the web's two-layer sheet
+ * shadow. Drafts, previews, publications and materials put their bodies on it (in
+ * `AppText variant="reading"`, Literata 16/24).
  */
 export function PaperSheet({ children, padding, style, testID }: PaperSheetProps) {
   const theme = useTheme()
@@ -23,9 +24,10 @@ export function PaperSheet({ children, padding, style, testID }: PaperSheetProps
       style={[
         styles.sheet,
         {
-          backgroundColor: theme.colors.paper,
+          backgroundColor: theme.colors.sheet,
           borderColor: theme.colors.hairline,
           borderRadius: theme.radius.none,
+          boxShadow: theme.shadow.sheet,
           padding: padding ?? theme.space.lg,
         },
         style,
@@ -36,5 +38,5 @@ export function PaperSheet({ children, padding, style, testID }: PaperSheetProps
 }
 
 const styles = StyleSheet.create({
-  sheet: { borderWidth: StyleSheet.hairlineWidth * 2 },
+  sheet: { borderWidth: 1 },
 })

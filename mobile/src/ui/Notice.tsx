@@ -1,5 +1,7 @@
-// A block that reports what the server answered: the red pen for errors and outdated versions,
-// the stamp green for done, the highlighter for «ждёт подтверждения», a quiet surface otherwise.
+// A block that reports what the server answered, as the web's banner: a soft fill by status (red
+// for errors and outdated versions, green for done, yellow for «ждёт подтверждения», blue
+// otherwise), its status icon on the left, the title in semibold and the description under it.
+import Ionicons from '@expo/vector-icons/Ionicons'
 import type { ReactNode } from 'react'
 import { StyleSheet, View } from 'react-native'
 
@@ -28,10 +30,10 @@ export function Notice({ tone, title, description, children, isAnnounced = tone 
   useAnnouncement(isAnnounced && spoken(title, description))
   const { colors } = theme
   const look = {
-    error: { fill: colors.redPenWash, rule: colors.redPen, title: 'redPen' as const },
-    success: { fill: colors.surface, rule: colors.stamp, title: 'stamp' as const },
-    pending: { fill: colors.surface, rule: colors.highlighter, title: 'ink' as const },
-    info: { fill: colors.surface, rule: colors.blue, title: 'ink' as const },
+    error: { fill: colors.errorMuted, text: colors.onErrorMuted, icon: 'alert-circle' as const },
+    success: { fill: colors.successMuted, text: colors.onSuccessMuted, icon: 'checkmark-circle' as const },
+    pending: { fill: colors.warningMuted, text: colors.onWarningMuted, icon: 'time' as const },
+    info: { fill: colors.infoMuted, text: colors.onInfoMuted, icon: 'information-circle' as const },
   }[tone]
   return (
     <View
@@ -41,23 +43,32 @@ export function Notice({ tone, title, description, children, isAnnounced = tone 
       style={[
         styles.box,
         {
-          gap: theme.space.xs,
-          padding: theme.space.md,
-          borderRadius: theme.radius.control,
+          gap: theme.space.sm,
+          paddingVertical: theme.space.md,
+          paddingHorizontal: theme.space.lg,
+          borderRadius: theme.radius.banner,
           backgroundColor: look.fill,
-          borderLeftColor: look.rule,
         },
       ]}>
-      <AppText variant="bodyStrong" tone={look.title}>
-        {title}
-      </AppText>
-      {description ? <AppText>{description}</AppText> : null}
-      {children ? <View style={[styles.actions, { gap: theme.space.sm, marginTop: theme.space.xs }]}>{children}</View> : null}
+      <Ionicons name={look.icon} size={20} color={look.text} style={styles.icon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+      <View style={[styles.texts, { gap: theme.space.xxs }]}>
+        <AppText variant="bodyStrong" style={{ color: look.text, fontFamily: theme.fonts.uiSemiBold }}>
+          {title}
+        </AppText>
+        {description ? (
+          <AppText variant="caption" style={{ color: look.text }}>
+            {description}
+          </AppText>
+        ) : null}
+        {children ? <View style={[styles.actions, { gap: theme.space.sm, marginTop: theme.space.xs }]}>{children}</View> : null}
+      </View>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  box: { borderLeftWidth: 4 },
+  box: { flexDirection: 'row', alignItems: 'flex-start' },
+  icon: { marginTop: 2 },
+  texts: { flex: 1 },
   actions: { flexDirection: 'row', flexWrap: 'wrap' },
 })
