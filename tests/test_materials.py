@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agent.tools import SEARCH_LIMIT
 from app.api.main import create_app
 from app.config import Settings
 from app.db.connection import connect
@@ -46,6 +47,56 @@ def test_criteria_section_is_found(conn, clock):  # S3, S10
     assert "db/praktika-4#kriterii-i-shkala" in [h.anchor for h in hits[:3]]
     section = MaterialsStore(conn, clock).get_section("db/praktika-4#kriterii-i-shkala")
     assert "шкала 6 + 4" in section.text and section.section_title == "Критерии и шкала"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "как оценивается практика 4 по базам данных",
+        "Как оценивается практика 4 и какой у неё срок сдачи",
+        "оценка практики 4",
+        "оценивание практики 4",
+        "как оценить практику 4",
+        "какие критерии у практики 4",
+    ],
+)
+def test_a_grading_question_finds_the_criteria_section(conn, clock, query):
+    hits = MaterialsStore(conn, clock).search(course_ids=["db"], query=query, limit=SEARCH_LIMIT)
+    assert "db/praktika-4#kriterii-i-shkala" in [h.anchor for h in hits]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "как оценивается практика 4 по базам данных",
+        "сколько баллов за практику 4",
+        "какие критерии у практики 4",
+    ],
+)
+def test_the_practices_own_scale_outranks_the_general_grading_rule(conn, clock, query):
+    # The answer without the model is written from the first hit.
+    hits = MaterialsStore(conn, clock).search(course_ids=["db"], query=query, limit=SEARCH_LIMIT)
+    assert hits[0].anchor == "db/praktika-4#kriterii-i-shkala"
+
+
+def test_a_grading_and_deadline_question_keeps_the_deadline_section(conn, clock):
+    hits = MaterialsStore(conn, clock).search(
+        course_ids=["db"],
+        query="Как оценивается практика 4 и какой у неё срок сдачи",
+        limit=SEARCH_LIMIT,
+    )
+    anchors = [h.anchor for h in hits]
+    assert "db/metodichka#sroki" in anchors and "db/praktika-4#kriterii-i-shkala" in anchors
+
+
+def test_grading_stems_come_after_the_capped_query_stems(conn, clock):
+    store = MaterialsStore(conn, clock)
+    fillers = " ".join(f"zz{n}" for n in range(18))
+    # 20 stems of the query's own: the added grading stems do not push «JOIN» out.
+    hits = store.search(course_ids=["db"], query=f"оценка {fillers} JOIN", limit=50)
+    assert "db/lekciya-4#inner-join" in [h.anchor for h in hits]  # matched by «JOIN» alone
+    # A grading word past the cap is dropped and brings no group with it.
+    assert store.search(course_ids=["db"], query=f"{fillers} zz18 zz19 оценка") == []
 
 
 def test_search_respects_course_scope_and_empty_inputs(conn, clock):
