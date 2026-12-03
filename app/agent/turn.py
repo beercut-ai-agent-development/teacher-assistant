@@ -485,10 +485,11 @@ class Turn:
         return plan
 
     def echo_deadline(self) -> None:
-        """How the server read a deadline named relative to today, told after the tools from
-        the deadline a draft of this turn was saved with."""
+        """How the server read a deadline named relative to today, or a date without a year
+        that falls in a later year; told after the tools, from the deadline a draft of this
+        turn was saved with."""
         named = self.deadline_in_words
-        if named is None or not named.relative:
+        if named is None or not (named.relative or named.next_year):
             return
         for item in self.reply.drafts:
             draft = self.deps.drafts.get(draft_id=item.id, teacher_id=self.teacher_id)
@@ -496,6 +497,8 @@ class Turn:
             if saved is not None and saved.astimezone(TZ).date() == named.at.date():
                 self.parts.append(
                     render.deadline_named(saved, named.phrase, same_weekday=named.same_weekday)
+                    if named.relative
+                    else render.deadline_year(saved, named.phrase)
                 )
                 return
 

@@ -267,6 +267,13 @@ def deadline_named(at: datetime, phrase: str, *, same_weekday: bool) -> str:
     return text
 
 
+def deadline_year(at: datetime, phrase: str) -> str:
+    """How the server read a date written without a year that falls in a later year."""
+    return (
+        f"Срок: {_deadline(at)} — в «{phrase}» нет года, поэтому это {at.astimezone(TZ).year} год."
+    )
+
+
 def deadline_in_past(at: datetime) -> str:
     return f"Срок {_deadline(at)} уже прошёл, поэтому не сохранён. Назовите новый срок."
 
