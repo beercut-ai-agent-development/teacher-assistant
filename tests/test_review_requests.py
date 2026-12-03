@@ -304,3 +304,83 @@ def test_the_history_marks_a_pasted_work_without_its_text(deps):  # N8
     assert deps.conversations.user_texts(cid) == [
         f"{S10_TEXT}\n[приложена работа студента, 3 строки]"
     ]
+
+
+# --- review round 3 ---------------------------------------------------------------------------
+
+ANNOUNCEMENT_EDIT = "Напиши в объявлении: Студенты! Проверьте работу перед сдачей"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        ANNOUNCEMENT_EDIT,  # R1: a first sentence that asks to write is no opening
+        "Укажи в задании. Проверьте решение на базе shop",
+        "Сформулируй последнюю строку так: Внимание! Проверьте работу перед сдачей",
+        "Объявление для ИС-21\nПроверьте работы перед сдачей",
+        "Сделай текст таким. Студенты! Проверьте работы, срок до пятницы.",
+        "Студенты! Проверьте работу перед сдачей",
+    ],
+)
+def test_a_sentence_for_the_students_is_no_review_request(text):
+    assert not asks_review(text) and not asks_review(text, work_waiting=True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Спасибо. А теперь проверь решения ИС-21",
+        "Добрый день, коллеги! Оцените работы ИС-21",
+        "Можешь проверять работы? Проверь работу Иванова",
+        "Привет\nПроверь работу Петрова",
+    ],
+)
+def test_a_greeting_or_a_question_may_open_a_review_request(text):  # R1
+    assert asks_review(text)
+
+
+def test_an_edit_that_quotes_a_review_phrase_is_applied(deps):  # R1
+    cid = deps.conversations.create(TEACHER)
+    draft = current_draft(deps, cid)
+    agent, _ = make_agent(
+        [plan(edit=True), said(line_reply(1, "Студенты! Проверьте работу перед сдачей."))]
+    )
+    reply = ask(agent, deps, cid, ANNOUNCEMENT_EDIT)
+    assert steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body == "Студенты! Проверьте работу перед сдачей."
+
+
+def test_an_edit_set_aside_for_a_review_is_named(deps):  # R1: never silently
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid)
+    agent, _ = make_agent([plan(edit=True, deadline="04.12.2026 23:59")])
+    reply = ask(agent, deps, cid, "Проверь работы и поставь срок до пятницы")
+    assert steps(reply) == [("update_draft", "ok")]
+    assert reply.text.index("Черновик обновлён") < reply.text.index(render.REVIEW_EDIT_SET_ASIDE)
+
+
+def test_a_review_request_with_a_draft_open_says_the_text_is_unchanged(deps):  # R1
+    cid = deps.conversations.create(TEACHER)
+    current_draft(deps, cid)
+    agent, _ = make_agent([plan(edit=True, group="ИС-21")])
+    reply = ask(agent, deps, cid, REAL_TEXT)
+    assert reply.text.startswith(f"{render.REVIEW_HOW_TO_ATTACH}\n\n{render.REVIEW_EDIT_SET_ASIDE}")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Проверь Мой запрос:\nSELECT 1",  # R4: no surname
+        "Проверь Вот это:\nselect 1",
+        "Проверь Синтаксис:\nSELECT 1",
+        "Проверь Иванова запрос:\nSELECT 1",  # the teacher's own query, a surname or not
+    ],
+)
+def test_a_capitalised_word_is_no_student(text):
+    assert pasted_work(text) is None
+
+
+@pytest.mark.parametrize("name", ["Иванова", "Петровой", "Smith"])
+def test_a_surname_before_a_pasted_work(name):  # R4
+    assert pasted_work(f"Проверь {name}:\nSELECT 1") == (f"Проверь {name}", "SELECT 1")

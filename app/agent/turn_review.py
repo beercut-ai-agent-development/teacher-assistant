@@ -45,12 +45,20 @@ _LEAD_INS = frozenset(
         "заодно",
     }
 )
-# What may open a message before the request: a first sentence («Добрый день! Проверь…») or a
-# greeting before a comma («Здравствуйте, проверьте…»). «Студенты, проверьте…» is no request.
+# What may open a message before the request: a greeting or thanks («Добрый день, коллеги!
+# Проверь…», «Здравствуйте, проверьте…»), an opener («Итак, …») or a question. Any other
+# sentence is the teacher's own text: «Студенты! Проверьте работу…» is no request to check one.
 _OPENING = re.compile(
-    r"[^.!?…\n]*?(?:[.!?…]+\s+|\n\s*)"
-    r"|\s*(?:привет|здравствуй|здравствуйте|добрый|доброе|доброго|спасибо|благодарю|отлично"
-    r"|хорошо|ок|окей|итак)(?!\w)[^,.!?…\n]*,\s*",
+    r"\s*(?:(?:привет\w*|здравствуй\w*|добр(?:ый|ое|ого)\s+\w+|спасибо(?:\s+большое)?"
+    r"|благодарю|отлично|хорошо|ок|окей|итак|а|теперь|ещ[её]|и|также|тогда|так|ну)"
+    r"(?:[ \t]*,?[ \t]*коллеги)?[ \t]*(?:[,.!…]+[ \t]*\n?\s*|\n\s*)"
+    r"|[^.!?…\n:]*\?+\s*)",
+    re.IGNORECASE,
+)
+# A question that asks to write or edit opens nothing: «Можешь написать объявление? Проверьте…».
+_WRITING = re.compile(
+    r"(?<!\w)(?:напиш|напис|укаж|указ|сформулир|сдела|добав|впиш|допиш|замен|исправ|перепиш"
+    r"|встав)\w*",
     re.IGNORECASE,
 )
 _REVIEW_VERBS = frozenset(
@@ -114,7 +122,8 @@ _WORK_NOUNS = frozenset(
 _WORK_STEMS = ("решени", "домашк", "лабораторн", "контрольн", "сдач")
 # «Проверь запрос: SELECT …» asks about the teacher's own SQL, not a student's work.
 _NOT_PASTED = ("запрос", "пример", "задани")
-_SURNAME = re.compile(r"[А-ЯЁ][а-яё]+")  # «Проверь Иванова: SELECT …»
+# A student named after the verb, in the genitive: «Проверь Иванова: SELECT …».
+_SURNAME = re.compile(r"[А-ЯЁ][а-яё]{2,}(?:ова|ева|ёва|ина|ына|ского|цкого|ой|ого)|[A-Z][a-z]{2,}")
 # A work pasted into the message: SQL that starts a line or follows a colon. SQL inside a
 # sentence («Что вернёт запрос SELECT …?») is a question, not a work.
 _PASTED_SQL = re.compile(
@@ -145,7 +154,7 @@ def _review_words(text: str) -> list[str] | None:
         if words is not None:
             return words
         opening = _OPENING.match(plain, start)
-        if opening is None:
+        if opening is None or _WRITING.search(opening.group()):
             return None
         start = opening.end()
     return None
@@ -182,15 +191,20 @@ def pasted_work(text: str) -> tuple[str, str] | None:
     """The request and the work of a message that asks to check SQL pasted after it.
 
     «Проверь по практике 4: SELECT …» gives («Проверь по практике 4», «SELECT …»). The request
-    names a work («работу», «решение», «практике 4») or a student («Проверь Иванова:»), or
-    is the verb alone («Проверь:»).
+    names a work («работу», «решение», «практике 4») or a student («Проверь Иванова:») and
+    not the teacher's own query or example, or is the verb alone («Проверь:»).
     """
     for match in _PASTED_SQL.finditer(text):
         request = text[: match.start("sql")].strip().removesuffix(":").strip()
         words = _review_words(request)
         if words is None or (words and _lower(words[0]).startswith(_NOT_PASTED)):
             continue
-        if not words or _names_work(words) or work_named(request) or _SURNAME.fullmatch(words[0]):
+        student = (
+            bool(words)
+            and _SURNAME.fullmatch(words[0]) is not None
+            and not any(_lower(word).startswith(_NOT_PASTED) for word in words[1:])
+        )
+        if not words or _names_work(words) or work_named(request) or student:
             return request, text[match.start("sql") :].strip()
     return None
 
@@ -212,6 +226,8 @@ def without_work(turn: Turn) -> None:
     work named in the request will be checked by, quoted from the materials. No draft changes.
     """
     turn.parts.append(render.REVIEW_HOW_TO_ATTACH)
+    if turn.edit_set_aside:
+        turn.parts.append(render.REVIEW_EDIT_SET_ASIDE)
     query = turn.plan.search or work_named(turn.question)
     if not query:
         return

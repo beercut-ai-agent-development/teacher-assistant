@@ -46,7 +46,9 @@ _KEEP = re.compile(
     r"(?<!\w)(?:оставь|оставьте|сохрани|сохраните|не\s+трогай|не\s+трогайте|не\s+меняй"
     r"|не\s+меняйте|как\s+есть|без\s+изменений)(?!\w)"
 )
-_CLAUSE = re.compile(r"[,.;!?\n]|(?<!\w)но(?!\w)")
+_CLAUSE = re.compile(
+    r"[,.;!?\n]|(?<!\w)но(?!\w)|(?<!\w)и(?=\s+(?:не\s+трогай|не\s+меняй|оставь|сохрани))"
+)
 # Kinds shortened as a whole, the quotes from the materials aside. A lesson plan (its minutes)
 # and feedback (its points) are shortened one line at a time.
 _SHORTENED_WHOLE = frozenset({DraftKind.ASSIGNMENT, DraftKind.ANNOUNCEMENT})
@@ -83,6 +85,8 @@ def current_draft_work(turn: Turn) -> None:
         )
         if note is not None:
             turn.parts.append(note)
+    if turn.edit_set_aside:
+        turn.parts.append(render.REVIEW_EDIT_SET_ASIDE)
     if turn.plan.publish:
         turn.publish()
 

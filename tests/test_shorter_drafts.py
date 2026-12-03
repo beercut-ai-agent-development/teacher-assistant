@@ -386,3 +386,17 @@ def test_a_quote_named_to_keep_it_is_no_request_to_shorten_it(deps, text):
     new = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current
     assert new.version == 2 and steps(reply) == [("update_draft", "ok")]
     assert new.body.endswith(SHORT_SUGGESTIONS)
+
+
+# --- review round 3 ---------------------------------------------------------------------------
+
+
+def test_a_quote_kept_after_and_does_not_protect_the_one_before(deps):  # R6
+    agent, llm = gigachat_agent(plan(edit=True))
+    cid = deps.conversations.create(TEACHER)
+    made = ask(agent, deps, cid, ASSIGNMENT_TEXT)
+    calls = len(llm.systems)
+    reply = ask(agent, deps, cid, "Сократи условие и не трогай критерии")
+    assert reply.text == render.shorten_only_quotes(["Условие"], whole_draft=False)
+    assert len(llm.systems) == calls + 1  # the planner only
+    assert deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current.version == 1

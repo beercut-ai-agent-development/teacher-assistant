@@ -219,6 +219,7 @@ class Turn:
         self.draft_sources: list[SourceRef] = []
         self.saved_kinds: set[str] = set()
         self.deadline_in_words: NamedDeadline | None = None  # «до пятницы», resolved
+        self.edit_set_aside = False  # the planner's edit of the current draft, for a review
 
     # --- 4.1 the plan -------------------------------------------------------------------------
 
@@ -305,6 +306,8 @@ class Turn:
             return plan, False
         if not turn_review.asks_review(self.question, work_waiting=waiting):
             return plan, False
+        # Without a work the reply says the draft's text was not changed: never silently.
+        self.edit_set_aside = plan.edit and not waiting and self.current_draft() is not None
         plan = plan.model_copy(update={"edit": False})
         return plan, not (waiting or plan.deadline or plan.publish)
 
