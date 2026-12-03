@@ -13,7 +13,7 @@ from app.agent.drafting import LessonPlanFields
 from app.agent.grounding import named_deadline, stated_dates, stated_times
 from app.agent.offline import SMALL_TALK, OfflineLLM
 from app.agent.plan import PLAN_RULES
-from app.agent.skills import skill
+from app.agent.skills import sample_lines, skill
 from app.llm.client import ChatMessage, LLMError, LLMResponse, ScriptedLLM
 from app.sources.materials import Section
 from tests.helpers import ask, make_agent, plan, said
@@ -66,6 +66,8 @@ CARRIED = [
     ("DECK_SYSTEM", "DECK_RULES", "deck"),
     ("REVIEW_ADVICE_SYSTEM", "REVIEW_ADVICE_RULES", "review"),
 ]
+# The skills that end with a sample; the chat and the slide points have none.
+SAMPLED = [name for name in NAMES if name not in ("chat", "slide-points")]
 
 
 def _file(name):
@@ -128,6 +130,53 @@ def test_a_creative_piece_starts_with_itself_and_has_no_images():
     rule = next(line for line in skill("creative").splitlines() if "вступлени" in line)
     assert rule.startswith("- ") and "сразу" in rule and "без картинок" in rule.lower()
     assert "Без картинок и ссылок на картинки." in skill("chat")
+
+
+def test_the_skills_with_a_sample():
+    assert [name for name in NAMES if _example(skill(name))] == SAMPLED
+
+
+@pytest.mark.parametrize("name", SAMPLED)
+def test_a_sample_says_it_is_not_to_be_copied(name):
+    """On the stand GigaChat wrote the creative sample poem word for word before its joke."""
+    header = next(line for line in skill(name).splitlines() if line.startswith("Образец"))
+    assert header.endswith(" — не повторяй его в ответе:")
+
+
+def test_sample_lines_are_the_lines_after_the_header_normalized():
+    assert sample_lines("creative") == frozenset(
+        {
+            "есть у строки свой номер — ключ",
+            "он не пустой и не двойной",
+            "и, как сквозь тучи солнца луч",
+            "найдёт её запрос любой",
+        }
+    )
+    explain = sample_lines("explain")
+    assert "первичный ключ — столбец, значение которого однозначно определяет строку таблицы" in (
+        explain
+    )
+    assert "create table students (id int primary key, name text)" in explain
+
+
+def test_sample_lines_leave_out_the_header_the_note_and_short_lines():
+    """«```sql» and «```» are shorter than 12 characters; the deck's note on its one slide is
+    the skill's rule, not the sample."""
+    assert not any(line.startswith("```") for line in sample_lines("explain"))
+    deck = sample_lines("deck")
+    assert len(deck) == 1 and next(iter(deck)).startswith('{"title": "транзакция: всё или ничего"')
+    for name in SAMPLED:
+        lines = sample_lines(name)
+        assert lines and all(len(line) >= 12 for line in lines)
+        assert not any(line.startswith(("образец", "это только")) for line in lines)
+
+
+def test_a_skill_without_a_sample_has_no_sample_lines():
+    assert sample_lines("chat") == frozenset() == sample_lines("slide-points")
+
+
+def test_sample_lines_are_read_once():
+    assert sample_lines("explain") is sample_lines("explain")
 
 
 @pytest.mark.parametrize("name", NAMES)

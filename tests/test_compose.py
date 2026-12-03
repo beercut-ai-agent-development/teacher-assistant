@@ -29,6 +29,7 @@ from app.agent.compose import (
     general_answer,
     lesson_plan_fields,
     renumber_citations,
+    review_comment,
     revision,
     slides_points,
     small_talk,
@@ -999,6 +1000,152 @@ def test_replies_without_images_keep_their_citations_and_code():
     assert general_answer(scripted(general), history=history) == general
 
 
+# The stand, real GigaChat, «Расскажи анекдот про базы данных»: the creative skill's sample poem
+# came word for word before the joke.
+SAMPLE_POEM = (
+    "Есть у строки свой номер — ключ,\n"
+    "Он не пустой и не двойной.\n"
+    "И, как сквозь тучи солнца луч,\n"
+    "Найдёт её запрос любой."
+)
+SQL_JOKE = (
+    "Один программист спрашивает другого: «Почему ты всегда отвечаешь «SELECT * FROM Users WHERE"
+    " username = 'John' AND password = 'secret'»?». Второй отвечает: «Просто так проще, чем"
+    " каждый раз вспоминать запрос»."
+)
+POEM_LINE = "Он не пустой и не двойной."
+ASK = [ChatMessage(role="user", content="?")]
+
+
+def _sample(name):
+    """The sample of skill `name` as the model would copy it: the lines after its header."""
+    return skill(name).partition("\nОбразец")[2].partition("\n")[2]
+
+
+def _creative(text):
+    return small_talk(scripted(text), history=ASK, context=CONTEXT, creative=True)
+
+
+def test_the_sample_poem_leaves_the_joke():
+    assert SAMPLE_POEM in skill("creative")
+    history = [ChatMessage(role="user", content="Расскажи анекдот про базы данных")]
+    llm = scripted(f"{SAMPLE_POEM}\n\n{SQL_JOKE}")
+    assert small_talk(llm, history=history, context=CONTEXT, creative=True) == SQL_JOKE
+
+
+def test_a_poem_that_is_the_sample_comes_back_as_it_is():
+    """«Напиши стих про первичный ключ» may get the sample poem: then it is the answer itself."""
+    history = [ChatMessage(role="user", content="Напиши стих про первичный ключ")]
+    llm = scripted(SAMPLE_POEM)
+    assert small_talk(llm, history=history, context=CONTEXT, creative=True) == SAMPLE_POEM
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        pytest.param(f"Начало.\n{POEM_LINE}\nКонец.", "Начало.\nКонец.", id="a-copied-line"),
+        pytest.param(
+            "Начало.\n  ОН НЕ  пустой и не ДВОЙНОЙ!\nКонец.",
+            "Начало.\nКонец.",
+            id="case-spaces-and-the-stop",
+        ),
+        pytest.param(
+            f"Начало.\n\n{POEM_LINE}\n\n\nКонец.",
+            "Начало.\n\nКонец.",
+            id="no-blank-run-where-it-stood",
+        ),
+        pytest.param(f"{POEM_LINE}\n\nКонец.", "Конец.", id="no-leading-blank-line"),
+        pytest.param(
+            f"Пример:\n```\n{POEM_LINE}\n```\nКонец.",
+            f"Пример:\n```\n{POEM_LINE}\n```\nКонец.",
+            id="fenced-code-stays",
+        ),
+        pytest.param(f"Строка: {POEM_LINE}", f"Строка: {POEM_LINE}", id="a-part-stays"),
+        pytest.param(
+            f"{POEM_LINE}\n```\nSELECT 1;\n```",
+            f"{POEM_LINE}\n```\nSELECT 1;\n```",
+            id="only-code-would-be-left",
+        ),
+        pytest.param(
+            f"{POEM_LINE}\n\n  \n{POEM_LINE}",
+            f"{POEM_LINE}\n\n  \n{POEM_LINE}",
+            id="only-blank-lines-would-be-left",
+        ),
+    ],
+)
+def test_a_creative_reply_loses_the_sample_lines(text, shown):
+    assert _creative(text) == shown
+
+
+# Each prose reply whose prompt's sample never reaches the teacher, and the skill it carries.
+GUARDED_CALLS = [
+    pytest.param(
+        lambda llm: small_talk(llm, history=ASK, context=CONTEXT, creative=True),
+        "creative",
+        id="small_talk",
+    ),
+    pytest.param(
+        lambda llm: announcement(llm, request="Напиши", course_title="Базы данных", group=None),
+        "announcement",
+        id="announcement",
+    ),
+    pytest.param(
+        lambda llm: suggestions(llm, title="Практика 4", sections=[SECTION]),
+        "assignment",
+        id="suggestions",
+    ),
+    pytest.param(
+        lambda llm: review_comment(llm, work="SELECT 1;", criteria=[]), "review", id="review"
+    ),
+]
+# The explanation and the quiz: their samples are correct content on their own topics, and the
+# demo course is «Базы данных», so «что такое первичный ключ?» may get the sample's definition.
+UNGUARDED_CALLS = [
+    pytest.param(lambda llm: general_answer(llm, history=ASK), "explain", id="general_answer"),
+    pytest.param(
+        lambda llm: general_answer(llm, history=ASK, quiz=True), "quiz", id="general_quiz"
+    ),
+    pytest.param(
+        lambda llm: answer(llm, question="Что сдавать?", sections=[SECTION]), "explain", id="answer"
+    ),
+    pytest.param(
+        lambda llm: answer(llm, question="Придумай вопросы", sections=[SECTION], quiz=True),
+        "quiz",
+        id="answer_quiz",
+    ),
+]
+
+
+@pytest.mark.parametrize(("call", "name"), GUARDED_CALLS)
+def test_a_reply_loses_the_sample_of_its_prompt(call, name):
+    assert call(scripted(f"Своя строка.\n\n{_sample(name)}")) == "Своя строка."
+
+
+@pytest.mark.parametrize(("call", "name"), GUARDED_CALLS)
+def test_a_reply_that_is_the_sample_comes_back_as_it_is(call, name):
+    """With no line of its own left, the sample is the answer itself."""
+    assert call(scripted(_sample(name))) == _sample(name)
+
+
+@pytest.mark.parametrize(("call", "name"), UNGUARDED_CALLS)
+def test_an_explanation_or_a_quiz_keeps_its_sample(call, name):
+    for text in (_sample(name), f"Своя строка.\n\n{_sample(name)}"):
+        assert call(scripted(text)) == text
+
+
+@pytest.mark.parametrize(("call", "name"), GUARDED_CALLS + UNGUARDED_CALLS)
+def test_a_reply_without_the_sample_is_kept_as_it_is(call, name):
+    reply = "Первичный ключ задаёт строку.\n\n\n\n```sql\nCOMMIT;\n```\n\n\n- Конец!"
+    assert call(scripted(reply)) == reply
+
+
+@pytest.mark.parametrize(("call", "name"), GUARDED_CALLS + UNGUARDED_CALLS)
+def test_an_empty_reply_is_still_bad_response(call, name):
+    with pytest.raises(LLMError) as error:
+        call(scripted(" \n\n "))
+    assert error.value.code == "bad_response"
+
+
 def test_renumber_citations():
     text = "Шкала [3][1]. Формат [03], см. [7] и [0][9]. Снова [1].\n[3] Строка."
     cited = cited_numbers(text, 3)
@@ -1135,3 +1282,35 @@ def test_list_marks_the_model_wrote_are_stripped_from_slides_points():  # final 
 )
 def test_states_points(text, scored):
     assert states_points(text) is scored
+
+
+# The same sample line copied with another list mark, in quotes or in emphasis is still its copy.
+HINT = "Подсказка: подумайте, что произойдёт, если второй UPDATE упадёт с ошибкой."
+
+
+def _suggested(text):
+    return suggestions(scripted(text), title="Практика 4", sections=[SECTION])
+
+
+@pytest.mark.parametrize(
+    "copy",
+    [
+        pytest.param(f"* {HINT}", id="star"),
+        pytest.param(f"1. {HINT}", id="number-and-dot"),
+        pytest.param(f"12) {HINT}", id="number-and-bracket"),
+        pytest.param(f"• {HINT}", id="bullet"),
+        pytest.param(f"**{HINT}**", id="bold"),
+        pytest.param(f"- «{HINT}»", id="quoted"),
+    ],
+)
+def test_a_sample_line_with_another_mark_is_dropped(copy):
+    assert _suggested(f"- Своя строка про транзакции.\n{copy}") == "- Своя строка про транзакции."
+
+
+def test_a_quoted_sample_poem_line_is_dropped():
+    assert _creative("Начало.\n«Есть у строки свой номер — ключ,»\nКонец.") == "Начало.\nКонец."
+
+
+def test_a_line_that_only_shares_a_prefix_with_the_sample_stays():
+    own = "- Подсказка: подумайте о блокировках."
+    assert _suggested(f"{own}\n- {HINT}") == own
