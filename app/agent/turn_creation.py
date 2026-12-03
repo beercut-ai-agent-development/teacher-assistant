@@ -25,6 +25,7 @@ from app.drafts import DraftKind
 from app.llm.client import LLMError
 from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
+from app.sources.text import stem_tokens
 
 if TYPE_CHECKING:
     from app.agent.turn import Turn
@@ -102,6 +103,15 @@ def create(turn: Turn) -> None:
         turn.parts.append(render.sources_block(list(enumerate(turn.draft_sources, start=1))))
 
 
+def _pointed_at(turn: Turn, lesson: dict[str, Any]) -> bool:
+    """Whether the teacher pointed at the lesson: by time (the plan names a period) or by its
+    topic (a stem shared with the question or the plan's search)."""
+    if turn.plan.schedule != "none":
+        return True
+    asked = set(stem_tokens(f"{turn.question} {turn.plan.search}"))
+    return not asked.isdisjoint(stem_tokens(lesson["topic"]))
+
+
 def _draft_group(turn: Turn, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
     if lesson is not None:
         return lesson["group"]
@@ -164,6 +174,8 @@ def _slides(
     settled: formats.Settled,
 ) -> bool:
     """Build the deck; False if the model failed and the other kinds must wait."""
+    if lesson is not None and not _pointed_at(turn, lesson):
+        lesson = None  # a deck on another topic: its own material names it
     try:
         points = compose.slides_points(turn.llm, sections=context, constrained=turn.constrained)
     except LLMError as exc:

@@ -1925,6 +1925,92 @@ def test_slides_with_a_draft_and_a_publish_request_keep_publishing(deps):
     assert render.NOT_PUBLISHABLE not in (reply.text)
 
 
+# A lecture the teacher added on the stand, trimmed: the same headings, one code block.
+OWASP_TITLE = "Лекция 5. Безопасность веб-приложений: OWASP Top 10:2025"
+OWASP_GOALS = (
+    "- Знать десять категорий рисков OWASP Top 10:2025 и приводить пример каждой.\n"
+    "- Находить SQL-инъекцию в коде и исправлять её параметризованным запросом.\n"
+    "- Проверять права доступа к записям на сервере и в запросе к базе данных."
+)
+OWASP_OVERVIEW = (
+    "OWASP — открытое сообщество, которое публикует рейтинг самых критичных рисков"
+    " безопасности веб-приложений. A05 — внедрение (Injection), в том числе SQL-инъекции."
+)
+OWASP_MD = (
+    f"# {OWASP_TITLE}\n\n## Цели занятия\n\n{OWASP_GOALS}\n\n"
+    f"## Что такое OWASP Top 10\n\n{OWASP_OVERVIEW}\n\n"
+    "## A05. SQL-инъекция: пример\n\n"
+    "Уязвимый код склеивает текст запроса со строкой, которую ввёл пользователь."
+    " Защита — параметризованный запрос.\n\n"
+    "```python\n"
+    'sql = "SELECT id, role FROM users WHERE login = \'" + login + "\'"\n'
+    'cursor.execute("SELECT id, role FROM users WHERE login = %s", (login,))\n'
+    "```\n\n"
+    "## Задание\n\n"
+    "- Найдите запрос, собранный склейкой строк, и перепишите его параметризованным.\n"
+    "- Добавьте в запрос выборки заказа проверку владельца записи.\n"
+)
+OWASP_TEXT = "Сделай презентацию по OWASP Top 10 с примерами по курсу «Базы данных»"
+# «:» is not allowed in a file name; the course has one group, so the deck names it.
+OWASP_FILE = "Лекция 5. Безопасность веб-приложений OWASP Top 10 2025, ИС-21.pptx"
+
+
+def add_owasp_lecture(deps):
+    """The lecture as `PUT /api/materials/db/owasp-top-10` stores it."""
+    deps.materials.put_document(
+        course_id="db", slug="owasp-top-10", title=OWASP_TITLE, kind="note", markdown=OWASP_MD
+    )
+
+
+def owasp_plan(**over):
+    fields = {"search": "OWASP Top 10 примеры", "course": "Базы данных", "make": ["slides"]}
+    return plan(**{**fields, **over})
+
+
+def test_a_deck_on_another_topic_than_the_next_lesson_is_named_after_its_material(deps):
+    add_owasp_lecture(deps)
+    agent, _ = make_agent([owasp_plan(), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), OWASP_TEXT)
+    assert reply.status == "ok"
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == OWASP_FILE
+    assert reply.text.startswith(f"Презентация готова: {OWASP_FILE}, слайдов: 5.")
+    title = deck.slides[0]
+    # No lesson: the group is the course's only one, as for any deck without a lesson.
+    assert title.shapes.title.text == OWASP_TITLE
+    assert title.placeholders[1].text == "Базы данных, группа ИС-21"
+    assert slide_texts(deck.slides[1]) == [
+        line.removeprefix("- ") for line in OWASP_GOALS.splitlines()
+    ]
+
+
+def test_a_deck_on_the_lesson_topic_takes_the_lesson_without_a_schedule(deps):
+    agent, _ = make_agent([s9_plan(schedule="none"), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx" and deck.slides[0].shapes.title.text == "SQL JOIN"
+
+
+def test_a_deck_for_the_next_lesson_takes_its_topic(deps):
+    add_owasp_lecture(deps)
+    agent, _ = make_agent(
+        [plan(schedule="next", course="Базы данных", make=["slides"]), points_reply()]
+    )
+    text = "Сделай презентацию к следующему занятию по базам данных"
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx" and deck.slides[0].shapes.title.text == "SQL JOIN"
+    assert deck.slides[0].placeholders[1].text == "Базы данных, группа ИС-21"
+
+
+def test_an_offline_deck_on_another_topic_is_named_after_its_material(deps):
+    add_owasp_lecture(deps)
+    reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), OWASP_TEXT)
+    assert reply.status == "ok" and reply.offline is True
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == OWASP_FILE and deck.slides[0].shapes.title.text == OWASP_TITLE
+
+
 # --- review of a submission -------------------------------------------------------------------
 
 S10_TEXT = "Проверь работу по практике 4 для ИС-21"
