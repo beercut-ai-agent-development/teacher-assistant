@@ -543,15 +543,23 @@ class Turn:
         return result
 
     def search(
-        self, query: str, *, empty_text: str | None = None, allow_empty: bool = False
+        self,
+        query: str,
+        *,
+        empty_text: str | None = None,
+        allow_empty: bool = False,
+        ask_course: bool = True,
     ) -> tuple[list[SectionHit] | None, str]:
         """The hits of the search (None when a server text ends the turn) and the tool's status.
 
         `empty_text` replaces the server's text for a search that found nothing; with
-        `allow_empty` such a search gives no hits and no text, and the turn goes on.
+        `allow_empty` such a search gives no hits and no text, and the turn goes on. Without
+        `ask_course` hits in several courses give no hits and no question either.
         """
         course_title = None if self.course is None else self.course["title"]
         result = self.tool("search_course", query=query, course=self._course_id())
+        if result.status == "needs_clarification" and not ask_course:
+            return [], result.status
         if result.status == "needs_clarification":
             self.ask_course(result.data["courses"])
             return None, result.status

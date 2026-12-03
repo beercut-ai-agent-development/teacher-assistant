@@ -8,7 +8,8 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from app.agent.drafting import first_sentence
+from app.agent.drafting import first_sentence, nothing_on
+from app.agent.drafting import where as where
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -53,6 +54,13 @@ DATE_GUARD_NOTE = (
 DATE_GUARD_DRAFT = (
     "Модель добавила дату, которой нет в ваших сообщениях и материалах ({dates})."
     " Черновик не изменён. Назовите дату явно и повторите запрос."
+)
+DATE_GUARD_DECK = (
+    "Модель добавила дату, которой нет в ваших сообщениях ({dates}). Презентация не создана."
+    " Назовите дату явно и повторите запрос."
+)
+DECK_BAD_FORMAT = (
+    "Модель ответила не в том формате, презентацию собрать не удалось — повторите запрос."
 )
 SUGGESTIONS_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому задание сохранено без предложений."
@@ -253,38 +261,60 @@ def slides_ready(name: str, count: int) -> str:
     )
 
 
-def deck_suggested(course_title: str, topic: str) -> str:
-    """The reply to a deck the model wrote: the materials have no such topic."""
+def deck_suggested(searched: str, about: str) -> str:
+    """The reply to a deck the model wrote: `searched` (`where`) has nothing `about` the topic,
+    which is quoted as the teacher named it («по нормализации»)."""
     return (
-        f"В материалах курса «{course_title}» нет темы «{topic}», поэтому содержание презентации"
-        " — предложение ассистента, а не материал курса. Проверьте его перед занятием."
-        " Чтобы презентация опиралась на ваши материалы, добавьте их в разделе «Материалы»."
+        f"{nothing_on(searched, about)}, поэтому содержание презентации — предложение"
+        " ассистента, а не материал курса. Проверьте его перед занятием. Чтобы презентация"
+        " опиралась на ваши материалы, добавьте их в разделе «Материалы»."
     )
 
 
-def deck_needs_model(course_title: str, request: str) -> str:
-    """`request` is the topic as the teacher wrote it, in any case: «по нормализации»."""
+def deck_needs_model(searched: str, about: str) -> str:
     return (
-        f"В материалах курса «{course_title}» нет ничего по запросу «{request}», а без модели"
-        " презентацию на такую тему не составить. Повторите запрос, когда модель будет доступна,"
-        " или добавьте материал по теме в разделе «Материалы»."
+        f"{nothing_on(searched, about)}, а без модели презентацию на такую тему не составить."
+        " Повторите запрос, когда модель будет доступна, или добавьте материал по теме"
+        " в разделе «Материалы»."
     )
 
 
-def plan_suggested(course_title: str, topic: str) -> str:
+def plan_suggested(searched: str, about: str) -> str:
     """The reply to a lesson plan whose stages the model wrote: the materials have no such topic."""
     return (
-        f"В материалах курса «{course_title}» нет темы «{topic}», поэтому этапы плана"
-        " — предложение ассистента, а не материал курса. Проверьте план перед занятием."
-        " Чтобы план опирался на ваши материалы, добавьте их в разделе «Материалы»."
+        f"{nothing_on(searched, about)}, поэтому этапы плана — предложение ассистента,"
+        " а не материал курса. Проверьте план перед занятием. Чтобы план опирался на ваши"
+        " материалы, добавьте их в разделе «Материалы»."
     )
 
 
-def plan_needs_model(course_title: str, topic: str) -> str:
+def plan_needs_model(searched: str, about: str) -> str:
     return (
-        f"В материалах курса «{course_title}» нет темы «{topic}», а без модели этапы плана"
-        " не составить, поэтому план не создан. Повторите запрос, когда модель будет доступна,"
-        " или добавьте материал по теме в разделе «Материалы»."
+        f"{nothing_on(searched, about)}, а без модели этапы плана не составить, поэтому план"
+        " не создан. Повторите запрос, когда модель будет доступна, или добавьте материал"
+        " по теме в разделе «Материалы»."
+    )
+
+
+_WEEKDAYS_ACCUSATIVE = (
+    "в понедельник",
+    "во вторник",
+    "в среду",
+    "в четверг",
+    "в пятницу",
+    "в субботу",
+    "в воскресенье",
+)
+
+
+def schedule_differs(lesson: dict[str, Any], kind: str, about: str) -> str:
+    """The line that says the day's lesson has another topic than the one the teacher asked
+    for: «По расписанию у ИС-21 в среду (02.12.2026) — SQL JOIN; презентация по агрегации, как
+    вы просили.»"""
+    day = datetime.strptime(lesson["date"], "%d.%m.%Y").date()
+    return (
+        f"По расписанию у {lesson['group']} {_WEEKDAYS_ACCUSATIVE[day.weekday()]}"
+        f" ({lesson['date']}) — {lesson['topic']}; {kind} {about}, как вы просили."
     )
 
 

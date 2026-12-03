@@ -11,7 +11,13 @@ from app.clock import Clock
 from app.db.connection import write_transaction
 from app.demo.flags import get_demo_flag
 from app.sources.schedule import SourceUnavailable
-from app.sources.text import STEM_VERSION, expand_query_stems, slugify, stem_tokens
+from app.sources.text import (
+    STEM_VERSION,
+    expand_query_stems,
+    slugify,
+    stem_tokens,
+    with_synonyms,
+)
 
 _HEADING_RE = re.compile(r"^#{2,3}\s+(.*\S)\s*$")
 _TITLE_RE = re.compile(r"^#\s+")
@@ -254,7 +260,8 @@ class MaterialsStore:
     def search(self, *, course_ids: list[str], query: str, limit: int = 5) -> list[SectionHit]:
         self.require_available()
         # The cap counts only the query's own stems; the scale stems of a grading query come after.
-        stems = expand_query_stems(list(dict.fromkeys(stem_tokens(query)))[:SEARCH_MAX_STEMS])
+        stems = list(dict.fromkeys(stem_tokens(query)))[:SEARCH_MAX_STEMS]
+        stems = expand_query_stems(with_synonyms(stems))
         limit = min(max(limit, 1), SEARCH_MAX_LIMIT)
         if not stems or not course_ids:
             return []
