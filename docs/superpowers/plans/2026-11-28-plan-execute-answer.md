@@ -18,7 +18,7 @@
 - Never read, print or copy `.env`. Never log or print teacher texts, model texts or keys; logs carry identifiers and codes only.
 - Do not add dependencies. Do not change `app/llm/client.py`, `app/publication.py`, `app/drafts.py`, the HTTP routes or the database schema.
 - Do not touch `.playwright-mcp/`. Do not push.
-- One commit per task, conventional prefix (`feat:`, `refactor:`, `docs:`, `test:`), ending with the line `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+- One commit per task, conventional prefix (`feat:`, `refactor:`, `docs:`, `test:`).
 - No placeholders: no `TODO`, no skipped tests, no branch left unimplemented.
 
 ## Review Focus
