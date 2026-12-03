@@ -12,7 +12,7 @@ import { useTheme } from '@/theme'
 
 export default function AppTabsLayout() {
   const theme = useTheme()
-  const contentStyle = { backgroundColor: theme.colors.paper }
+  const contentStyle = { backgroundColor: theme.colors.canvas }
   const ownInsets = Platform.OS === 'ios'
   return (
     <NativeTabs tintColor={theme.colors.blue}>

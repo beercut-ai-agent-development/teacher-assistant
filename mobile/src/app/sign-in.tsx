@@ -122,7 +122,7 @@ export default function SignInScreen() {
 
   return (
     <ScrollView
-      style={{ backgroundColor: theme.colors.paper }}
+      style={{ backgroundColor: theme.colors.canvas }}
       contentContainerStyle={{
         paddingTop: insets.top + theme.space.xl,
         paddingBottom: insets.bottom + theme.space.xl,
@@ -154,11 +154,14 @@ export default function SignInScreen() {
         style={{
           gap: theme.space.lg,
           padding: theme.space.lg,
-          borderRadius: theme.radius.card,
-          backgroundColor: theme.colors.surface,
+          borderRadius: theme.radius.hero,
+          borderWidth: 1,
+          borderColor: theme.colors.hairline,
+          backgroundColor: theme.colors.glass,
+          boxShadow: theme.shadow.hero,
         }}>
         <View style={{ gap: theme.space.xs }}>
-          <AppText variant="heading" accessibilityRole="header">
+          <AppText variant="subtitle" accessibilityRole="header">
             Войти в демо-роль
           </AppText>
           <AppText variant="caption" tone="graphite">
@@ -194,14 +197,14 @@ export default function SignInScreen() {
             accessibilityLabelledBy="access-code-label"
             accessibilityHint="Нужен, только если на стенде задан код доступа."
             placeholder="Необязательно"
-            placeholderTextColor={theme.colors.graphite}
-            selectionColor={theme.colors.blue}
+            placeholderTextColor={theme.colors.quiet}
+            selectionColor={theme.colors.focus}
             style={[
               theme.type.body,
               styles.input,
               {
                 color: theme.colors.ink,
-                backgroundColor: theme.colors.paper,
+                backgroundColor: theme.colors.control,
                 borderColor: codeError ? theme.colors.redPen : theme.colors.controlBorder,
                 borderRadius: theme.radius.control,
                 minHeight: theme.touchTarget,
@@ -225,19 +228,18 @@ export default function SignInScreen() {
             accessibilityRole="alert"
             accessibilityLiveRegion="assertive"
             style={[
-              styles.banner,
               {
-                padding: theme.space.md,
+                paddingVertical: theme.space.md,
+                paddingHorizontal: theme.space.lg,
                 gap: theme.space.xxs,
-                borderRadius: theme.radius.control,
-                backgroundColor: theme.colors.redPenWash,
-                borderLeftColor: theme.colors.redPen,
+                borderRadius: theme.radius.banner,
+                backgroundColor: theme.colors.errorMuted,
               },
             ]}>
-            <AppText variant="bodyStrong" tone="redPen">
+            <AppText variant="bodyStrong" style={{ color: theme.colors.onErrorMuted, fontFamily: theme.fonts.uiSemiBold }}>
               Войти не удалось
             </AppText>
-            <AppText>{formError}</AppText>
+            <AppText variant="caption" style={{ color: theme.colors.onErrorMuted }}>{formError}</AppText>
           </View>
         ) : null}
 
@@ -254,6 +256,5 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   role: {},
   mark: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  input: { borderWidth: StyleSheet.hairlineWidth * 2, paddingVertical: 10 },
-  banner: { borderLeftWidth: 3 },
+  input: { borderWidth: 1, paddingVertical: 10 },
 })

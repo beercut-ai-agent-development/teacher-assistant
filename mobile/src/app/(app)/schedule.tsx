@@ -46,16 +46,19 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
           paddingHorizontal: theme.space.lg,
           paddingVertical: theme.space.md,
           gap: theme.space.md,
-          backgroundColor: theme.colors.surface,
-          borderRadius: theme.space.xl,
+          backgroundColor: theme.colors.paper,
+          borderWidth: 1,
+          borderColor: theme.colors.hairline,
+          borderRadius: theme.radius.card,
+          boxShadow: theme.shadow.card,
           marginBottom: theme.space.sm,
         },
       ]}>
-      <View style={[styles.when, { backgroundColor: theme.colors.lavender, padding: theme.space.sm, borderRadius: theme.radius.card }]}>
-        <AppText variant="bodyStrong" tone="blue" tabular>
+      <View style={[styles.when, { backgroundColor: theme.colors.marker, padding: theme.space.sm, borderRadius: theme.radius.tile }]}>
+        <AppText variant="bodyStrong" tabular style={{ color: theme.colors.onMarker }}>
           {formatTime(lesson.starts_at)}
         </AppText>
-        <AppText variant="caption" tone="graphite" tabular>
+        <AppText variant="caption" tabular style={{ color: theme.colors.onMarker }}>
           {formatTime(lesson.ends_at)}
         </AppText>
       </View>
@@ -63,7 +66,9 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
         <AppText variant="caption" tone="graphite">
           {day}
         </AppText>
-        <AppText variant="heading">{lesson.topic}</AppText>
+        <AppText variant="bodyStrong" style={{ fontFamily: theme.fonts.uiSemiBold }}>
+          {lesson.topic}
+        </AppText>
         <AppText variant="caption" tone="graphite">
           {meta}
         </AppText>
@@ -93,7 +98,17 @@ export default function ScheduleScreen() {
   }
 
   const header = (
-    <View style={{ padding: theme.space.md, marginBottom: theme.space.md, borderRadius: theme.space.xl, backgroundColor: theme.colors.surface, gap: theme.space.md }}>
+    <View
+      style={{
+        padding: theme.space.md,
+        marginBottom: theme.space.md,
+        borderRadius: theme.radius.screen,
+        borderWidth: 1,
+        borderColor: theme.colors.hairline,
+        backgroundColor: theme.colors.paper,
+        boxShadow: theme.shadow.card,
+        gap: theme.space.md,
+      }}>
       <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} accessibilityLabel="Период" />
       {courses.length > 0 ? (
         <View style={{ gap: theme.space.sm }}>
@@ -178,7 +193,7 @@ export default function ScheduleScreen() {
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         contentContainerStyle={[styles.grow, { padding: theme.space.lg, paddingBottom: theme.space.lg + tabBarInset }]}
-        style={{ backgroundColor: theme.colors.paper }}
+        style={{ backgroundColor: theme.colors.canvas }}
         refreshControl={
           <RefreshControl {...pull} tintColor={theme.colors.graphite} />
         }

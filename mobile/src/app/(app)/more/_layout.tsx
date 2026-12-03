@@ -8,7 +8,7 @@ export const unstable_settings = { anchor: 'index' }
 export default function MoreLayout() {
   const theme = useTheme()
   return (
-    <Stack screenOptions={{ header: stackHeader, contentStyle: { backgroundColor: theme.colors.paper } }}>
+    <Stack screenOptions={{ header: stackHeader, contentStyle: { backgroundColor: theme.colors.canvas } }}>
       <Stack.Screen name="index" options={{ title: 'Ещё' }} />
       <Stack.Screen name="publications/index" options={{ title: 'Публикации' }} />
       <Stack.Screen name="publications/[id]" options={{ title: 'Публикация' }} />

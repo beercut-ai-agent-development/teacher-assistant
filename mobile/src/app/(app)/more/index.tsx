@@ -6,7 +6,7 @@ import { forgetAllEdits } from '@/lib/unsavedEdits'
 import { useSession } from '@/session'
 import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
-import { AppText, Row } from '@/ui'
+import { AppText, Row, Section } from '@/ui'
 
 export default function MoreScreen() {
   const theme = useTheme()
@@ -38,9 +38,11 @@ export default function MoreScreen() {
           <WorkspaceTile title="Журнал действий" icon="time-outline" onPress={() => router.push('/more/audit')} />
           <WorkspaceTile title="Стенд" icon="options-outline" onPress={() => router.push('/more/stand')} />
         </View>
-        <Row title="Выйти" subtitle={teacher ? `Вы вошли как ${teacher.name}` : undefined} isDestructive
-          onPress={() => { forgetAllEdits(); signOut() }}
-          accessibilityHint="Завершает сеанс и возвращает к выбору демо-роли" />
+        <Section>
+          <Row title="Выйти" subtitle={teacher ? `Вы вошли как ${teacher.name}` : undefined} isDestructive
+            onPress={() => { forgetAllEdits(); signOut() }}
+            accessibilityHint="Завершает сеанс и возвращает к выбору демо-роли" />
+        </Section>
       </View>
     </ScrollView>
   )

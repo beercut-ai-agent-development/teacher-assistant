@@ -37,7 +37,7 @@ export function ScreenHeader({ title, onBack, right, withModel = true }: ScreenH
           paddingBottom: theme.space.sm,
           paddingLeft: insets.left + (onBack ? theme.space.xs : theme.space.lg),
           paddingRight: insets.right + theme.space.lg,
-          backgroundColor: theme.colors.paper,
+          backgroundColor: theme.colors.canvas,
           borderBottomColor: theme.colors.hairline,
         },
       ]}>

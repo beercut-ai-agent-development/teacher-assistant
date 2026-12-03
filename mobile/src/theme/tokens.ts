@@ -322,9 +322,34 @@ export const type: Record<TextVariant, TypeStyle> = {
   mono: { fontFamily: fonts.mono, fontSize: 14, lineHeight: 20 },
 }
 
+/** Shadows of the web client, as `boxShadow` values. */
+export interface Shadows {
+  /** A card, an action tile, a paper section. */
+  card: string
+  /** A document sheet: a contact shadow and a long soft one. */
+  sheet: string
+  /** A floating panel: the composer's actions. */
+  menu: string
+  /** The sign-in card (the web's `--shadow-med`). */
+  hero: string
+}
+
+function shadowsFor(scheme: SchemeName, colors: Palette): Shadows {
+  return {
+    card: `0 1px 2px ${colors.shadow}`,
+    sheet: `0 1px 2px ${colors.shadow}, 0 13px 26px -19px ${colors.shadow}`,
+    menu: `0 10px 26px ${colors.menuShadow}`,
+    hero:
+      scheme === 'dark'
+        ? '0 2px 4px #00000059, 0 4px 12px #00000080, inset 0 0 0 1px #FFFFFF1F'
+        : '0 2px 4px #0000000D, 0 4px 12px #0000001A',
+  }
+}
+
 export interface Theme {
   scheme: SchemeName
   colors: Palette
+  shadow: Shadows
   space: typeof space
   radius: typeof radius
   type: typeof type
@@ -333,5 +358,6 @@ export interface Theme {
 }
 
 export function themeFor(scheme: SchemeName): Theme {
-  return { scheme, colors: palettes[scheme], space, radius, type, fonts, touchTarget }
+  const colors = palettes[scheme]
+  return { scheme, colors, shadow: shadowsFor(scheme, colors), space, radius, type, fonts, touchTarget }
 }
