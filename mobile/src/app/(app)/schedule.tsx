@@ -112,16 +112,16 @@ export default function ScheduleScreen() {
       <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} accessibilityLabel="Период" />
       {courses.length > 0 ? (
         <View style={{ gap: theme.space.sm }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.lg }}
-              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.lg }} accessibilityLabel="Курс">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.md }}
+              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.md }} accessibilityLabel="Курс">
             <Chip label="Все курсы" isSelected={!courseId} onPress={() => chooseCourse(null)} />
             {courses.map(course => (
               <Chip key={course.id} label={course.title} isSelected={courseId === course.id} onPress={() => chooseCourse(course.id)} />
             ))}
           </ScrollView>
           {groups.length > 1 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.lg }}
-              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.lg }} accessibilityLabel="Группа">
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -theme.space.md }}
+              contentContainerStyle={{ gap: theme.space.sm, paddingVertical: theme.space.xxs, paddingHorizontal: theme.space.md }} accessibilityLabel="Группа">
               <Chip label="Все группы" isSelected={!groupId} onPress={() => setGroupId(null)} />
               {groups.map(group => (
                 <Chip key={group} label={group} isSelected={groupId === group} onPress={() => setGroupId(group)} />
