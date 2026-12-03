@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import date
 
 import pytest
@@ -786,6 +787,216 @@ def test_a_cut_reply_keeps_its_whole_paragraphs():  # M3
 def test_the_prose_prompts_give_a_length():  # M3
     for system in (ANSWER_SYSTEM, GENERAL_SYSTEM, SMALL_TALK_SYSTEM):
         assert "250 слов" in system
+
+
+# The stand, real GigaChat, «Расскажи анекдот про базы данных»: the joke ended with a made-up
+# image, and the client shows replies as plain text.
+JOKE = (
+    "База данных говорит: «Меня просят найти информацию, но у меня так много записей, что я не"
+    " могу быстро найти нужный объект. Что делать?» — «Попробуй использовать индекс», —"
+    " отвечает другой объект."
+)
+JOKE_REPLY = (
+    "Придумать анекдот так, чтобы он сочетал базу данных и хорошую идею, непросто — ведь даже"
+    " если я попробую, он может оказаться не смешным. Но вот один анекдот, который точно связан"
+    f" с базами данных и может вызвать улыбку:\n\n{JOKE}\n\n"
+    "![anecdote-filled-text](https://i.imgur.com/0123456.png)"
+)
+
+
+def test_a_made_up_image_leaves_the_joke():
+    history = [ChatMessage(role="user", content="Расскажи анекдот про базы данных")]
+    reply = small_talk(scripted(JOKE_REPLY), history=history, context=CONTEXT, creative=True)
+    assert "![" not in reply and "imgur" not in reply
+    assert reply == JOKE_REPLY.rpartition("\n\n")[0] and reply.endswith(JOKE)
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        pytest.param(
+            "Схема ![схема](https://x.test/a.png) показывает связи.",
+            "Схема показывает связи.",
+            id="mid-sentence",
+        ),
+        pytest.param("Вот схема ![схема](https://x.test/a.png).", "Вот схема.", id="before-a-stop"),
+        pytest.param(
+            'Текст.\n\n![схема](https://x.test/a.png "Схема связей")\n\nЕщё.',
+            "Текст.\n\nЕщё.",
+            id="with-a-title",
+        ),
+        pytest.param("Текст ![схема][1] ниже.", "Текст ниже.", id="the-reference-form"),
+        pytest.param(
+            'Смотри <img src="https://x.test/a.png" alt="схема"> ниже.',
+            "Смотри ниже.",
+            id="an-html-tag",
+        ),
+        pytest.param(
+            "Текст.\n<IMG SRC=https://x.test/a.png />\nЕщё.", "Текст.\nЕщё.", id="an-html-line"
+        ),
+        pytest.param(
+            "![a](https://x.test/a.png) ![b](https://x.test/b.png)\nТекст.",
+            "Текст.",
+            id="a-run-of-images",
+        ),
+        pytest.param(
+            "Абзац.\n\n![a](https://x.test/a.png)\n\n![b](https://x.test/b.png)\n\n\nЕщё.",
+            "Абзац.\n\nЕщё.",
+            id="no-blank-run-where-they-stood",
+        ),
+        pytest.param(
+            "![a](https://x.test/a.png)\n\nТекст.\n\n<img src=b.png>",
+            "Текст.",
+            id="at-the-start-and-the-end",
+        ),
+        pytest.param(
+            "- Пункт ![a](https://x.test/a.png) один\n  ![b](https://x.test/b.png) второй",
+            "- Пункт один\n  второй",
+            id="list-items-keep-their-indent",
+        ),
+        pytest.param(
+            "Текст ![a](https://x.test/wiki/Foo_(bar)) ниже.",
+            "Текст ниже.",
+            id="parentheses-in-the-address",
+        ),
+        pytest.param(
+            "Пример:\n```markdown\n![схема](https://x.test/a.png)\n```\n"
+            "~~~\n<img src=a.png>\n~~~\nКонец.",
+            "Пример:\n```markdown\n![схема](https://x.test/a.png)\n```\n"
+            "~~~\n<img src=a.png>\n~~~\nКонец.",
+            id="fenced-code-stays",
+        ),
+        pytest.param(
+            "Картинку вставляют так: `![подпись](путь.png)`.",
+            "Картинку вставляют так: `![подпись](путь.png)`.",
+            id="inline-code-stays",
+        ),
+        pytest.param(
+            "См. [документацию](https://x.test/doc).",
+            "См. [документацию](https://x.test/doc).",
+            id="a-link-stays",
+        ),
+        pytest.param("Это важно![1][2]", "Это важно![1][2]", id="citations-after-a-bang-stay"),
+        pytest.param("- ![i](u.png)\n- b", "- b", id="a-list-item-of-an-image-goes"),
+        pytest.param("1. ![i](u.png)\n2. Текст", "2. Текст", id="a-numbered-item-goes"),
+        pytest.param(
+            "~~~\n![a](u)\n```\n![b](u)\n~~~",
+            "~~~\n![a](u)\n```\n![b](u)\n~~~",
+            id="backticks-do-not-close-tildes",
+        ),
+        pytest.param(
+            "````markdown\n```\n![a](u)\n```\n````",
+            "````markdown\n```\n![a](u)\n```\n````",
+            id="a-shorter-fence-does-not-close-a-longer-one",
+        ),
+        pytest.param(
+            "```\n![a](u)\n`````\n![b](u)\nТекст.",
+            "```\n![a](u)\n`````\nТекст.",
+            id="a-longer-fence-closes",
+        ),
+        pytest.param(
+            "```sql\nSELECT 1;\n```sql\n![a](u)\nТекст.",
+            "```sql\nSELECT 1;\n```sql\nТекст.",
+            id="a-closer-with-a-language",
+        ),
+    ],
+)
+def test_free_prose_loses_its_images(text, shown):
+    history = [ChatMessage(role="user", content="?")]
+    assert general_answer(scripted(text), history=history) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" + " " * 20000 + "x",
+        "<img " * 5000,
+        "![" * 10000,
+        "![a](" * 5000,
+        "![a](u) x " * 3000,
+        "`c` ![a](u) " * 3000,
+    ],
+    ids=["spaces", "open-tags", "open-alts", "open-addresses", "many-images", "many-code-spans"],
+)
+def test_images_are_found_in_linear_time(text):
+    started = time.perf_counter()
+    general_answer(scripted(text), history=[ChatMessage(role="user", content="?")])
+    assert time.perf_counter() - started < 0.2
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        pytest.param("```\nx\n```sql\nТекст [9].", "```\nx\n```sql\nТекст.", id="a-language"),
+        pytest.param("```\nx\n``` end\nТекст [9].", "```\nx\n``` end\nТекст.", id="a-word"),
+        pytest.param(
+            "```python\nrow = rows[1]\n```python\nТекст [9].",
+            "```python\nrow = rows[1]\n```python\nТекст.",
+            id="the-language-repeated",
+        ),
+        pytest.param(
+            "```print(1)``` вот [9]\nДальше [8].",
+            "```print(1)``` вот\nДальше.",
+            id="inline-code-is-no-fence",
+        ),
+        pytest.param(
+            "~~~\n```\nrows[1]\n~~~\nТекст [2].",
+            "~~~\n```\nrows[1]\n~~~\nТекст.",
+            id="backticks-do-not-close-tildes",
+        ),
+        pytest.param(
+            "````\n```\nrows[1]\n````\nТекст [2].",
+            "````\n```\nrows[1]\n````\nТекст.",
+            id="a-shorter-fence-does-not-close",
+        ),
+    ],
+)
+def test_a_fence_closes_on_a_line_of_its_own_mark(text, shown):
+    """A block closes on a line of its opening mark, at least as long, whatever follows the mark
+    (a small model repeats the language there): a false «code» would show a citation unchecked.
+    A line of the other mark or a shorter one is code; a backtick line with another backtick
+    after its mark is inline code, not a fence."""
+    assert compose.without_citations(text) == shown
+
+
+def test_a_cut_reply_ends_outside_its_code():
+    cut = Recorder("Текст.\n\n~~~\n```\n\nx = 1\n\nобры", truncated=True)
+    assert general_answer(cut, history=[ChatMessage(role="user", content="?")]) == "Текст."
+
+
+def test_a_cut_reply_loses_its_images_too():
+    cut = Recorder("Абзац.\n\n![a](https://x.test/a.png)\n\nТретий обо", truncated=True)
+    assert general_answer(cut, history=[ChatMessage(role="user", content="?")]) == "Абзац."
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda llm: answer(llm, question="Что сдавать?", sections=[SECTION]),
+        lambda llm: general_answer(llm, history=[ChatMessage(role="user", content="?")]),
+        lambda llm: small_talk(llm, history=[ChatMessage(role="user", content="Шутка")]),
+    ],
+    ids=["answer", "general_answer", "small_talk"],
+)
+@pytest.mark.parametrize(
+    "reply",
+    ["![a](https://i.imgur.com/0123456.png)", "<img src=a.png>\n\n  ![b][c]\n"],
+    ids=["an-image", "images-only"],
+)
+def test_a_reply_of_images_alone_is_bad_response(call, reply):
+    with pytest.raises(LLMError) as error:
+        call(scripted(reply))
+    assert error.value.code == "bad_response"
+
+
+def test_replies_without_images_keep_their_citations_and_code():
+    grounded = "Индекс ускоряет поиск [1].\n\n```sql\nSELECT a[1] FROM t;\n```\n\n\nСм. [2]!"
+    assert answer(scripted(grounded), question="Что такое индекс?", sections=[SECTION]) == (
+        grounded
+    )
+    general = "Индекс — структура.\n\n~~~python\nrows[1]\n\n\nx = 1\n~~~\nПример ниже."
+    history = [ChatMessage(role="user", content="Что такое индекс?")]
+    assert general_answer(scripted(general), history=history) == general
 
 
 def test_renumber_citations():
