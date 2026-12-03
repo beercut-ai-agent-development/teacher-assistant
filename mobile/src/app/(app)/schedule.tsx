@@ -1,5 +1,6 @@
 // «Расписание»: the teacher's lessons for a period, filtered by course and group, with
-// pull-to-refresh and the loading, empty and error states. Texts are the web client's.
+// pull-to-refresh and the loading, empty and error states. Texts are the web client's. The list
+// scrolls under the tab bar and its end stops above it (the bottom inset of the tab's safe area).
 import { useMemo, useState } from 'react'
 import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 
@@ -7,8 +8,9 @@ import { isSourceUnavailable } from '@/api/errors'
 import { useMe, useSchedule } from '@/api/queries'
 import type { CourseInfo, Lesson, SchedulePeriod } from '@/api/types'
 import { formatDayShort, formatTime, plural } from '@/lib/format'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
-import { AppText, Chip, EmptyView, ErrorView, LoadingView, SegmentedControl, usePullRefresh, type SegmentOption } from '@/ui'
+import { AppText, Chip, EmptyView, ErrorView, LoadingView, ScreenHeader, SegmentedControl, usePullRefresh, type SegmentOption } from '@/ui'
 
 const PERIODS: readonly SegmentOption<SchedulePeriod>[] = [
   { value: 'today', label: 'Сегодня' },
@@ -72,6 +74,7 @@ function LessonRow({ lesson }: { lesson: Lesson }) {
 
 export default function ScheduleScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const [period, setPeriod] = useState<SchedulePeriod>('today')
   const [courseId, setCourseId] = useState<string | null>(null)
   const [groupId, setGroupId] = useState<string | null>(null)
@@ -166,18 +169,21 @@ export default function ScheduleScreen() {
   }
 
   return (
-    <FlatList
-      data={schedule.error ? [] : lessons}
-      keyExtractor={lesson => lesson.id}
-      renderItem={({ item }) => <LessonRow lesson={item} />}
-      ListHeaderComponent={header}
-      ListEmptyComponent={empty}
-      contentContainerStyle={[styles.grow, { padding: theme.space.lg }]}
-      style={{ backgroundColor: theme.colors.paper }}
-      refreshControl={
-        <RefreshControl {...pull} tintColor={theme.colors.graphite} />
-      }
-    />
+    <View style={styles.flex}>
+      <ScreenHeader title="Расписание" />
+      <FlatList
+        data={schedule.error ? [] : lessons}
+        keyExtractor={lesson => lesson.id}
+        renderItem={({ item }) => <LessonRow lesson={item} />}
+        ListHeaderComponent={header}
+        ListEmptyComponent={empty}
+        contentContainerStyle={[styles.grow, { padding: theme.space.lg, paddingBottom: theme.space.lg + tabBarInset }]}
+        style={{ backgroundColor: theme.colors.paper }}
+        refreshControl={
+          <RefreshControl {...pull} tintColor={theme.colors.graphite} />
+        }
+      />
+    </View>
   )
 }
 

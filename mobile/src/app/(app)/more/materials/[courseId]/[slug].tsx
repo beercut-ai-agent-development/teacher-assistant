@@ -9,12 +9,14 @@ import { ApiError, isSourceUnavailable } from '@/api/errors'
 import { useMaterial, useMe } from '@/api/queries'
 import { courseTitle, DocumentEditor, MarkdownText } from '@/components'
 import { documentKindLabel } from '@/lib/labels'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { announce, AppText, Button, EmptyView, ErrorView, LoadingView, PaperSheet } from '@/ui'
 
 export default function DocumentScreen() {
   const { courseId, slug, section } = useLocalSearchParams<{ courseId: string; slug: string; section?: string }>()
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const doc = useMaterial(courseId, slug)
   const me = useMe()
   const [mode, setMode] = useState<'read' | 'edit'>('read')
@@ -88,7 +90,7 @@ export default function DocumentScreen() {
       <ScrollView
         ref={scroll}
         style={{ backgroundColor: theme.colors.paper }}
-        contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.md, paddingBottom: theme.space.xxl }}>
+        contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.md, paddingBottom: theme.space.xxl + tabBarInset }}>
         <AppText variant="caption" tone="graphite">
           {`${courseTitle(me.data?.courses ?? [], document.course_id)}, ${documentKindLabel(document.kind).toLowerCase()}`}
         </AppText>

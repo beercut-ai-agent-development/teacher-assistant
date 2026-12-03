@@ -10,6 +10,7 @@ import type { SubmissionInfo } from '@/api/types'
 import { openChatWithWork } from '@/lib/attachedWork'
 import { formatBytes, formatDayTime } from '@/lib/format'
 import { PICK_FAILED, PICK_FAILED_DESCRIPTION, pickWorkFile } from '@/lib/pickWork'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row, usePullRefresh } from '@/ui'
 
@@ -59,6 +60,7 @@ function UploadBlock() {
 
 export default function SubmissionsScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const submissions = useSubmissions()
   const pull = usePullRefresh(submissions.refetch)
   const rows = submissions.data?.submissions ?? []
@@ -81,7 +83,7 @@ export default function SubmissionsScreen() {
   return (
     <FlatList
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1 }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarInset }}
       data={submissions.error ? [] : rows}
       keyExtractor={item => item.id}
       ListHeaderComponent={

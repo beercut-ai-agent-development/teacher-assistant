@@ -7,11 +7,13 @@ import { useMe, usePublications } from '@/api/queries'
 import { CountingNumber, courseTitle } from '@/components'
 import { formatDayTime } from '@/lib/format'
 import { DRAFT_KIND_LABELS } from '@/lib/labels'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, EmptyView, ErrorView, LoadingView, Row, usePullRefresh } from '@/ui'
 
 export default function PublicationsScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const publications = usePublications()
   const pull = usePullRefresh(publications.refetch)
   const me = useMe()
@@ -64,7 +66,7 @@ export default function PublicationsScreen() {
     <FlatList
       testID="publications-list"
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1 }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarInset }}
       data={publications.error ? [] : rows}
       keyExtractor={item => item.id}
       ListHeaderComponent={publications.error ? undefined : header}

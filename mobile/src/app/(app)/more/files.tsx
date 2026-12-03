@@ -9,6 +9,7 @@ import type { StoredFile } from '@/api/types'
 import { courseTitle } from '@/components'
 import { formatBytes, formatDayTime, plural } from '@/lib/format'
 import { saveFailure, saveFile } from '@/lib/saveFile'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, Button, EmptyView, ErrorView, LoadingView, Notice, Row, usePullRefresh } from '@/ui'
 
@@ -16,6 +17,7 @@ const KIND_LABELS: Record<string, string> = { pptx: 'Презентация Powe
 
 export default function FilesScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const files = useFiles()
   const pull = usePullRefresh(files.refetch)
   const me = useMe()
@@ -75,7 +77,7 @@ export default function FilesScreen() {
   return (
     <FlatList
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ flexGrow: 1 }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarInset }}
       data={files.error ? [] : rows}
       keyExtractor={item => item.id}
       ListHeaderComponent={files.error ? undefined : header}

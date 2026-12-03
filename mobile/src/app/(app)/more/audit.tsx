@@ -7,6 +7,7 @@ import { AUDIT_LIMIT, useAudit } from '@/api/queries'
 import type { AuditRecord } from '@/api/types'
 import { formatLogTime, plural } from '@/lib/format'
 import { auditStatusLabel, toolLabel } from '@/lib/labels'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, Button, EmptyView, ErrorView, LoadingView, usePullRefresh } from '@/ui'
 
@@ -49,6 +50,7 @@ function AuditRow({ record }: { record: AuditRecord }) {
 
 export default function AuditScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const audit = useAudit()
   const pull = usePullRefresh(audit.refetch)
   const rows = audit.data?.records ?? []
@@ -80,7 +82,7 @@ export default function AuditScreen() {
       />
       <FlatList
         style={{ backgroundColor: theme.colors.paper }}
-        contentContainerStyle={{ flexGrow: 1 }}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarInset }}
         data={audit.error ? [] : rows}
         keyExtractor={item => String(item.id)}
         ListHeaderComponent={

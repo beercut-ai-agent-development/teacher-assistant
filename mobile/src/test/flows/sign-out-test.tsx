@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/react-native'
+import { router } from 'expo-router'
 import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import { File } from 'expo-file-system'
 
@@ -34,7 +35,8 @@ describe('sign-out', () => {
     expect(fileSystemMock.__files()).toHaveLength(1)
     expect(mockClient?.getQueryCache().findAll({ queryKey: ['schedule'] }).length).toBeGreaterThan(0)
 
-    await user.press(screen.getByRole('button', { name: /^Ещё/ }))
+    // The tab bar is the system's (UIKit), out of the test's reach: «Ещё» is chosen as a tap on it does.
+    await act(() => router.navigate('/more'))
     await screen.findByText('Публикации')
     await user.press(screen.getByRole('button', { name: /^Выйти/ }))
 

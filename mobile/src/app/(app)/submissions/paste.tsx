@@ -9,6 +9,7 @@ import { SUBMISSION_MAX_BYTES, useUploadSubmission } from '@/api/queries'
 import { openChatWithWork } from '@/lib/attachedWork'
 import { formatBytes } from '@/lib/format'
 import { forgetEdit, recallEdit, rememberEdit } from '@/lib/unsavedEdits'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { Button, Notice, TextField } from '@/ui'
 
@@ -18,6 +19,7 @@ const utf8Size = (text: string) => new TextEncoder().encode(text).length
 
 export default function PasteSubmissionScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const upload = useUploadSubmission()
   const [form, setForm] = useState(() => recallEdit<{ text: string; name: string }>(KEY) ?? { text: '', name: '' })
   const size = utf8Size(form.text)
@@ -43,7 +45,7 @@ export default function PasteSubmissionScreen() {
   return (
     <KeyboardAwareScrollView
       style={{ backgroundColor: theme.colors.paper }}
-      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl }}
+      contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg, paddingBottom: theme.space.xxl + tabBarInset }}
       bottomOffset={theme.touchTarget * 2 + theme.space.xl}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive">

@@ -1,6 +1,7 @@
 // The header of every signed-in screen: one row with «Назад» (on pushed screens), the title in
 // Literata and an optional action on the right, then the quiet status line under it. Passed to
-// navigators as `header: props => <ScreenHeader … />`; stacks feed `right` from `headerRight`.
+// stacks as `header: props => <ScreenHeader … />`, which feed `right` from `headerRight`; «Чат» and
+// «Расписание» draw it themselves (the native tabs have no header).
 import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'

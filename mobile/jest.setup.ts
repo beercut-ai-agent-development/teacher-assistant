@@ -2,6 +2,8 @@
 // never mocked here: each test stubs `fetch` at the boundary (see src/test/server.ts). Also: each
 // test's work ends before the next one starts, and a flow file loads the app before its tests.
 import { focusManager } from '@tanstack/react-query'
+import { createElement, type ComponentType } from 'react'
+import type { ViewProps } from 'react-native'
 
 import { forgetAllEdits } from './src/lib/unsavedEdits'
 import { fileSystemMock } from './src/test/file-system'
@@ -82,6 +84,20 @@ jest.mock('expo-document-picker', () => ({
 }))
 
 jest.mock('react-native-keyboard-controller', () => require('react-native-keyboard-controller/jest'))
+
+// The native tabs mount all four tabs at once. On the phone only the chosen tab's view is in the
+// window (UIKit), so VoiceOver finds nothing of the other three; here every tab is a view of one
+// tree. The tab screen is told it is not chosen by `pointerEvents="none"`, and is hidden as on the phone.
+function mockHiddenUnlessChosen(Screen: ComponentType<ViewProps>) {
+  return function TabsScreen(props: ViewProps) {
+    return createElement(Screen, { ...props, 'aria-hidden': props.pointerEvents === 'none' })
+  }
+}
+
+jest.mock('react-native-screens', () => {
+  const actual = jest.requireActual<typeof import('react-native-screens')>('react-native-screens')
+  return { ...actual, Tabs: { ...actual.Tabs, Screen: mockHiddenUnlessChosen(actual.Tabs.Screen as ComponentType<ViewProps>) } }
+})
 
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),

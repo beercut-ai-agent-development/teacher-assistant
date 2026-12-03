@@ -4,17 +4,19 @@ import { ScrollView, View, useWindowDimensions } from 'react-native'
 import { WorkspaceTile } from '@/components/WorkspaceTile'
 import { forgetAllEdits } from '@/lib/unsavedEdits'
 import { useSession } from '@/session'
+import { useTabBarInset } from '@/navigation/tab-bar-inset'
 import { useTheme } from '@/theme'
 import { AppText, Row } from '@/ui'
 
 export default function MoreScreen() {
   const theme = useTheme()
+  const tabBarInset = useTabBarInset()
   const { teacher, signOut } = useSession()
   const { width, fontScale } = useWindowDimensions()
   const columns = width >= 340 && fontScale <= 1.4
 
   return (
-    <ScrollView contentContainerStyle={{ padding: theme.space.lg, gap: theme.space.lg }}>
+    <ScrollView contentContainerStyle={{ padding: theme.space.lg, paddingBottom: theme.space.lg + tabBarInset, gap: theme.space.lg }}>
       <View style={{ gap: theme.space.sm }}>
         <AppText variant="heading" accessibilityRole="header">Материалы и документы</AppText>
         <View style={{ flexDirection: columns ? 'row' : 'column', gap: theme.space.sm }}>
