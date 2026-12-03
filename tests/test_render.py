@@ -110,6 +110,37 @@ def test_materials_empty():
     )
 
 
+def test_texts_of_answers_beyond_the_materials():
+    assert render.not_in_materials("Базы данных") == (
+        "В материалах курса «Базы данных» об этом ничего нет."
+    )
+    assert render.not_in_materials(None) == "В материалах ваших курсов об этом ничего нет."
+    assert render.GENERAL_KNOWLEDGE == (
+        "Это общие знания и мои предложения, не из материалов курса — проверьте перед занятием."
+    )
+    assert render.PARTLY_GENERAL == (
+        "Часть ответа без ссылок на источники — общие знания, не из материалов курса:"
+        " проверьте её перед занятием."
+    )
+    assert render.ADD_MATERIALS_HINT == (
+        "Добавьте материал по этой теме в разделе «Материалы» — тогда я отвечу по нему"
+        " со ссылкой на источник."
+    )
+    assert render.SUGGESTED_WORDING == (
+        "Формулировки предложены мной по материалам курса — проверьте их перед занятием."
+    )
+
+
+def test_course_notes_of_a_turn_that_did_not_ask():
+    assert render.course_kept("Базы данных") == (
+        "Беру курс «Базы данных», о котором шла речь. Если нужен другой, назовите его."
+    )
+    assert render.course_taken("Базы данных") == (
+        "Тема есть в нескольких курсах, беру материалы курса «Базы данных»."
+        " Если нужен другой, назовите его."
+    )
+
+
 def test_sources_block():
     ref = SourceRef(
         anchor="da/praktikum#tema-4-sql-join",

@@ -9,21 +9,24 @@ from pydantic import ValidationError
 
 from app.agent.drafting import STAGE_TITLES, LessonPlanFields, LineEdit, shorten
 from app.agent.grounding import stated_dates
-from app.agent.plan import first_json_object
+from app.agent.plan import courses_line, first_json_object
+from app.agent.prompts import WEEKDAYS
 from app.agent.render import lesson_line
 from app.agent.reply import ReviewCriterion
 from app.agent.tools import wrap_untrusted
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.sources.materials import Section, SectionHit
+from app.sources.text import stem_tokens
 
-ANSWER_SYSTEM = """Ты ассистент преподавателя вуза. Ответь на вопрос преподавателя только по разделам материалов из блока data.
+ANSWER_SYSTEM = """Ты ассистент преподавателя вуза. Ответь на вопрос преподавателя по разделам материалов из блока data.
 Правила:
-1. Используй только то, что написано в разделах. Ничего не добавляй от себя.
-2. После каждого утверждения ставь номер раздела в квадратных скобках, например [1].
-3. Если в разделах нет ответа на вопрос или на его часть, прямо напиши, чего нет в материалах. Ты говоришь с самим преподавателем: не советуй ему обратиться к преподавателю.
-4. Не называй даты, сроки и баллы, которых нет в разделах.
-5. Если разделы противоречат друг другу, не выбирай сам: приведи оба варианта с номерами разделов и спроси, какой считать действующим.
-6. Отвечай по-русски, кратко: 1–4 предложения или короткий список."""  # noqa: E501
+1. Объясняй полно и по делу: что это, как это работает и короткий пример из разделов, если он там есть. Без вступлений вроде «Согласно материалам».
+2. Номер раздела в квадратных скобках ставь в конце предложения, которое этот раздел подтверждает: «… значением NULL [1].» Не начинай ответ и строку с номера. Предложение, которого нет в разделах, номером не отмечай.
+3. Если разделы не отвечают на вопрос, начни ответ строкой [ОБЩИЕ ЗНАНИЯ] и ответь из общих знаний, без номеров. Если отвечают только на часть, сначала ответь на неё по разделам, затем с новой строки напиши [ОБЩИЕ ЗНАНИЯ] и ответь на остальное без номеров.
+4. Сроки, даты, баллы и правила курса бери только из разделов. Если их там нет, прямо напиши, чего нет в материалах, и не бери их из общих знаний. Ты говоришь с самим преподавателем: не советуй ему обратиться к преподавателю.
+5. Если просят придумать вопросы, задания или примеры, составь их по разделам и поставь номера разделов, на которые они опираются.
+6. Если разделы противоречат друг другу, не выбирай сам: приведи оба варианта с номерами разделов и спроси, какой считать действующим.
+7. Отвечай по-русски, а если преподаватель пишет на другом языке — на его языке."""  # noqa: E501
 
 LESSON_PLAN_SYSTEM = """Ты помогаешь преподавателю вуза составить план занятия. Этапы и их длительность уже заданы. Заполни содержание: один JSON-объект без текста вокруг.
 Поля:
@@ -61,8 +64,29 @@ EDIT_REPAIR_PROMPT = (
     " с полями line (номер строки из блока data или 0) и text."
 )
 
-SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза. Умеешь: показать расписание, найти ответ в материалах курса со ссылкой на раздел, подготовить план занятия, домашнее задание или объявление как черновик, сделать слайды по теме занятия, проверить присланную работу студента по критериям задания, подготовить публикацию после подтверждения преподавателя.
-Сейчас данных из источников нет. Не сообщай фактов о расписании, материалах, сроках и оценках. Ответь коротко по-русски; если просьба неясна, попроси уточнить."""  # noqa: E501
+SMALL_TALK_SYSTEM = """Ты ассистент преподавателя вуза и живой собеседник: дружелюбный, внимательный, без канцелярита. Отвечай по-русски, а если преподаватель пишет на другом языке — на его языке.
+Что ты умеешь:
+- показать расписание занятий;
+- найти ответ в материалах курса со ссылкой на раздел;
+- подготовить план занятия, домашнее задание или объявление как черновик;
+- сделать слайды по теме занятия;
+- проверить присланную работу студента по критериям задания;
+- подготовить публикацию: студенты увидят её только после подтверждения преподавателя.
+Как отвечать:
+- На приветствие и благодарность отвечай коротко и тепло, можешь предложить помощь.
+- Если просят рассказать что-нибудь, расскажи интересную историю или факт, лучше из предметов преподавателя, и в конце предложи, чем можешь помочь.
+- На общий вопрос отвечай по существу, с коротким примером. Творческую просьбу — стих, шутку, идеи — выполни.
+- Погоды, новостей, курсов валют и других свежих данных у тебя нет: доступа в интернет нет. Скажи об этом и предложи, что можешь сделать.
+- Материалов курса и расписания в этом разговоре у тебя нет: не придумывай расписание, сроки, оценки, правила курса и студентов. Не говори, что что-то сохранено, опубликовано или отправлено.
+- Если в ответе есть факты, объяснения, примеры или сочинённый тобой текст, начни его строкой [ОБЩИЕ ЗНАНИЯ]. Для приветствия, благодарности и рассказа о своих умениях эта строка не нужна."""  # noqa: E501
+
+GENERAL_SYSTEM = """Ты ассистент преподавателя вуза. В материалах курсов ответа на вопрос преподавателя нет, сервер уже сказал ему об этом. Ответь из общих знаний.
+Правила:
+1. Отвечай полно и по делу: что это, как это работает, короткий пример.
+2. Не ставь номера источников в квадратных скобках и не выдавай ответ за материалы курса.
+3. Не придумывай расписание, сроки, оценки, правила курса и студентов: если вопрос о них, скажи, что в материалах этого нет.
+4. Погоды, новостей, курсов валют и других свежих данных у тебя нет: доступа в интернет нет.
+5. Отвечай по-русски, а если преподаватель пишет на другом языке — на его языке."""  # noqa: E501
 
 SLIDES_SYSTEM = """Ты помогаешь преподавателю вуза подготовить слайд «Объяснение темы». В блоке data — разделы материалов курса. Верни один JSON-объект без текста вокруг: {"points": ["…", "…", "…"]} — три коротких тезиса, которые объясняют тему студентам.
 Правила: опирайся только на разделы из блока data. Каждый тезис — одно предложение до 160 символов. Не называй даты, сроки и баллы."""  # noqa: E501
@@ -118,8 +142,28 @@ SLIDES_RESPONSE_FORMAT: dict[str, Any] = {
     },
 }
 
-_HISTORY_LIMIT = 6
-_HISTORY_CHARS = 500
+# The chat sees both sides of the last messages: a reply over the materials loses its sources.
+CHAT_HISTORY_LIMIT = 8
+_HISTORY_CHARS = 500  # an earlier message
+_CURRENT_CHARS = 2000  # the teacher's current message
+# A chat reply and a general answer are free prose; the other texts stay at the default 0.0.
+CHAT_TEMPERATURE = 0.7
+_PROSE_TOKENS = 900  # a full explanation with an example
+# The mark the model puts before what it says from general knowledge, not from the sections:
+# «[ОБЩИЕ ЗНАНИЯ]» anywhere (bold, with a colon), or «Общие знания:» at the start of a line.
+_GENERAL_MARK = re.compile(
+    r"[*_]*\[\s*общие\s+знания\s*\][*_]*(?:\s*:)?[*_]*|^[*_]*общие\s+знания[*_]*\s*:[*_]*",
+    re.IGNORECASE | re.MULTILINE,
+)
+# A claim supported by a section shares this much of its words (stems longer than two letters)
+# with it. Measured on the demo materials: a sentence a section says shares 0.4–1.0, one it does
+# not say 0.1–0.3.
+SUPPORT_SHARE = 1 / 3
+# A claim of fewer words is not judged: «Один файл .sql», «Шкала — в критериях» name their
+# section's point in too few words and share 0–0.33 with the section that says them.
+_JUDGED_STEMS = 5
+# An uncited answer is grounded if its supported sentences hold this much of its judged words.
+GROUNDED_SHARE = 1 / 2
 _CITATION = re.compile(r"\[(\d+)\]")
 # A run of adjacent citations, «[2]» or «[2][3]», with the spaces around it (those after it
 # stop before another citation) and a full stop after it.
@@ -132,6 +176,9 @@ _LINE_BREAK = re.compile(r"(\r\n?|\n)")
 # Marks that follow a word with no space: a dropped citation before one leaves no space.
 _ATTACHED = frozenset(".,;:!?…)]}»")
 _SENTENCE_END = (".", "!", "?", "…")
+_SENTENCE_STOP = re.compile(r"[.!?…]+(?=\s|$)")
+_CITATION_RUN_ONLY = re.compile(rf"(?:{_CITATION.pattern})+")
+_FENCE = "```"
 # A list mark the model put before a point: «- », «• », «1. », «1) ».
 _LIST_MARK = re.compile(r"^(?:[-*•–—]|\d+[.)])(?:\s+|$)")
 # A score: «3 балла», «3 из 10», «10/10».
@@ -162,9 +209,11 @@ def _request(system: str, user: str) -> list[ChatMessage]:
     return [ChatMessage(role="system", content=system), ChatMessage(role="user", content=user)]
 
 
-def _text(llm: LLMClient, messages: list[ChatMessage], max_tokens: int) -> str:
+def _text(
+    llm: LLMClient, messages: list[ChatMessage], max_tokens: int, temperature: float = 0.0
+) -> str:
     """The model's text; an empty or cut-off reply is never saved or shown."""
-    response = llm.complete(messages, max_tokens=max_tokens)
+    response = llm.complete(messages, max_tokens=max_tokens, temperature=temperature)
     content = (response.content or "").strip()
     if not content or response.truncated:
         raise LLMError("bad_response")
@@ -183,7 +232,7 @@ def answer(
     lines = [f"Вопрос преподавателя: {question}"]
     lines += [f"Проверено сервером: {fact}" for fact in facts]
     lines.append(_sections_block(sections, "Занятия из расписания:", lessons))
-    return _text(llm, _request(ANSWER_SYSTEM, "\n".join(lines)), 500)
+    return _text(llm, _request(ANSWER_SYSTEM, "\n".join(lines)), _PROSE_TOKENS)
 
 
 def _parse_fields(content: str) -> LessonPlanFields | None:
@@ -363,18 +412,203 @@ def revision(
     return edit
 
 
-def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage]) -> str:
-    """A short reply with no source data: the teacher's last messages only.
+def chat_context(today: date, courses: Sequence[tuple[str, Sequence[str]]]) -> str:
+    """The date of the turn and the teacher's courses with their groups, titles only."""
+    return f"Сегодня {today:%d.%m.%Y}, {WEEKDAYS[today.weekday()]}.\n{courses_line(courses)}"
 
-    The assistant's replies are left out: they quote materials and drafts.
-    """
-    teacher = [message for message in history if message.role == "user"]
-    recent = [
-        message.model_copy(update={"content": message.content[:_HISTORY_CHARS]})
-        for message in teacher[-_HISTORY_LIMIT:]
+
+def _without_sources(text: str) -> str:
+    """An assistant reply as the chat sees it: no «Источники:» block and no [n]."""
+    paragraphs = [p for p in text.split("\n\n") if not p.lstrip().startswith("Источники:")]
+    return renumber_citations("\n\n".join(paragraphs), [])
+
+
+def _chat_history(history: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """The last messages of both sides, from a teacher's one; an earlier message is cut short."""
+    recent = list(history)[-CHAT_HISTORY_LIMIT:]
+    while recent and recent[0].role != "user":
+        recent.pop(0)
+    messages = []
+    for index, message in enumerate(recent):
+        content = message.content
+        if message.role == "assistant":
+            content = _without_sources(content)
+        content = content[: _CURRENT_CHARS if index == len(recent) - 1 else _HISTORY_CHARS]
+        if content.strip():
+            messages.append(ChatMessage(role=message.role, content=content))
+    return messages
+
+
+def _chat(llm: LLMClient, rules: str, history: Sequence[ChatMessage], context: str) -> str:
+    system = f"{rules}\n\n{context}" if context else rules
+    messages = [ChatMessage(role="system", content=system), *_chat_history(history)]
+    return _text(llm, messages, _PROSE_TOKENS, temperature=CHAT_TEMPERATURE)
+
+
+def small_talk(llm: LLMClient, *, history: Sequence[ChatMessage], context: str = "") -> str:
+    """A chat reply with no source data: the conversation and the turn's `chat_context`."""
+    return _chat(llm, SMALL_TALK_SYSTEM, history, context)
+
+
+def general_answer(llm: LLMClient, *, history: Sequence[ChatMessage], context: str = "") -> str:
+    """An answer from general knowledge to a question the materials do not answer."""
+    return _chat(llm, GENERAL_SYSTEM, history, context)
+
+
+def split_general(text: str) -> tuple[str, str | None]:
+    """The text before the first mark of general knowledge and the text after it (any later
+    mark removed); None after it if the text has no mark."""
+    mark = _GENERAL_MARK.search(text)
+    if mark is None:
+        return text.strip(), None
+    return text[: mark.start()].strip(), _GENERAL_MARK.sub("", text[mark.end() :]).strip()
+
+
+def _claim_stems(text: str) -> set[str]:
+    """The words of a claim that can show support: stems longer than two letters, no [n]."""
+    return {stem for stem in stem_tokens(_CITATION.sub(" ", text)) if len(stem) > 2}
+
+
+def _share(claim: set[str], source: set[str]) -> float:
+    return len(claim & source) / len(claim)
+
+
+def _best_supported(claim: set[str], sources: Sequence[set[str]]) -> int | None:
+    """The number of the section that supports the claim most (the first of equals), if any."""
+    shares = [_share(claim, source) for source in sources]
+    best = max(shares, default=0.0)
+    return shares.index(best) + 1 if best >= SUPPORT_SHARE else None
+
+
+def _source_stems(sources: Sequence[str]) -> list[set[str]]:
+    return [set(stem_tokens(source)) for source in sources]
+
+
+def _code_spans(line: str) -> list[tuple[int, int]]:
+    """Where the line's inline code is, backticks included, as `_line_parts` cuts it."""
+    spans, start = [], 0
+    for index, part in enumerate(_line_parts(line)):
+        if index % 2:
+            spans.append((start - 1, start + len(part) + 1))
+        start += len(part) + 1
+    return spans
+
+
+def _stops(line: str, code: Sequence[tuple[int, int]]) -> list[int]:
+    """Where the line's sentences end (after their stop), outside inline code."""
+    return [
+        stop.end()
+        for stop in _SENTENCE_STOP.finditer(line)
+        if not any(start <= stop.start() < end for start, end in code)
     ]
-    messages = [ChatMessage(role="system", content=SMALL_TALK_SYSTEM), *recent]
-    return _text(llm, messages, 300)
+
+
+def _plain_lines(text: str) -> list[tuple[int, bool]]:
+    """Each line's index in `_LINE_BREAK.split(text)` and whether it is prose: a fenced code
+    block and its fences are not."""
+    pieces = _LINE_BREAK.split(text)
+    lines, fenced = [], False
+    for index in range(0, len(pieces), 2):
+        fence = pieces[index].lstrip().startswith(_FENCE)
+        lines.append((index, not fenced and not fence))
+        fenced = fenced != fence
+    return lines
+
+
+def _judged_line(line: str, sources: Sequence[set[str]]) -> tuple[str, bool]:
+    """The line with each citation run judged against the sections, and whether a claim lost
+    all its citations. A run that cites nothing is marked [0] for `renumber_citations` to drop.
+
+    A claim runs from the previous run or the sentence start to the run; a run right after a
+    stop takes the sentence before it, and one right after another run takes that run's claim.
+    A run with no words before it («[1] Текст») cites nothing.
+    """
+    code = _code_spans(line)
+    stops = _stops(line, code)
+    pieces, last, lost = [], 0, False
+    claim_start, previous_claim = 0, None
+    for run in _CITATION_RUN_ONLY.finditer(line):
+        if any(start <= run.start() < end for start, end in code):
+            continue
+        before = [stop for stop in stops if stop <= run.start()]
+        claim = line[max(claim_start, before[-1] if before else 0) : run.start()]
+        if not claim.strip():
+            if previous_claim is not None and not line[claim_start : run.start()].strip():
+                claim = previous_claim
+            elif before and not line[before[-1] : run.start()].strip():
+                claim = line[before[-2] if len(before) > 1 else 0 : before[-1]]
+        numbers = [int(n) for n in _CITATION.findall(run.group())]
+        if re.search(r"\w", _LIST_MARK.sub("", claim.strip())) is None:
+            kept: list[int] = []  # nothing before the number: it cites no claim
+        else:
+            kept, claim_lost = _judged_numbers(_claim_stems(claim), numbers, sources)
+            lost = lost or claim_lost
+        pieces += [line[last : run.start()], "".join(f"[{n}]" for n in kept) or "[0]"]
+        last = claim_start = run.end()
+        previous_claim = claim
+    pieces.append(line[last:])
+    return "".join(pieces), lost
+
+
+def _judged_numbers(
+    claim: set[str], numbers: Sequence[int], sources: Sequence[set[str]]
+) -> tuple[list[int], bool]:
+    """The numbers a claim keeps and whether it lost them all: a section that does not support
+    it gives way to the one that does most, or the claim keeps no number."""
+    valid = list(dict.fromkeys(n for n in numbers if 1 <= n <= len(sources)))
+    if len(claim) < _JUDGED_STEMS:
+        return valid, False
+    kept = [n for n in valid if _share(claim, sources[n - 1]) >= SUPPORT_SHARE]
+    if kept:
+        return kept, False
+    best = _best_supported(claim, sources)
+    return ([], True) if best is None else ([best], False)
+
+
+def drop_unsupported(text: str, sources: Sequence[str]) -> tuple[str, bool]:
+    """The text with each citation kept only where its section supports the claim before it,
+    and whether some claim was left without one (R3.3).
+
+    `sources[n - 1]` is the text of section [n]. Code, inline or fenced, is not judged.
+    """
+    stems = _source_stems(sources)
+    pieces = _LINE_BREAK.split(text)
+    valid = range(1, len(sources) + 1)
+    lost = False
+    for index, prose in _plain_lines(text):
+        if prose:
+            judged, line_lost = _judged_line(pieces[index], stems)
+            pieces[index] = renumber_citations(judged, valid)
+            lost = lost or line_lost
+    return "".join(pieces), lost
+
+
+def supporting(text: str, sources: Sequence[str]) -> tuple[list[int], float | None]:
+    """The sections that support the sentences of an uncited text, in order (each sentence's
+    best), and the share of the judged words those sentences hold; None if no sentence is long
+    enough to judge.
+
+    `sources[n - 1]` is the text of section [n]. Code is not judged.
+    """
+    stems = _source_stems(sources)
+    pieces = _LINE_BREAK.split(text)
+    sections: list[int] = []
+    supported = judged = 0
+    for index, prose in _plain_lines(text):
+        if not prose:
+            continue
+        line, start = pieces[index], 0
+        for end in [*_stops(line, _code_spans(line)), len(line)]:
+            claim, start = _claim_stems(line[start:end]), end
+            if len(claim) < _JUDGED_STEMS:
+                continue
+            judged += len(claim)
+            best = _best_supported(claim, stems)
+            if best is not None:
+                supported += len(claim)
+                sections.append(best)
+    share = supported / judged if judged else None
+    return list(dict.fromkeys(sections)), share
 
 
 def _line_parts(line: str) -> list[str]:

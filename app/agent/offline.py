@@ -291,6 +291,11 @@ def _revision(user: str) -> str:
     raise LLMError("needs_model")
 
 
+def _general(user: str) -> str:
+    """General knowledge is the model's: the stand-in has none, the server's text stays."""
+    raise LLMError("needs_model")
+
+
 _ANSWERS = {
     compose.ANSWER_SYSTEM: _first_section_quote,
     compose.LESSON_PLAN_SYSTEM: lambda user: json.dumps(LESSON_PLAN_FIELDS, ensure_ascii=False),
@@ -298,9 +303,13 @@ _ANSWERS = {
     compose.ANNOUNCEMENT_SYSTEM: _announcement,
     compose.ADDITION_SYSTEM: _addition,
     compose.REVISION_SYSTEM: _revision,
-    compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
     compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
     compose.REVIEW_ADVICE_SYSTEM: lambda user: REVIEW_COMMENT,
+}
+# The chat requests carry the turn's context after their rules.
+_CHAT_ANSWERS = {
+    compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
+    compose.GENERAL_SYSTEM: _general,
 }
 
 
@@ -323,6 +332,8 @@ class OfflineLLM:
             text = user.removeprefix("Сообщение: ")
             content = offline_plan(text, system[len(PLAN_RULES) :]).model_dump_json()
         else:
-            answer = _ANSWERS.get(system)
+            answer = _ANSWERS.get(system) or next(
+                (chat for rules, chat in _CHAT_ANSWERS.items() if system.startswith(rules)), None
+            )
             content = "" if answer is None else answer(user)
         return LLMResponse(content=content, offline=True)

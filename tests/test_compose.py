@@ -9,6 +9,7 @@ from app.agent.compose import (
     ANSWER_SYSTEM,
     EDIT_REPAIR_PROMPT,
     FIELDS_REPAIR_PROMPT,
+    GENERAL_SYSTEM,
     LESSON_PLAN_RESPONSE_FORMAT,
     LESSON_PLAN_SYSTEM,
     REVISION_RESPONSE_FORMAT,
@@ -20,14 +21,19 @@ from app.agent.compose import (
     addition,
     announcement,
     answer,
+    chat_context,
     cited_numbers,
+    drop_unsupported,
+    general_answer,
     lesson_plan_fields,
     renumber_citations,
     revision,
     slides_points,
     small_talk,
+    split_general,
     states_points,
     suggestions,
+    supporting,
     ungrounded_dates,
 )
 from app.agent.drafting import LessonPlanFields, LineEdit
@@ -350,19 +356,153 @@ def test_revision_zero_line_needs_text():
     assert added == LineEdit(line=0, text="Ещё строка")
 
 
+CONTEXT = "Сегодня 02.12.2026, среда."
+
+
 def test_small_talk_request():
+    """Both sides of the last eight messages, from a teacher's one; an earlier message is cut to
+    500 characters, the current one is sent whole."""
     history = [
-        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"{i}" + "я" * 600)
-        for i in range(8)
+        ChatMessage(role="assistant" if i % 2 else "user", content=f"{i}" + "я" * 600)
+        for i in range(11)
     ]
     llm = scripted("Здравствуйте!")
-    assert small_talk(llm, history=history) == "Здравствуйте!"
+    assert small_talk(llm, history=history, context=CONTEXT) == "Здравствуйте!"
     messages = request(llm)
-    assert messages[0] == ChatMessage(role="system", content=SMALL_TALK_SYSTEM)
+    assert messages[0] == ChatMessage(role="system", content=f"{SMALL_TALK_SYSTEM}\n\n{CONTEXT}")
     sent = messages[1:]
-    teacher = [m for m in history if m.role == "user"][-6:]
-    assert [m.role for m in sent] == ["user"] * len(teacher)
-    assert [m.content for m in sent] == [m.content[:500] for m in teacher]
+    assert [m.role for m in sent] == ["user", "assistant"] * 3 + ["user"]
+    assert [m.content for m in sent] == [m.content[:500] for m in history[4:-1]] + [
+        history[-1].content
+    ]
+
+
+def test_small_talk_without_context_sends_the_rules_alone():
+    llm = scripted("Привет!")
+    small_talk(llm, history=[ChatMessage(role="user", content="Привет")])
+    assert request(llm)[0] == ChatMessage(role="system", content=SMALL_TALK_SYSTEM)
+
+
+def test_the_assistant_replies_reach_the_chat_without_sources_and_numbers():
+    reply = "Нужно сдать CSV [1].\n\nИсточники:\n[1] Практикум — Тема 4\n\nСрок не задан."
+    history = [
+        ChatMessage(role="user", content="Что сдавать?"),
+        ChatMessage(role="assistant", content=reply),
+        ChatMessage(role="user", content="Спасибо"),
+    ]
+    llm = scripted("Пожалуйста!")
+    small_talk(llm, history=history)
+    assert request(llm)[2] == ChatMessage(
+        role="assistant", content="Нужно сдать CSV.\n\nСрок не задан."
+    )
+
+
+def test_the_current_message_is_cut_at_2000_characters():
+    llm = scripted("Хорошо.")
+    small_talk(llm, history=[ChatMessage(role="user", content="я" * 2500)])
+    assert request(llm)[-1].content == "я" * 2000
+
+
+def test_general_answer_request():
+    history = [ChatMessage(role="user", content="Что такое индекс?")]
+    llm = scripted("Индекс ускоряет поиск.")
+    assert general_answer(llm, history=history, context=CONTEXT) == "Индекс ускоряет поиск."
+    messages = request(llm)
+    assert messages[0] == ChatMessage(role="system", content=f"{GENERAL_SYSTEM}\n\n{CONTEXT}")
+    assert messages[1:] == history
+
+
+def test_chat_context():
+    courses = [("Базы данных", ["ИС-21"]), ("Анализ данных", [])]
+    assert chat_context(date(2026, 12, 2), courses) == (
+        "Сегодня 02.12.2026, среда.\n"
+        "Курсы преподавателя: «Базы данных» (группы: ИС-21); «Анализ данных»."
+    )
+
+
+def test_the_prompts_ask_for_the_mark_of_general_knowledge():
+    for system in (ANSWER_SYSTEM, SMALL_TALK_SYSTEM):
+        assert "[ОБЩИЕ ЗНАНИЯ]" in system
+
+
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        pytest.param("Ответ [1].", ("Ответ [1].", None), id="no-mark"),
+        pytest.param("[ОБЩИЕ ЗНАНИЯ] Индекс.", ("", "Индекс."), id="at-the-start"),
+        pytest.param("[ОБЩИЕ ЗНАНИЯ]\nИндекс.", ("", "Индекс."), id="on-its-own-line"),
+        pytest.param("**[Общие знания]**: Индекс.", ("", "Индекс."), id="bold-with-a-colon"),
+        pytest.param("Общие знания: Индекс.", ("", "Индекс."), id="without-brackets"),
+        pytest.param(
+            "LEFT JOIN [1].\n\n[ОБЩИЕ ЗНАНИЯ]\nИначе LEFT OUTER JOIN.",
+            ("LEFT JOIN [1].", "Иначе LEFT OUTER JOIN."),
+            id="after-the-answer",
+        ),
+        pytest.param(
+            "Общие знания говорят о многом.", ("Общие знания говорят о многом.", None), id="prose"
+        ),
+    ],
+)
+def test_split_general(text, parts):
+    assert split_general(text) == parts
+
+
+SUPPORT_SOURCES = [
+    "Лекция 4 — LEFT JOIN\nLEFT JOIN возвращает все строки левой таблицы. Если пары нет,"
+    " столбцы правой таблицы заполняются значением NULL.",
+    "Практика 4 — Формат сдачи\nОдин SQL-файл practice4.sql с двумя запросами.",
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "shown", "dropped"),
+    [
+        pytest.param("LEFT JOIN возвращает все строки левой таблицы [1].", None, False, id="kept"),
+        pytest.param(
+            "Сдают один SQL-файл practice4.sql [1].",
+            "Сдают один SQL-файл practice4.sql [2].",
+            False,
+            id="moved-to-the-section-that-says-it",
+        ),
+        pytest.param(
+            "Индексы ускоряют выборку из больших таблиц [1].",
+            "Индексы ускоряют выборку из больших таблиц.",
+            True,
+            id="dropped",
+        ),
+        pytest.param(
+            "[1] LEFT JOIN возвращает все строки.",
+            "LEFT JOIN возвращает все строки.",
+            False,
+            id="bare-at-the-start",
+        ),
+        pytest.param("Все строки левой таблицы остаются. [1]", None, False, id="after-the-stop"),
+        pytest.param("Да [1].", None, False, id="nothing-to-judge"),
+        pytest.param("Код `arr[1]` и SQL-файл practice4.sql [2].", None, False, id="inline-code"),
+        pytest.param("```\nSELECT a[1] FROM t\n```", None, False, id="fenced-code"),
+        pytest.param(
+            "LEFT JOIN возвращает все строки [1], а сдают один SQL-файл practice4.sql [1].",
+            "LEFT JOIN возвращает все строки [1], а сдают один SQL-файл practice4.sql [2].",
+            False,
+            id="each-claim-ends-at-the-number-before",
+        ),
+        pytest.param("Один файл .sql [2].", None, False, id="too-short-to-judge"),
+    ],
+)
+def test_drop_unsupported(text, shown, dropped):
+    assert drop_unsupported(text, SUPPORT_SOURCES) == (shown or text, dropped)
+
+
+def test_supporting():
+    """Each sentence is judged on its own: an answer may retell several sections."""
+    both = "Сдают один SQL-файл practice4.sql. LEFT JOIN возвращает все строки левой таблицы."
+    assert supporting(both, SUPPORT_SOURCES) == ([2, 1], 1.0)
+    half = "Индексы ускоряют выборку из больших таблиц. Сдают один SQL-файл practice4.sql."
+    assert supporting(half, SUPPORT_SOURCES) == ([2], 0.5)
+    assert supporting("Индексы ускоряют выборку из больших таблиц.", SUPPORT_SOURCES) == ([], 0.0)
+    code = "```sql\nSELECT * FROM orders LEFT JOIN customers ON id;\n```"
+    assert supporting(code, SUPPORT_SOURCES) == ([], None)
+    assert supporting("Один файл .sql.", SUPPORT_SOURCES) == ([], None)
 
 
 def test_truncated_text_reply_is_a_failure():
