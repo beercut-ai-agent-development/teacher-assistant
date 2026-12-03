@@ -799,7 +799,8 @@ def test_d2_slides_on_joins_are_the_join_deck(deps):
 
 
 def deck_of_reply(content, slides=None, topic="Нормализация"):
-    llm = ScriptedLLM([said(content)])
+    # The same reply twice: an unusable one gets one repair request.
+    llm = ScriptedLLM([said(content), said(content)])
     written = compose.deck(llm, request="", topic=topic, course_title=None, slides=slides)
     return written, llm
 
@@ -834,7 +835,7 @@ def test_d3_goals_that_swallowed_the_keys_are_rejected(deps):
     ids=["slides-strings", "slide-no-title", "practice-nested", "goal-keys", "two-goals", "goals"],
 )
 def test_d3_a_malformed_deck_is_rejected(over):
-    content = json.dumps(model_deck("Нормализация", **over), ensure_ascii=False)
+    content = json.dumps({**model_deck("Нормализация"), **over}, ensure_ascii=False)
     with pytest.raises(LLMError) as raised:
         deck_of_reply(content)
     assert raised.value.code == "bad_response"
