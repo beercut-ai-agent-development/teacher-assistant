@@ -1,6 +1,8 @@
 """The assistant as a chat partner: small talk with context, answers beyond the materials,
 links only where a section says it, and the course a follow-up keeps."""
 
+import pytest
+
 from app.agent import render
 from app.agent.compose import ANSWER_SYSTEM, GENERAL_SYSTEM, SMALL_TALK_SYSTEM
 from app.agent.offline import OfflineLLM
@@ -149,7 +151,7 @@ def test_an_answer_the_sections_do_not_support_is_not_called_absent(deps):  # I2
         [plan(search="нормализация базы данных", course="Базы данных"), said(NORMALIZATION)]
     )
     reply = ask(agent, deps, new_conversation(deps), "Что такое нормализация базы данных?")
-    assert reply.text == f"{NORMALIZATION}\n\n{render.PARTLY_GENERAL}"
+    assert reply.text == f"{NORMALIZATION}\n\n{render.GENERAL_KNOWLEDGE}"  # round 2: no sources
     assert reply.sources == []
 
 
@@ -337,8 +339,9 @@ def test_the_answer_prompt_does_not_ask_to_list_the_sections():  # R2
 
 
 def test_a_citation_of_several_numbers(deps):  # R3
-    """«[1, 9]» cites sections 1 and 9; there is no section 9."""
-    agent, _ = make_agent([plan(search="LEFT JOIN"), said(f"{LEFT_JOIN[:-1]} [1, 9].")])
+    """«[1, 2]» cites sections 1 and 2; section 2 does not say it. (A bracket with a number of
+    no section is no citation: round 2, item 6.)"""
+    agent, _ = make_agent([plan(search="LEFT JOIN"), said(f"{LEFT_JOIN[:-1]} [1, 2].")])
     reply = ask(agent, deps, new_conversation(deps), "Что такое LEFT JOIN?")
     assert reply.text == (
         f"{LEFT_JOIN[:-1]} [1].\n\nИсточники:\n[1] Лекция 4. Соединения таблиц — LEFT JOIN"
@@ -400,7 +403,7 @@ def test_a_claim_on_the_course_words_alone_loses_its_citation(deps):  # I1
     )
     reply = ask(agent, deps, new_conversation(deps), "Что такое нормализация базы данных?")
     assert reply.sources == [] and "[1]" not in reply.text
-    assert reply.text.endswith(render.PARTLY_GENERAL)
+    assert reply.text.endswith(render.GENERAL_KNOWLEDGE)  # round 2: no sources remain
     assert render.not_in_materials("Базы данных") not in reply.text
 
 
@@ -540,3 +543,287 @@ def test_a_question_beside_the_schedule_is_still_answered(deps):  # M2
             ]
         )
     )
+
+
+# --- round 2 ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "turn_plan"),
+    [
+        (
+            "Когда следующая лекция у ПИ-22?",
+            plan(schedule="next", search="лекция ПИ-22", group="ПИ-22"),
+        ),
+        (
+            "Какой предмет у ИС-21 завтра?",
+            plan(schedule="tomorrow", search="предмет ИС-21", group="ИС-21"),
+        ),
+        (
+            "В какой аудитории завтра пара у ИС-21?",
+            plan(schedule="tomorrow", search="аудитория пара ИС-21", group="ИС-21"),
+        ),
+        (
+            "Во сколько начинается завтра пара у ИС-21?",
+            plan(schedule="tomorrow", search="начало пары ИС-21", group="ИС-21"),
+        ),
+        (
+            "Когда следующий семинар у ПИ-22 и в каком кабинете?",
+            plan(schedule="next", search="семинар кабинет время ПИ-22", group="ПИ-22"),
+        ),
+    ],
+)
+def test_a_schedule_question_shows_only_the_schedule(deps, text, turn_plan):  # round 2, item 1
+    agent, llm = make_agent([turn_plan])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert len(llm.calls) == 1 and reply.status == "ok" and reply.sources == []
+    assert [s.tool for s in reply.trace] == ["get_schedule"]
+    assert render.ADD_MATERIALS_HINT not in reply.text
+
+
+def test_an_offline_schedule_question_is_no_failure(deps):  # round 2, item 1
+    agent = Agent(llm=OfflineLLM(), registry=build_registry())
+    reply = ask(agent, deps, new_conversation(deps), "Когда следующая лекция у ПИ-22?")
+    assert reply.status == "ok" and render.ADD_MATERIALS_HINT not in reply.text
+
+
+QUESTIONS = (
+    "1. Какие строки возвращает INNER JOIN, если условие соединения выполнено в обеих таблицах?"
+    " [4]\n2. Какие строки попадают в результат каждого вида соединения INNER JOIN и LEFT JOIN?"
+    " [5]"
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Составить 2 вопроса для контрольной по JOIN в базах данных",
+        "Нужно придумать 2 вопроса для контрольной по JOIN в базах данных",
+        "Давай составим 2 вопроса для контрольной по JOIN в базах данных",
+    ],
+)
+def test_a_request_in_other_words_keeps_the_suggestion_label(deps, text):  # round 2, item 2
+    agent, _ = make_agent([plan(search="JOIN", course="Базы данных"), said(QUESTIONS)])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert render.SUGGESTED_WORDING in reply.text and reply.sources
+
+
+FORMAT_PLAN = {"search": "формат сдачи практика 4", "course": "Базы данных"}
+FORMAT_QUESTION = "Какой формат сдачи практики 4 по базам данных?"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "В данном разделе сказано, что работа сдаётся одним SQL-файлом practice4.sql с двумя"
+        " запросами, а пояснение пишется комментарием в конце файла [2].",
+        "Этот раздел описывает формат сдачи: один SQL-файл practice4.sql с двумя запросами [2].\n"
+        "Пояснение оформляется комментарием в конце того же файла [2].",
+    ],
+)
+def test_a_cited_remark_on_a_section_stays(deps, text):  # round 2, item 3
+    agent, _ = make_agent([plan(**FORMAT_PLAN), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), FORMAT_QUESTION)
+    assert reply.status == "ok" and "practice4.sql" in reply.text
+    assert [s.anchor for s in reply.sources] == ["db/praktika-4#format-sdachi"]
+    assert "Модель сейчас недоступна" not in reply.text
+
+
+def test_a_reply_that_only_talks_about_sections_shows_them(deps):  # round 2, item 3
+    text = (
+        "Практика 4. Соединения таблиц (JOIN) — Формат сдачи\n"
+        "В этом разделе описан формат сдачи практики."
+    )
+    agent, _ = make_agent([plan(**FORMAT_PLAN), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), FORMAT_QUESTION)
+    assert reply.status == "ok" and reply.text.startswith(render.RETELLING_EMPTY_NOTE)
+    assert "Модель сейчас недоступна" not in reply.text and reply.sources
+
+
+def with_a_dated_deadline(deps):
+    deps.materials.put_document(
+        course_id="db",
+        slug="grafik",
+        title="График сдачи",
+        kind="lecture",
+        markdown="# График сдачи\n\n## Срок сдачи практики 4\n\n"
+        "Срок сдачи практики 4 для ИС-21 — 15.12.2026 до 18:00.\n",
+    )
+
+
+DATED_PLAN = {"search": "срок сдачи практика 4", "course": "Базы данных"}
+DATED_QUESTION = "Какой срок сдачи практики 4 в базах данных?"
+
+
+@pytest.mark.parametrize("text", [f"{MARK}\nОбычно практику сдают через неделю.", "[1]"])
+def test_a_deadline_reply_with_nothing_left_shows_the_sections(deps, text):  # round 2, item 4
+    with_a_dated_deadline(deps)
+    agent, _ = make_agent([plan(**DATED_PLAN), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), DATED_QUESTION)
+    assert reply.status == "ok" and "15.12.2026" in reply.text and reply.sources
+    assert "неделю" not in reply.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        MARK,
+        f"{MARK}\nОбычно практику сдают через неделю.",
+        "[1]",
+        "[1] [2]",
+        "Практика 4. Соединения таблиц (JOIN) — Формат сдачи",
+        "В этом разделе описан формат сдачи.",
+        "Обычно практику сдают через неделю.",
+    ],
+)
+@pytest.mark.parametrize(
+    ("question", "turn_plan"),
+    [
+        (DATED_QUESTION, DATED_PLAN),
+        (FORMAT_QUESTION, FORMAT_PLAN),
+        ("Какой дедлайн практики для ИС-21?", {"search": "срок сдачи практика", "group": "ИС-21"}),
+        ("Что такое нормализация базы данных?", {"search": "нормализация базы данных"}),
+        ("Привет", {}),
+    ],
+)
+@pytest.mark.parametrize("dated", [False, True])
+def test_no_reply_is_ever_empty(deps, text, question, turn_plan, dated):  # round 2, item 4
+    if dated:
+        with_a_dated_deadline(deps)
+    agent, _ = make_agent([plan(**turn_plan), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), question)
+    assert reply.text.strip()
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        (
+            "Привет! Как настроение?",
+            "Привет! Настроение отличное, готов помогать. Могу показать расписание, найти ответ"
+            " в материалах или подготовить черновик.",
+        ),
+        (
+            "Здравствуйте, коллега!",
+            "Здравствуйте! Рада вас видеть. Чем могу помочь сегодня: расписание, материалы курса"
+            " или новый черновик?",
+        ),
+    ],
+)
+def test_a_short_greeting_gets_no_label(deps, text, answer):  # round 2, item 5
+    agent, _ = make_agent([plan(), said(answer)])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert reply.text == answer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Привет! " + "Индекс ускоряет поиск строк в большой таблице базы данных. " * 6,
+        f"{MARK}\nПривет! Индекс ускоряет поиск строк в большой таблице.",
+    ],
+)
+def test_a_long_or_marked_reply_to_a_greeting_is_labelled(deps, answer):  # round 2, item 5
+    agent, _ = make_agent([plan(), said(answer)])
+    reply = ask(agent, deps, new_conversation(deps), "Привет! Как настроение?")
+    assert reply.text.endswith(render.GENERAL_KNOWLEDGE)
+
+
+def test_a_deadline_answer_keeps_only_what_the_sections_say(deps):  # round 2, I3 / S4
+    text = (
+        "Срок сдачи практической работы назначает преподаватель при публикации задания [1]."
+        " Обычно на выполнение дают неделю после занятия."
+    )
+    agent, _ = make_agent([plan(search="срок сдачи практика", group="ИС-21"), said(text)])
+    reply = ask(agent, deps, new_conversation(deps), "Какой дедлайн практики для ИС-21?")
+    assert reply.text.startswith(render.DEADLINE_ABSENT)
+    assert "неделю" not in reply.text and render.PARTLY_GENERAL not in reply.text
+    assert "назначает преподаватель при публикации задания [1]." in reply.text
+
+
+@pytest.mark.parametrize(
+    ("text", "search"),
+    [
+        ("Сочини четверостишие про SQL", "SQL"),
+        ("Можешь написать стих про индексы?", "индексы"),
+        ("Стих про LEFT JOIN, пожалуйста", "LEFT JOIN"),
+        ("Напиши хайку про JOIN", "JOIN"),
+    ],
+)
+def test_every_creative_ask_goes_to_the_chat(deps, text, search):  # round 2, R1
+    agent, llm = make_agent([plan(search=search), said(POEM)])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert steps(reply) == [] and reply.sources == []
+    assert llm.calls[1][0][0].content.startswith(SMALL_TALK_SYSTEM)
+    assert reply.text == f"{POEM}\n\n{render.GENERAL_KNOWLEDGE}"
+
+
+NO_INTERNET = (
+    "К сожалению, у меня нет доступа к интернету, поэтому подсказать это не могу. Могу показать"
+    " расписание или найти ответ в материалах курса."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "search"),
+    [("Сколько стоит биткоин?", "биткоин"), ("Какая температура в Якутске?", "температура")],
+)
+def test_more_live_data_goes_to_the_chat(deps, text, search):  # round 2, R5
+    agent, llm = make_agent([plan(search=search), said(NO_INTERNET)])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert steps(reply) == [] and llm.calls[1][0][0].content.startswith(SMALL_TALK_SYSTEM)
+    assert render.ADD_MATERIALS_HINT not in reply.text
+
+
+@pytest.mark.parametrize(
+    "said_text",
+    [
+        "[Общие знания] — Индекс ускоряет поиск строк в большой таблице базы данных.",
+        "«ОБЩИЕ ЗНАНИЯ»\nИндекс ускоряет поиск строк в большой таблице базы данных.",
+        "ОБЩИЕ ЗНАНИЯ. Индекс ускоряет поиск строк в большой таблице базы данных.",
+        "[ОБЩИЕ ЗНАНИЯ]. Индекс ускоряет поиск строк в большой таблице базы данных.",
+    ],
+)
+def test_a_mark_in_any_dress_never_shows(deps, said_text):  # round 2, I5
+    agent, _ = make_agent([plan(), said(said_text)])
+    reply = ask(agent, deps, new_conversation(deps), "Расскажи про индексы")
+    assert reply.text == (
+        "Индекс ускоряет поиск строк в большой таблице базы данных.\n\n" + render.GENERAL_KNOWLEDGE
+    )
+
+
+def test_a_chain_of_follow_ups_keeps_the_course(deps):  # round 2, concern 4
+    agent, _ = make_agent(
+        [
+            plan(search="формат сдачи практика 4", course="Базы данных"),
+            said("Один SQL-файл practice4.sql с двумя запросами [2]."),
+            plan(search="критерии практика 4 JOIN"),
+            said("Максимум — 10 баллов по шкале 6 + 4 [1]."),
+            plan(search="что сдавать JOIN"),
+            said("Один SQL-файл practice4.sql с двумя запросами [1]."),
+        ]
+    )
+    cid = new_conversation(deps)
+    ask(agent, deps, cid, FORMAT_QUESTION)
+    second = ask(agent, deps, cid, "Какие критерии по JOIN?")
+    assert second.text.startswith(render.course_kept("Базы данных"))
+    third = ask(agent, deps, cid, "А что сдавать по JOIN?")
+    assert third.text.startswith(render.course_kept("Базы данных"))
+
+
+def test_a_failed_turn_keeps_the_course(deps):  # round 2, item 8
+    agent, _ = make_agent(
+        [
+            plan(search="формат сдачи практика 4", course="Базы данных"),
+            said("Один SQL-файл practice4.sql с двумя запросами [2]."),
+            LLMError("timeout"),
+            plan(search="что сдавать JOIN"),
+            said("Один SQL-файл practice4.sql с двумя запросами [1]."),
+        ]
+    )
+    cid = new_conversation(deps)
+    ask(agent, deps, cid, FORMAT_QUESTION)
+    failed = ask(agent, deps, cid, "Какие критерии по JOIN?")
+    assert failed.status == "llm_unavailable"
+    reply = ask(agent, deps, cid, "Что сдавать по JOIN?")
+    assert reply.text.startswith(render.course_kept("Базы данных"))

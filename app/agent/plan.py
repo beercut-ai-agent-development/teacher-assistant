@@ -126,19 +126,23 @@ PLAN_RESPONSE_FORMAT: dict[str, Any] = {
     },
 }
 
-# A request to make something: the imperative of a verb of making, or its infinitive after
-# «можешь», «помоги» and the like. A noun («состав задания», «подготовка») asks for nothing.
+# A request to make something: the imperative of a verb of making or its first person plural
+# («составим»), or its infinitive opening the message or after «можешь», «нужно», «давай» and
+# the like. A noun («состав задания», «подготовка») asks for nothing.
 _CREATION_IMPERATIVE = re.compile(
     r"(?:подготов|состав)ь(?:те)?"
     r"|(?:созда|сдела|сгенериру|придума|разработа|наброса|сформиру)й(?:те)?"
     r"|напиши(?:те)?"
+    r"|(?:подготов|состав)им|(?:сдела|придума|разработа|наброса|сформиру|сгенериру)ем"
+    r"|создадим|напишем"
 )
 _CREATION_INFINITIVE = re.compile(
     r"(?:подготови|состави|созда|сдела|написа|сгенерирова|придума|разработа|наброса"
     r"|сформирова)ть"
 )
 _REQUEST_HELPERS = frozenset(
-    "можешь можете сможешь сможете мог могли могла помоги помогите прошу".split()
+    """можешь можете сможешь сможете мог могли могла помоги помогите прошу нужно надо
+    необходимо хочу хотим хотел хотела хотелось давай давайте""".split()
 )
 # Past tense and participles of a verb («подготовил», «создано») are not a request.
 _NOT_A_REQUEST_ENDINGS = ("л", "ла", "ло", "ли", "н", "на", "но", "ны")
@@ -345,7 +349,9 @@ def asks_to_create(text: str) -> bool:
     words = _WORD.findall(text.lower().replace("ё", "е"))
     helped = not _REQUEST_HELPERS.isdisjoint(words)
     return any(
-        _is_creation_request(word, words[index + 1] if index + 1 < len(words) else "", helped)
+        _is_creation_request(
+            word, words[index + 1] if index + 1 < len(words) else "", helped or index == 0
+        )
         for index, word in enumerate(words)
     )
 
@@ -358,9 +364,11 @@ def asks_to_add(text: str) -> bool:
 # What the chat answers whatever the planner put in `search` (the materials have nothing on
 # it): a piece of writing to compose, live data, the assistant itself.
 _COMPOSING_VERB = re.compile(r"(?:напиши|сочини|придумай|расскажи)(?:те)?")
+_COMPOSING_INFINITIVE = re.compile(r"(?:написа|сочини|придума|рассказа)ть")
 _COMPOSITION = (
     "стих",
     "стиш",
+    "четверостиш",
     "поэм",
     "шутк",
     "шуточ",
@@ -370,8 +378,16 @@ _COMPOSITION = (
     "песен",
     "сказк",
     "рэп",
+    "частушк",
+    "хайку",
+    "лимерик",
 )
-_LIVE_DATA = ("погод", "новост", "котировк", "пробк")
+_ODE = frozenset("ода оду оды оде одой".split())
+# Words before the piece itself in «А можно стих про JOIN?», «Стих, пожалуйста».
+_ASK_FILLERS = frozenset("а ну и еще пожалуйста давай давайте можно мне нам теперь".split())
+_LIVE_DATA = ("погод", "новост", "котировк", "пробк", "биткоин", "крипт", "бирж", "температур")
+_STOCKS = frozenset("акция акции акций акциям акциями акциях".split())
+_FORECAST_TIMES = ("завтра", "сегодня", "выходн", "недел")
 _CURRENCIES = ("валют", "доллар", "евро", "рубл", "юан", "биткоин", "крипт")
 _CAPABILITIES = re.compile(
     r"(?:(?:привет|здравствуй(?:те)?|добрый день|а|и|так|скажи(?:те)?|подскажи(?:те)?"
@@ -396,21 +412,41 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text.lower().replace("ё", "е"))
 
 
+def _composition(word: str) -> bool:
+    return word.startswith(_COMPOSITION) or word in _ODE
+
+
 def asks_for_composition(text: str) -> bool:
-    """«Напиши стих», «расскажи анекдот», «расскажи историю»: writing for the chat to do."""
+    """«Напиши стих», «можешь сочинить загадку?», «стих про JOIN, пожалуйста», «расскажи
+    историю»: writing for the chat to do."""
     words = _words(text)
-    if not any(_COMPOSING_VERB.fullmatch(word) for word in words):
-        return False
-    if any(word.startswith(_COMPOSITION) for word in words):
+    helped = not _REQUEST_HELPERS.isdisjoint(words)
+    composing = any(
+        _COMPOSING_VERB.fullmatch(word) or (helped and _COMPOSING_INFINITIVE.fullmatch(word))
+        for word in words
+    )
+    if composing and any(_composition(word) for word in words):
+        return True
+    # The piece named first, with no verb: «Стих про LEFT JOIN, пожалуйста».
+    first = next((word for word in words if word not in _ASK_FILLERS), "")
+    if first and _composition(first):
         return True
     story = any(word.startswith("истори") for word in words)
     return story and not {"расскажи", "расскажите"}.isdisjoint(words)
 
 
 def asks_live_data(text: str) -> bool:
-    """Weather, news, quotes, traffic or an exchange rate: data no one has without internet."""
+    """Weather, news, quotes, crypto, traffic, an exchange rate or the world today: data no one
+    has without internet. A forecast is live only for a day or a week ahead («прогноз продаж»
+    is a topic)."""
     words = _words(text)
-    if any(word.startswith(_LIVE_DATA) for word in words):
+    if any(word.startswith(_LIVE_DATA) for word in words) or not _STOCKS.isdisjoint(words):
+        return True
+    if any(word.startswith("прогноз") for word in words) and any(
+        word.startswith(_FORECAST_TIMES) for word in words
+    ):
+        return True
+    if "мире" in words and not {"сегодня", "нового", "происходит"}.isdisjoint(words):
         return True
     return any(word.startswith("курс") for word in words) and any(
         word.startswith(_CURRENCIES) for word in words
@@ -425,6 +461,20 @@ def asks_capabilities(text: str) -> bool:
 def is_greeting_or_thanks(text: str) -> bool:
     words = _words(text)
     return bool(words) and _SOCIAL_WORDS.issuperset(words)
+
+
+# «Привет! Как настроение?», «Здравствуйте, коллега!»: a short message opened by a greeting or
+# thanks. The chat's short answer to it, unmarked, is not labelled.
+_GREETING_WORDS = frozenset("дарова хай салют благодарю".split())
+_GREETING_STARTS = ("привет", "здравствуй", "добр", "спасиб")
+_GREETING_LIMIT = 8
+
+
+def opens_with_greeting(text: str) -> bool:
+    words = _words(text)
+    if not words or len(words) > _GREETING_LIMIT:
+        return False
+    return words[0] in _GREETING_WORDS or words[0].startswith(_GREETING_STARTS)
 
 
 def _quoted(text: str, start: int) -> tuple[str, int] | None:

@@ -150,6 +150,9 @@ def test_texts_the_chat_gets_from_the_server():
         "Модель сейчас недоступна ({code}), поэтому ответа из общих знаний нет."
         " Повторите вопрос чуть позже."
     )
+    assert render.RETELLING_EMPTY_NOTE == (  # round 2, item 3
+        "Пересказа по разделам не получилось, поэтому показываю найденные разделы."
+    )
 
 
 def test_course_notes_of_a_turn_that_did_not_ask():

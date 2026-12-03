@@ -465,6 +465,18 @@ def test_the_prompts_ask_for_the_mark_of_general_knowledge():
             ),
             id="mid-sentence",  # M6
         ),
+        # Round 2 (I5): any case, any quotes or brackets, the punctuation after it.
+        pytest.param("ОБЩИЕ ЗНАНИЯ. Индекс.", ("", "Индекс."), id="a-bare-mark-with-a-dot"),
+        pytest.param("ОБЩИЕ ЗНАНИЯ.\nИндекс.", ("", "Индекс."), id="a-bare-line-with-a-dot"),
+        pytest.param("«ОБЩИЕ ЗНАНИЯ»\nИндекс.", ("", "Индекс."), id="in-guillemets"),
+        pytest.param('"Общие знания": Индекс.', ("", "Индекс."), id="in-quotes"),
+        pytest.param("[Общие знания] — Индекс.", ("", "Индекс."), id="mixed-case-and-a-dash"),
+        pytest.param("[ОБЩИЕ ЗНАНИЯ]. Индекс.", ("", "Индекс."), id="a-dot-after-the-bracket"),
+        pytest.param(
+            "Ответ [1].\n[общие знания]: — Индекс.",
+            ("Ответ [1].", "Индекс."),
+            id="lower-case-colon-and-dash",
+        ),
     ],
 )
 def test_split_general(text, parts):
@@ -638,6 +650,17 @@ def test_a_pair_of_brackets_with_several_numbers():  # R3
     assert renumber_citations("Код `arr[1, 2]` [1].", [1]) == "Код `arr[1, 2]` [1]."
 
 
+def test_a_bracket_with_zero_or_a_number_of_no_section_is_no_citation():  # round 2, item 6
+    text = "Индексы [0, 1] и [5, 6] — пары значений, а LEFT JOIN описан [1]."
+    assert cited_numbers(text, 2) == [1]
+    assert renumber_citations(text, [1], 2) == text
+    assert drop_unsupported("Пары [0, 1] и [0–2] — значения.", SUPPORT_SOURCES) == (
+        "Пары [0, 1] и [0–2] — значения.",
+        False,
+    )
+    assert compose.without_citations("Пара [0, 1] и ссылка [1].") == "Пара [0, 1] и ссылка."
+
+
 def test_without_citations_keeps_fenced_code():  # I6
     text = "Пример [1]:\n```python\nrow = rows[1]\n```\nВторая строка [2, 3]."
     assert compose.without_citations(text) == (
@@ -686,6 +709,18 @@ HEADINGS = ["Лекция 4. Соединения таблиц — LEFT JOIN", "
             False,
             "```\nЛекция 4. Соединения таблиц — LEFT JOIN\n```",
             id="code-stays",
+        ),
+        pytest.param(
+            "В данном разделе сказано, что работа сдаётся одним SQL-файлом [2].",
+            False,
+            "В данном разделе сказано, что работа сдаётся одним SQL-файлом [2].",
+            id="a-remark-with-a-citation-stays",  # round 2, item 3
+        ),
+        pytest.param(
+            "Этот раздел описывает формат сдачи [2].\nПояснение пишут комментарием [2].",
+            False,
+            "Этот раздел описывает формат сдачи [2].\nПояснение пишут комментарием [2].",
+            id="a-cited-remark-before-content-stays",  # round 2, item 3
         ),
     ],
 )

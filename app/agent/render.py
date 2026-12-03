@@ -50,6 +50,9 @@ DATE_GUARD_NOTE = (
     "В ответе модели была дата, которой нет в материалах,"
     " поэтому показываю найденные разделы без пересказа."
 )
+# The model's text had nothing left to show: only numbers, headings, remarks on the sections or
+# a guess the server does not show.
+RETELLING_EMPTY_NOTE = "Пересказа по разделам не получилось, поэтому показываю найденные разделы."
 DATE_GUARD_DRAFT = (
     "Модель добавила дату, которой нет в ваших сообщениях и материалах ({dates})."
     " Черновик не изменён. Назовите дату явно и повторите запрос."

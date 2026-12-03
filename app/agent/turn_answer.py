@@ -21,6 +21,7 @@ from app.agent.plan import (
     asks_live_data,
     asks_to_create,
     is_greeting_or_thanks,
+    opens_with_greeting,
 )
 from app.llm.client import LLMError
 from app.sources.materials import SectionHit
@@ -29,16 +30,23 @@ from app.sources.text import QUERY_FILLER_STEMS, stem_tokens
 if TYPE_CHECKING:
     from app.agent.turn import Turn
 
-# A search under a schedule question that names only the lesson and the group asks nothing more:
-# finding nothing adds no line. Any other word is a question of its own (M2).
+# A search under a schedule question that names only the lesson, its time and place and the
+# group asks nothing more: it is not run, and the schedule is the answer. Any other word is a
+# question of its own (M2).
 _SCHEDULE_STEMS = frozenset(
     stem_tokens(
         "пара пары пар занятие занятия занятий урок расписание сегодня завтра неделя неделе"
-        " следующая следующее ближайшая ближайшее когда группа группы во сколько"
+        " следующая следующее следующий ближайшая ближайшее ближайший когда группа группы"
+        " во сколько лекция лекции лекций практика практики практик семинар семинары семинара"
+        " лабораторная лабораторные лабораторной лабораторная работа предмет предметы предмета"
+        " дисциплина дисциплины аудитория аудитории аудиторию кабинет кабинете кабинета начало"
+        " начала начинается начнется начинаются время какой какая какое каком где"
     )
 )
 # A chat reply this short says nothing to check: «Пожалуйста! Обращайтесь».
 _SHORT_REPLY_WORDS = 10
+# The chat's short unmarked answer to a short greeting («Привет! Как настроение?») is social.
+_GREETING_REPLY_WORDS = 40
 # A date the chat states this long before today is history, not a deadline it made up.
 _HISTORY_DAYS = 366
 
@@ -74,10 +82,9 @@ def answer(turn: Turn) -> None:
             )
         else:
             turn.parts.append(render.tool_problem(result))
-    if turn.plan.search:
+    if turn.plan.search and (period == "none" or _beyond_schedule(turn)):
         # A follow-up keeps the course of the conversation, and a request to make up questions
-        # or examples takes any course that has the topic. An empty search under a schedule adds
-        # nothing; alone it gets a general answer.
+        # or examples takes any course that has the topic. An empty search gets a general answer.
         hits, status = turn.search(
             turn.plan.search,
             empty_text="",
@@ -86,7 +93,7 @@ def answer(turn: Turn) -> None:
         )
         if hits is not None:
             _answer_from(turn, hits, lessons)
-        elif status == "empty" and (period == "none" or _beyond_schedule(turn)):
+        elif status == "empty":
             _general_answer(turn)
 
 
@@ -217,11 +224,16 @@ def _answer_from(turn: Turn, found: list[SectionHit], lessons: list[dict[str, An
         # text to judge keeps the first section, as before.
         grounded, share = compose.cite_supported(grounded, section_texts, common, titles)
         cited = [1] if share is None else compose.cited_numbers(grounded, len(hits))
+    if deadline:
+        # Beside a deadline, a sentence no section supports is a guess: it goes (I3, S4).
+        # Cited sentences stay, so the cited sections do not change.
+        grounded = compose.without_unsupported_uncited(grounded, section_texts, common, titles)
+        unsupported = False
     unsupported = unsupported or compose.unsupported_uncited(
         grounded, section_texts, common, titles
     )
     general = compose.without_citations(general) if general else None
-    grounded = compose.renumber_citations(grounded, cited)
+    grounded = compose.renumber_citations(grounded, cited, len(hits))
     # The guard reads the text as shown. New numbers inside brackets change no date it reads,
     # but a dropped number can join one: «27 [9] декабря».
     if turn.ungrounded(_joined(grounded, general), [hit.text for hit in hits], lessons):
@@ -230,15 +242,17 @@ def _answer_from(turn: Turn, found: list[SectionHit], lessons: list[dict[str, An
     if not grounded:
         if general:  # the model's mark opens the answer: the sections do not give it
             _beyond_materials(turn, general)
-        elif not deadline:  # the model wrote nothing but numbers and marks
-            _fallback(turn, render.LLM_FALLBACK_NOTE.format(code="bad_response"), hits)
-        return  # for a deadline, the server's text is the answer
+        elif not deadline or render.DEADLINE_ABSENT not in facts:
+            # Nothing left to show (numbers, headings, remarks, a guess): the sections are.
+            _fallback(turn, render.RETELLING_EMPTY_NOTE, hits)
+        return  # for a deadline the materials do not state, the server's text is the answer
     # A text the heuristic does not support stays, labelled: it may retell a covered topic in
     # other words, so the reply does not say the materials lack it.
     sources = [hits[n - 1].ref() for n in cited]
     turn.parts += [grounded, *([general] if general else [])]
     if general or unsupported:
-        turn.parts.append(render.PARTLY_GENERAL)
+        # With no source left, all of it is general knowledge.
+        turn.parts.append(render.PARTLY_GENERAL if sources else render.GENERAL_KNOWLEDGE)
     elif asks_to_create(turn.question):
         turn.parts.append(render.SUGGESTED_WORDING)  # R4.2: new wording is a suggestion
     if sources:
@@ -268,7 +282,8 @@ def small_talk(turn: Turn) -> None:
         turn.parts.append(render.DATE_GUARD_CHAT)
         return
     turn.parts.append(shown)
-    social = is_greeting_or_thanks(turn.question) or shown == render.CAPABILITIES
-    short = len(re.findall(r"\w+", shown)) < _SHORT_REPLY_WORDS
-    if after is not None or not (social or short):
+    words = len(re.findall(r"\w+", shown))
+    greeting = opens_with_greeting(turn.question) and words <= _GREETING_REPLY_WORDS
+    social = is_greeting_or_thanks(turn.question) or greeting or shown == render.CAPABILITIES
+    if after is not None or not (social or words < _SHORT_REPLY_WORDS):
         turn.parts.append(render.GENERAL_KNOWLEDGE)

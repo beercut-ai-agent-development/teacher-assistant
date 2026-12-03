@@ -153,14 +153,18 @@ _CURRENT_CHARS = 2000  # the teacher's current message
 # A chat reply is free prose; the other texts, a general answer too, stay at the default 0.0.
 CHAT_TEMPERATURE = 0.7
 _PROSE_TOKENS = 900  # a full explanation with an example; the prompts ask for 250 words
-# The mark the model puts before what it says from general knowledge, not from the sections:
-# «[ОБЩИЕ ЗНАНИЯ]» anywhere (bold, in parentheses, with «_» or a colon), or «Общие знания:»
-# («Общие знания —», a bare «ОБЩИЕ ЗНАНИЯ») opening a line. The spaces around it go with it.
+# The mark the model puts before what it says from general knowledge, not from the sections, in
+# any case: «[ОБЩИЕ ЗНАНИЯ]» anywhere in brackets, parentheses or quotes («(…)», ««…»», «"…"»,
+# bold, with «_»), or «ОБЩИЕ ЗНАНИЯ» opening a line before a colon, dash, dot or the line's end.
+# The spaces around it and the punctuation after it («[ОБЩИЕ ЗНАНИЯ]. », «… — ») go with it.
 _GENERAL_WORDS = r"общие[\s_]+знания"
+_MARK_OPEN = r"[\[(«\"“„]"
+_MARK_CLOSE = r"[\])»\"”“]"
+_MARK_AFTER = r"(?:[ \t]*[:.,;—–-])*"
 _GENERAL_MARK = re.compile(
-    rf"[ \t]*(?:[*_]*(?:\[\s*{_GENERAL_WORDS}\s*\]|\(\s*{_GENERAL_WORDS}\s*\))[*_]*(?:\s*:)?[*_]*"
+    rf"[ \t]*(?:[*_]*{_MARK_OPEN}\s*{_GENERAL_WORDS}\s*{_MARK_CLOSE}[*_]*{_MARK_AFTER}[*_]*"
     rf"|[*_]*\[\s*{_GENERAL_WORDS}\s*:[*_]*"
-    rf"|^[*_#]*[ \t]*{_GENERAL_WORDS}[*_]*(?:[ \t]*[:—–-]|[ \t]*$)[*_]*)[ \t]*",
+    rf"|^[*_#]*[ \t]*{_GENERAL_WORDS}[*_]*(?:[ \t]*[:.—–-]{_MARK_AFTER}|[ \t]*$)[*_]*)[ \t]*",
     re.IGNORECASE | re.MULTILINE,
 )
 # «[ОБЩИЕ ЗНАНИЯ: текст]»: the text stays, the bracket that closes it goes.
@@ -723,7 +727,7 @@ def drop_unsupported(
     (a choice removed a section), so the model's number may follow that list; a lost citation
     then goes to the one section that supports its claim.
     """
-    text = _single_citations(text)
+    text = _single_citations(text, len(sources))
     stems = _source_stems(sources, common, titles)
     pieces = _LINE_BREAK.split(text)
     valid = range(1, len(sources) + 1)
@@ -731,7 +735,7 @@ def drop_unsupported(
     for index, prose in _plain_lines(text):
         if prose:
             judged, line_lost = _judged_line(pieces[index], stems, shifted)
-            pieces[index] = renumber_citations(judged, valid)
+            pieces[index] = renumber_citations(judged, valid, len(sources))
             lost = lost or line_lost
     return "".join(pieces), lost
 
@@ -742,7 +746,7 @@ def cite_supported(
     """An uncited text with [n] at the end of each sentence section n supports most (R3.3), and
     the share of the judged words those sentences hold; None if no sentence is long enough to
     judge. The arguments are those of `drop_unsupported`; code is not judged."""
-    text = _single_citations(text)
+    text = _single_citations(text, len(sources))
     stems = _source_stems(sources, common, titles)
     pieces = _LINE_BREAK.split(text)
     supported = judged = 0
@@ -770,7 +774,7 @@ def unsupported_uncited(
 ) -> bool:
     """Whether a sentence with no citation says what no section supports. The arguments are
     those of `drop_unsupported`; code is not judged."""
-    text = _single_citations(text)
+    text = _single_citations(text, len(sources))
     stems = _source_stems(sources, common, titles)
     pieces = _LINE_BREAK.split(text)
     for index, prose in _plain_lines(text):
@@ -809,13 +813,24 @@ def _expanded(match: re.Match[str]) -> str:
     return "".join(f"[{n}]" for n in numbers)
 
 
-def _single_citations(text: str) -> str:
-    """The text with «[3, 4]» and «[3–4]» outside code written as the run «[3][4]»."""
+def _single_citations(text: str, count: int | None = None) -> str:
+    """The text with «[3, 4]» and «[3–4]» outside code written as the run «[3][4]».
+
+    A bracket with 0 («[0, 1]») is no citation, nor one with a number beyond `count` sections.
+    """
+
+    def expanded(match: re.Match[str]) -> str:
+        run = _expanded(match)
+        numbers = [int(n) for n in _CITATION.findall(run)]
+        if 0 in numbers or (count is not None and max(numbers) > count):
+            return match[0]
+        return run
+
     pieces = _LINE_BREAK.split(text)
     for index, prose in _plain_lines(text):
         if prose:
             parts = _line_parts(pieces[index])
-            parts[::2] = [_MULTI_CITATION.sub(_expanded, part) for part in parts[::2]]
+            parts[::2] = [_MULTI_CITATION.sub(expanded, part) for part in parts[::2]]
             pieces[index] = "`".join(parts)
     return "".join(pieces)
 
@@ -825,7 +840,7 @@ def cited_numbers(text: str, count: int) -> list[int]:
 
     Code is what both clients show as code and never link: text between backticks on a line.
     """
-    text = _single_citations(text)
+    text = _single_citations(text, count)
     plain = (part for line in _LINE_BREAK.split(text)[::2] for part in _line_parts(line)[::2])
     numbers = (int(n) for part in plain for n in _CITATION.findall(part))
     return list(dict.fromkeys(n for n in numbers if 1 <= n <= count))
@@ -850,12 +865,13 @@ def _renumber_part(part: str, numbers: dict[int, int], *, first: bool, last: boo
     return _CITATION_RUN.sub(renumbered, part)
 
 
-def renumber_citations(text: str, cited: Sequence[int]) -> str:
+def renumber_citations(text: str, cited: Sequence[int], count: int | None = None) -> str:
     """The text with section `cited[k - 1]` cited as [k] wherever the text cites it outside code.
 
-    Any other number cites no section of the reply and is dropped with the spaces around it.
+    Any other number cites no section of the reply and is dropped with the spaces around it. A
+    bracket of several numbers beyond `count` sections, or with 0, is no citation and stays.
     """
-    text = _single_citations(text)
+    text = _single_citations(text, count)
     numbers = {n: k for k, n in enumerate(cited, start=1)}
     pieces = _LINE_BREAK.split(text)  # lines at even places, line breaks at odd ones
     for i in range(0, len(pieces), 2):
@@ -909,16 +925,49 @@ def _restates_absence(line: str) -> bool:
 
 def without_asides(text: str, headings: Sequence[str] = (), *, general: bool = False) -> str:
     """The text without the lines that talk about the sections instead of answering: a section
-    heading («Документ — Раздел»), a remark on a section («В этом разделе …») and, in `general`
-    text, a short line that says the materials lack something. Code stays."""
+    heading («Документ — Раздел»), an uncited remark on a section («В этом разделе …») and, in
+    `general` text, a short line that says the materials lack something. A remark with a
+    citation states what its section says («В данном разделе сказано, что … [2].»): it stays,
+    and its citation is judged like any other. Code stays."""
     names = {_bare_line(heading) for heading in headings}
     pieces = _LINE_BREAK.split(text)
     dropped = set()
     for index, prose in _plain_lines(text):
         line = _bare_line(pieces[index]) if prose else ""
-        if line and (
-            line in names or _SECTION_REMARK.match(line) or (general and _restates_absence(line))
-        ):
+        remark = _SECTION_REMARK.match(line) and not _ANY_CITATION.search(pieces[index])
+        if line and (line in names or remark or (general and _restates_absence(line))):
+            dropped.add(index)
+    return _without_lines(pieces, dropped).strip()
+
+
+def without_unsupported_uncited(
+    text: str, sources: Sequence[str], common: Sequence[str] = (), titles: Sequence[str] = ()
+) -> str:
+    """The text without the sentences that have no citation and say what no section supports
+    (a guess beside a deadline); a line left empty goes. The arguments are those of
+    `drop_unsupported`; code is not judged."""
+    text = _single_citations(text, len(sources))
+    stems = _source_stems(sources, common, titles)
+    pieces = _LINE_BREAK.split(text)
+    dropped = set()
+    for index, prose in _plain_lines(text):
+        if not prose:
+            continue
+        line = pieces[index]
+        code = _code_spans(line)
+        kept = []
+        for start, end in _sentences(line):
+            cited = any(
+                start <= m.start() < end and not _in_code(m.start(), code)
+                for m in _CITATION.finditer(line)
+            )
+            claim = _claim(line[start:end])
+            judged = len(claim[0]) >= _JUDGED_STEMS
+            if cited or not judged or _best_supported(claim, stems) is not None:
+                kept.append(line[start:end])
+        shown = "".join(kept).rstrip()
+        pieces[index] = shown if line[:1].isspace() else shown.lstrip()
+        if line.strip() and not pieces[index].strip():
             dropped.add(index)
     return _without_lines(pieces, dropped).strip()
 

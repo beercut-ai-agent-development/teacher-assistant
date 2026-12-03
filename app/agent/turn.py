@@ -599,8 +599,8 @@ class Turn:
         offered = [c["id"] for c in data["courses"]]
         kept = self.deps.conversations.get_state(self.cid).get("last_course_id")
         if keep_course and kept in offered and (course := self.course_by_id(kept)) is not None:
+            # Said in the reply and kept for the next follow-up too.
             self.parts.append(render.course_kept(course["title"]))
-            self.course_guessed = True
             return course
         best = data.get("best_course")
         if any_course and (course := self.course_by_id(best if best in offered else offered[0])):
@@ -610,9 +610,12 @@ class Turn:
         return None
 
     def remember_course(self) -> None:
-        """Keep for the next turn only the course this turn settled: named, chosen in the client,
-        given as the answer to «какой курс?», implied by a group, or the only one a search found.
-        A turn that settles none (or only guesses one) forgets it."""
+        """Keep for the next turn the course this turn settled: named, chosen in the client,
+        given as the answer to «какой курс?», implied by a group, the only one a search found,
+        or the one a follow-up kept. A turn that settles none (or only guesses one) forgets it;
+        a failed turn settles nothing and leaves it."""
+        if self.course is None and self.reply.status == "llm_unavailable":
+            return
         settled = None if self.course is None or self.course_guessed else self.course["id"]
         self.deps.conversations.update_state(self.cid, last_course_id=settled)
 
