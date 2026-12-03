@@ -16,6 +16,7 @@ from pptx import Presentation
 
 from app.agent import compose, drafting, render
 from app.agent.compose import LESSON_PLAN_SYSTEM, SLIDES_SYSTEM
+from app.agent.grounding import named_deadline
 from app.agent.offline import OfflineLLM
 from app.agent.orchestrator import Agent
 from app.agent.tools import build_registry
@@ -759,7 +760,7 @@ def test_d1_a_deck_cut_off_at_max_tokens_is_closed_and_needs_no_repair(deps, ind
 def test_d1_the_deck_prompt_asks_for_the_title_first():
     keys = ["title", "goals", "slides", "practice"]
     positions = [compose.DECK_SYSTEM.index(f"- {key}:") for key in keys]
-    assert positions == sorted(positions)
+    assert positions[0] == min(positions)
 
 
 def test_i7_the_materials_searched_are_one_course_or_every_course():
@@ -801,7 +802,9 @@ def test_d2_slides_on_joins_are_the_join_deck(deps):
 def deck_of_reply(content, slides=None, topic="Нормализация"):
     # The same reply twice: an unusable one gets one repair request.
     llm = ScriptedLLM([said(content), said(content)])
-    written = compose.deck(llm, request="", topic=topic, course_title=None, slides=slides)
+    written = compose.deck(
+        llm, request="", topic=f"по теме «{topic}»", title=topic, course_title=None, slides=slides
+    )
     return written, llm
 
 
@@ -1251,7 +1254,7 @@ def test_m1_course_words_inside_a_topic_are_kept(deps):
         "Сделай презентацию про анализ временных рядов для ПИ-22",
     )
     assert len(reply.files) == 1
-    assert "Тема презентации: Анализ временных рядов" in llm.calls[1][0][1].content
+    assert "Тема словами преподавателя: про анализ временных рядов" in llm.calls[1][0][1].content
     assert render.deck_suggested(render.where("Анализ данных"), "про анализ временных рядов") in (
         reply.text
     )
@@ -1353,3 +1356,121 @@ def test_m9_explanation_and_total_slide_limits_read_apart():
     assert (compose.DECK_EXPLANATION_MIN, compose.DECK_EXPLANATION_MAX) == (3, 5)
     assert (drafting.DECK_TOTAL_MIN, drafting.DECK_TOTAL_MAX) == (5, 12)
     assert drafting.DECK_TOTAL_MAX - drafting.DECK_FRAME_SLIDES == 8
+
+
+# --- before the merge: the deadline's weekday, the topic's form, the order of the deck ----------
+
+SUGGESTION = "- Проверьте клиента без заказов."
+
+
+@pytest.mark.parametrize("deadline", ["04.12.2026 23:59", ""], ids=["planner", "no-planner"])
+def test_n2_an_assignment_s_weekday_deadline_does_not_choose_the_plan_s_day(deps, deadline):
+    # «Срок к пятнице» is the assignment's; the plan is for the JOIN lesson on Wednesday, not
+    # for Friday's aggregation lesson, whether or not the planner set the deadline.
+    reply, _ = run(
+        deps,
+        [
+            plan(
+                schedule="next",
+                search="JOIN",
+                group="ИС-21",
+                make=["lesson_plan", "assignment"],
+                deadline=deadline,
+            ),
+            lesson_fields(),
+            said(SUGGESTION),
+        ],
+        "Подготовь план занятия и задание по JOIN для ИС-21, срок к пятнице",
+    )
+    (plan_id, kind), (_, other) = drafts_of(deps)
+    assert (kind, other) == ("lesson_plan", "assignment")
+    saved = draft(deps, plan_id)
+    assert saved.current.title == "План занятия: SQL JOIN"
+    assert WEDNESDAY_LESSON in saved.current.body and "По расписанию" not in reply.text
+
+
+def test_n2_a_weekday_of_the_deadline_names_no_lesson_day():
+    today = date(2026, 12, 2)
+    assert named_day("Сделай план занятия к пятнице", today, besides=[date(2026, 12, 4)]) is None
+    assert named_day("Сделай план занятия к пятнице", today, besides=[date(2026, 12, 3)]) == date(
+        2026, 12, 4
+    )
+
+
+@pytest.mark.parametrize(
+    ("lesson", "deadline", "day"),
+    [
+        (
+            "Сделай план занятия к пятнице следующей недели",
+            "Сдать задание до пятницы следующей недели",
+            date(2026, 12, 11),
+        ),
+        (
+            "Сделай план занятия по Python к среде выполнения",
+            "Сдать задание к среде выполнения",
+            None,
+        ),
+    ],
+    ids=["next-week", "environment"],
+)
+def test_n2_the_lesson_day_and_the_deadline_read_weekdays_alike(lesson, deadline, day):
+    named = named_deadline(deadline, date(2026, 12, 2))
+    assert named_day(lesson, date(2026, 12, 2)) == day
+    assert (None if named is None else named.at.date()) == day
+
+
+@pytest.mark.parametrize(
+    ("text", "search", "title"),
+    [
+        ("Сделай презентацию про репликацию", "", "Презентация про репликацию"),
+        ("Сделай презентацию про репликацию", "репликация", "Репликация"),
+        ("Сделай презентацию по SQL-инъекциям", "", "Презентация по SQL-инъекциям"),
+        ("Сделай презентацию по SQL-инъекциям", "SQL-инъекции", "SQL-инъекции"),
+    ],
+    ids=["about", "about-search", "latin", "latin-search"],
+)
+def test_n1_a_deck_the_model_left_untitled_is_named_in_the_nominative(deps, text, search, title):
+    untitled = model_deck("Тема")
+    del untitled["title"]
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search=search, make=["slides"]),
+            said(json.dumps(untitled, ensure_ascii=False)),
+        ],
+        text,
+    )
+    stored, deck = deck_of(deps, reply)
+    assert titles(deck)[0] == title and stored.name == f"{title}.pptx"
+    # The model gets the teacher's own words, never an oblique form cut out of them.
+    words = text.removeprefix("Сделай презентацию ")
+    assert f"Тема словами преподавателя: {words}" in llm.calls[1][0][1].content.splitlines()
+
+
+def test_n3_the_deck_prompt_asks_for_practice_before_slides():
+    keys = ["title", "goals", "practice", "slides"]
+    positions = [compose.DECK_SYSTEM.index(f"- {key}:") for key in keys]
+    assert positions == sorted(positions)
+    assert "Закрой объект сразу после поля slides" in compose.DECK_SYSTEM
+    assert compose.DECK_REPAIR_PROMPT.index("practice") < compose.DECK_REPAIR_PROMPT.index("slides")
+
+
+def test_n3_a_deck_cut_inside_its_slides_keeps_its_practice():
+    # In the prompt's order a cut after the first slide drops trailing slides only.
+    written = model_deck("Нормализация", slides=5)
+    ordered = {key: written[key] for key in ("title", "goals", "practice", "slides")}
+    content = json.dumps(ordered, ensure_ascii=False, indent=2)
+    first = content.index('"title": "Нормализация: часть 2"')
+    names = [slide["title"] for slide in written["slides"]]
+    for cut in range(first, len(content)):
+        llm = ScriptedLLM([LLMResponse(content=content[:cut] + "\n" * 40, truncated=True)])
+        deck = compose.deck(
+            llm,
+            request="",
+            topic="по нормализации",
+            title="Нормализация",
+            course_title=None,
+            slides=5,
+        )
+        assert deck.practice == written["practice"] and deck.title == "Нормализация"
+        assert [slide.title for slide in deck.slides] == names[: len(deck.slides)]
