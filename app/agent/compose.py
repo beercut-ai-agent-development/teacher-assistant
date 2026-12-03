@@ -126,19 +126,25 @@ SLIDES_SYSTEM = f"{SLIDES_RULES}\n\n{skill('slide-points')}"
 
 SLIDES_POINTS = 3
 
-DECK_RULES = """Ты помогаешь преподавателю вуза подготовить презентацию к занятию. В материалах курса этой темы нет, поэтому содержание предлагаешь ты: преподаватель проверит его перед занятием. Верни один JSON-объект без текста вокруг.
+# The whole deck object; GigaChat once wrote goals and practice as bare strings, not lists.
+DECK_SHAPE = (
+    '{"title": "…", "goals": ["…", "…", "…"], "practice": ["…", "…"],'
+    ' "slides": [{"title": "…", "points": ["…", "…"], "example": "…"}]}'
+)
+DECK_RULES = f"""Ты помогаешь преподавателю вуза подготовить презентацию к занятию. В материалах курса этой темы нет, поэтому содержание предлагаешь ты: преподаватель проверит его перед занятием. Верни один JSON-объект без текста вокруг.
 Поля:
 - title: тема презентации в именительном падеже — короткий заголовок титульного слайда. Начни объект с этого поля.
-- goals: ровно 3 цели занятия, каждая — одно предложение.
-- practice: практическое задание для студентов — 2–4 пункта.
-- slides: слайды с объяснением темы по порядку, столько, сколько указано в запросе. У каждого слайда: title — заголовок до 60 символов; points — 2–4 тезиса; example — пример к слайду или пустая строка.
+- goals: список ровно из 3 строк — цели занятия, каждая — одно предложение.
+- practice: список из 2–4 строк — пункты практического задания для студентов.
+- slides: список слайдов с объяснением темы по порядку, столько, сколько указано в запросе. У каждого слайда: title — заголовок до 60 символов; points — список из 2–4 тезисов; example — пример этого слайда, не повтор примера другого слайда; если нового примера нет — пустая строка.
+Вид объекта: {DECK_SHAPE}
 Закрой объект сразу после поля slides. Правила: пиши по-русски, точно и по существу, для студентов вуза. Хотя бы на одном слайде дай пример в example: для технической темы — фрагмент кода до 8 строк, иначе — пример из 1–3 коротких строк; каждая строка примера до 80 символов, без пояснений вокруг. Каждый тезис и пункт — одно предложение до 160 символов. Не называй даты, сроки, баллы, аудитории и группы. Не ссылайся на материалы курса и источники."""  # noqa: E501
 DECK_SYSTEM = f"{DECK_RULES}\n\n{skill('deck')}"
 
 DECK_REPAIR_PROMPT = (
     "Ответ не соответствует формату. Верни один JSON-объект с полями title (строка),"
-    " goals (список строк), practice (список строк) и slides (список объектов с полями"
-    " title, points и example)."
+    " goals (список ровно из 3 строк), practice (список из 2–4 строк) и slides (список"
+    f" объектов с полями title, points и example). Вид объекта: {DECK_SHAPE}"
 )
 
 SUGGESTED_PLAN_RULES = """Ты помогаешь преподавателю вуза составить план занятия. В материалах курса темы занятия нет, поэтому содержание этапов предлагаешь ты: преподаватель проверит его перед занятием. Этапы и их длительность уже заданы. Заполни содержание: один JSON-объект без текста вокруг.
@@ -505,6 +511,10 @@ _DECK_KEYS = frozenset({"title", "goals", "slides", "points", "example", "practi
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _FENCE = ("```", "~~~")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
+_JSON_STRING = r'"(?:[^"\\]|\\.)*"'
+_STRING = re.compile(_JSON_STRING, re.DOTALL)
+# Two or more strings separated by commas; a string followed by a colon is a key, not the run's.
+_BARE_RUN = re.compile(rf"{_JSON_STRING}(?:\s*,\s*{_JSON_STRING}(?!\s*:))+", re.DOTALL)
 
 
 class _Malformed(ValueError):
@@ -562,15 +572,57 @@ def _closed(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _bare_lists(text: str, start: int) -> str:
+    """The text from the object at `start` with each value written as a run of two or more
+    strings made a list: «"goals": "a", "b", "practice": …» is «"goals": ["a", "b"],
+    "practice": …». GigaChat writes a list so at times; a single string stays a string. A key
+    at the very end of a reply cut off before its colon is not the run's."""
+    pieces: list[str] = []
+    stack: list[str] = []
+    copied, index, value_next = 0, start, False  # value_next: a colon of an object was read
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            run = _BARE_RUN.match(text, index) if value_next else None
+            found = run or _STRING.match(text, index)
+            if found is None:  # a string cut off: nothing after it is complete
+                break
+            end = found.end()
+            if run:
+                strings = list(_STRING.finditer(text, index, end))
+                if not text[end:].strip() and strings[-1][0][1:-1] in _DECK_KEYS:
+                    strings.pop()
+                end = strings[-1].end()
+                if len(strings) > 1:
+                    pieces += [text[copied:index], "[", text[index:end], "]"]
+                    copied = end
+            index, value_next = end, False
+            continue
+        if char in "{[":
+            stack.append(char)
+        elif char in "}]" and stack:
+            stack.pop()
+        if not char.isspace():
+            value_next = char == ":" and stack[-1:] == ["{"]
+        index += 1
+    return "".join(pieces) + text[copied:]
+
+
 def _deck_object(content: str) -> tuple[dict[str, Any] | None, bool]:
-    """The reply's object and whether it was cut off (closed by the server)."""
+    """The reply's object and whether it was cut off (closed by the server). A reply that is
+    no JSON is read again with its runs of bare strings made lists."""
     start = content.find("{")
     if start == -1:
         return None, False
+    decoder = json.JSONDecoder(strict=False)
     try:
-        value, _ = json.JSONDecoder(strict=False).raw_decode(content, start)
+        value, _ = decoder.raw_decode(content, start)
     except ValueError:
-        value = None
+        content = _bare_lists(content, start)
+        try:
+            value, _ = decoder.raw_decode(content, start)
+        except ValueError:
+            value = None
     if isinstance(value, dict):
         return value, False
     closed = _closed(content)
@@ -580,10 +632,11 @@ def _deck_object(content: str) -> tuple[dict[str, Any] | None, bool]:
 
 
 def _clean(text: str, limit: int) -> str:
-    """One line: list mark and **bold** marks removed, cut at a word to `limit` characters."""
+    """One line: list mark and **bold** marks removed, cut at a word to `limit` characters;
+    empty without a word character (a placeholder «…» copied from `DECK_SHAPE`)."""
     line = _BOLD.sub(r"\1", " ".join(text.split()))
     line = _LIST_MARK.sub("", line).strip().replace("**", "")
-    return shorten(line, limit)
+    return shorten(line, limit) if _WORD.search(line) else ""
 
 
 def _deck_lines(value: Any) -> list[str]:
@@ -601,7 +654,8 @@ def _deck_lines(value: Any) -> list[str]:
 
 def _deck_example(value: Any) -> str:
     """The example verbatim, without a Markdown fence; lines given as a list are joined. Code
-    is never wrapped: the slide cuts a long line and a long example itself."""
+    is never wrapped: the slide cuts a long line and a long example itself. An example without
+    a word character (a placeholder «…») is empty."""
     if value is None:
         return ""
     if isinstance(value, list) and all(isinstance(line, str) for line in value):
@@ -613,7 +667,8 @@ def _deck_example(value: Any) -> str:
         lines = lines[1:]
     if lines and lines[-1].strip().startswith(_FENCE):
         lines = lines[:-1]
-    return "\n".join(lines).strip("\n")
+    example = "\n".join(lines).strip("\n")
+    return example if _WORD.search(example) else ""
 
 
 def _deck_slide(value: Any) -> DeckSlide:
@@ -654,6 +709,13 @@ def _parse_deck(content: str, most: int, title: str) -> SuggestedDeck | None:
     own = _clean(own, DECK_TITLE_CHARS) if isinstance(own, str) else ""
     if len(goals) < DECK_GOALS or not slides or not practice:
         return None
+    # The model at times repeats one example on every slide: only the first copy stays.
+    seen: set[str] = set()
+    for slide in slides:
+        example = " ".join(slide.example.split()).casefold()
+        if example in seen:
+            slide.example = ""
+        seen.add(example)
     return SuggestedDeck(
         title=own or _clean(title, DECK_TITLE_CHARS),
         goals=goals[:DECK_GOALS],
