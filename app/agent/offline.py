@@ -306,6 +306,7 @@ def _general(user: str) -> str:
 
 _ANSWERS = {
     compose.ANSWER_SYSTEM: _first_section_quote,
+    compose.ANSWER_QUIZ_SYSTEM: _first_section_quote,
     compose.LESSON_PLAN_SYSTEM: lambda user: json.dumps(LESSON_PLAN_FIELDS, ensure_ascii=False),
     compose.SUGGESTIONS_SYSTEM: lambda user: SUGGESTIONS,
     compose.ANNOUNCEMENT_SYSTEM: _announcement,
@@ -317,10 +318,12 @@ _ANSWERS = {
     compose.DECK_SYSTEM: _not_in_materials,
     compose.SUGGESTED_PLAN_SYSTEM: _not_in_materials,
 }
-# The chat requests carry the turn's context after their rules.
+# The chat requests carry the turn's context after their rules; a creative chat ask carries
+# its skill after the chat's prompt too.
 _CHAT_ANSWERS = {
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
     compose.GENERAL_SYSTEM: _general,
+    compose.GENERAL_QUIZ_SYSTEM: _general,
 }
 
 

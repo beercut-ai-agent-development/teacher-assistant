@@ -148,7 +148,12 @@ def _general_answer(turn: Turn) -> None:
         return
     history = turn.deps.conversations.history(turn.cid, limit=compose.CHAT_HISTORY_LIMIT)
     try:
-        text = compose.general_answer(turn.llm, history=history, context=_chat_context(turn))
+        text = compose.general_answer(
+            turn.llm,
+            history=history,
+            context=_chat_context(turn),
+            quiz=asks_to_create(turn.question),
+        )
     except LLMError as exc:
         turn.reply.status = "llm_unavailable"
         turn.parts.append(empty)
@@ -191,7 +196,12 @@ def _answer_from(turn: Turn, found: list[SectionHit], lessons: list[dict[str, An
         turn.parts.append(render.DEADLINE_ABSENT)
     try:
         text = compose.answer(
-            turn.llm, question=turn.question, sections=hits, facts=facts, lessons=lessons
+            turn.llm,
+            question=turn.question,
+            sections=hits,
+            facts=facts,
+            lessons=lessons,
+            quiz=asks_to_create(turn.question),
         )
     except LLMError as exc:
         turn.reply.status = "llm_unavailable"
@@ -268,7 +278,12 @@ def small_talk(turn: Turn) -> None:
         return
     history = turn.deps.conversations.history(turn.cid, limit=compose.CHAT_HISTORY_LIMIT)
     try:
-        text = compose.small_talk(turn.llm, history=history, context=_chat_context(turn))
+        text = compose.small_talk(
+            turn.llm,
+            history=history,
+            context=_chat_context(turn),
+            creative=asks_for_composition(turn.question),
+        )
     except LLMError as exc:
         turn.unavailable(exc)
         return
