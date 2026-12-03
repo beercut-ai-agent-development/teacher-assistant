@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, field_validator
 
-from app.export.pptx import BULLET_CHARS, PresentationPlan
+from app.export.pptx import BULLET_CHARS, ExplanationSlide, PresentationPlan
 from app.sources.materials import Section, SectionHit
 from app.sources.text import stem_tokens
 
@@ -60,8 +60,19 @@ class LessonPlanFields(BaseModel):
     activity: str
 
 
-def lesson_plan_body(lesson: dict[str, Any], fields: LessonPlanFields) -> str:
+def lesson_plan_body(
+    lesson: dict[str, Any],
+    fields: LessonPlanFields,
+    *,
+    asked: str | None = None,
+    note: str | None = None,
+) -> str:
+    """The plan of the lesson; `note` follows the lesson line. `asked` is the topic the teacher
+    named when it is not the lesson's own («по агрегации»): the topic line says both."""
     total = lesson["duration_minutes"]
+    topic = f"Тема: {lesson['topic']}"
+    if asked:
+        topic += f" (по расписанию); план — {asked}, как вы просили."
     texts = (fields.intro, fields.explain, fields.practice, fields.review, fields.wrapup)
     stages = [
         f"{n}. {title} — {minutes} мин. {text}"
@@ -71,9 +82,10 @@ def lesson_plan_body(lesson: dict[str, Any], fields: LessonPlanFields) -> str:
     ]
     return "\n".join(
         [
-            f"Тема: {lesson['topic']}",
+            topic,
             f"Занятие: {lesson['date']}, {lesson['time']}, {lesson['kind']},"
             f" группа {lesson['group']}, аудитория {lesson['room']}. Длительность: {total} мин.",
+            *(["", note] if note else []),
             "",
             "Учебные результаты",
             fields.results,
@@ -402,6 +414,96 @@ def slides_plan(
     )
     unique = list({section.anchor: section for section in quoted}.values())
     return deck, unique
+
+
+# --- a deck and a lesson plan on a topic the materials do not have ------------------------------
+
+DECK_TOTAL_MIN = 5  # a slide count the teacher names is kept within these, all slides counted
+DECK_TOTAL_MAX = 12
+DECK_FRAME_SLIDES = 4  # the title, goals, practice and notice slides around the explanation
+NO_SUGGESTED_TASK = "Практическое задание не предложено. Добавьте его вручную."
+# The first slide of a deck the model wrote says so: the last slide may be dropped.
+MODEL_DECK_LABEL = "Предложение ассистента, не из материалов курса"
+
+
+class DeckSlide(BaseModel):
+    title: str
+    points: list[str]
+    example: str = ""
+
+
+class SuggestedDeck(BaseModel):
+    """A deck the model wrote on a topic the course materials do not have (`compose.deck`)."""
+
+    title: str
+    goals: list[str]
+    slides: list[DeckSlide]
+    practice: list[str]
+
+
+def where(course_title: str | None) -> str:
+    """Where the materials were searched: one course's, or every course of the teacher."""
+    return f"в материалах курса «{course_title}»" if course_title else "в материалах ваших курсов"
+
+
+def nothing_on(searched: str, about: str) -> str:
+    """«В материалах курса «Базы данных» ничего нет по нормализации»: `searched` is `where`,
+    `about` the topic as the teacher named it."""
+    return f"{searched[:1].upper()}{searched[1:]} ничего нет {about}"
+
+
+def deck_notice(searched: str, about: str) -> list[str]:
+    """The last slide of a deck the model wrote: its content is not the course's."""
+    return [
+        shorten(f"{nothing_on(searched, about)}."),
+        "Содержание презентации — предложение ассистента, а не материал курса.",
+        "Проверьте его перед занятием и при необходимости исправьте.",
+        "Свой материал по теме можно добавить в разделе «Материалы».",
+    ]
+
+
+def suggested_plan_note(searched: str, about: str) -> str:
+    """The line under the lesson of a plan whose stages the model wrote."""
+    return (
+        f"Этапы плана — предложение ассистента: {searched} ничего нет {about}."
+        " Проверьте план перед занятием."
+    )
+
+
+def suggested_deck_plan(
+    deck: SuggestedDeck,
+    *,
+    course_title: str | None,
+    group: str | None,
+    searched: str,
+    about: str,
+) -> PresentationPlan:
+    """The deck the model wrote, on slides: its explanation slides, then the practice and the
+    notice. The title slide names the course and group only when the teacher named or implied
+    them, and is labelled. An empty part gets a fixed line, so no slide is ever empty."""
+    title = _bullet(deck.title) or DEFAULT_TOPIC
+    slides = [
+        ExplanationSlide(
+            title=_bullet(slide.title) or title,
+            points=points,
+            example=slide.example or None,
+        )
+        for slide in deck.slides
+        if (points := [line for line in map(_bullet, slide.points) if line])
+    ]
+    goals = [line for line in map(_bullet, deck.goals) if line]
+    practice = [line for line in map(_bullet, deck.practice) if line]
+    scope = _bullet(", ".join(filter(None, [course_title, group and f"группа {group}"])))
+    return PresentationPlan(
+        title=title,
+        subtitle=scope or MODEL_DECK_LABEL,
+        label=MODEL_DECK_LABEL if scope else None,
+        goals=goals or [_bullet(f"Тема занятия: {title}")],
+        explanation=[] if slides else [_bullet(f"Тема занятия: {title}")],
+        slides=slides,
+        practice=practice or [NO_SUGGESTED_TASK],
+        notice=deck_notice(searched, about),
+    )
 
 
 # Submission file formats named in a section (D5); a bare «SQL» is the course's subject, not a

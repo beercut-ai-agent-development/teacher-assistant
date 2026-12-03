@@ -17,6 +17,7 @@ from app.sources.text import (
     expand_query_stems,
     slugify,
     stem_tokens,
+    with_synonyms,
 )
 
 _HEADING_RE = re.compile(r"^#{2,3}\s+(.*\S)\s*$")
@@ -261,7 +262,8 @@ class MaterialsStore:
         self.require_available()
         # The cap counts only the query's own stems; the scale stems of a grading query come after.
         own = [stem for stem in stem_tokens(query) if stem not in QUERY_FILLER_STEMS]
-        stems = expand_query_stems(list(dict.fromkeys(own))[:SEARCH_MAX_STEMS])
+        stems = list(dict.fromkeys(own))[:SEARCH_MAX_STEMS]
+        stems = expand_query_stems(with_synonyms(stems))
         limit = min(max(limit, 1), SEARCH_MAX_LIMIT)
         if not stems or not course_ids:
             return []

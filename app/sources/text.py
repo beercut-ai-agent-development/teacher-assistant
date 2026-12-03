@@ -98,3 +98,20 @@ def expand_query_stems(stems: list[str]) -> list[str]:
     if _GRADING_STEMS.isdisjoint(stems):
         return stems
     return [*stems, *(stem for stem in _SCALE_STEMS if stem not in stems)]
+
+
+# Teachers write SQL keywords in Cyrillic slang («джоины», «селект») and the adjective
+# «агрегатные» for «агрегация»; the materials use the term. A query stem here also searches
+# for its terms. Kept apart from the filler and grading words so each list stays one idea.
+QUERY_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "джоин": ("join",),
+    "джойн": ("join",),
+    "селект": ("select",),
+    "агрегатн": ("агрегац",),
+}
+
+
+def with_synonyms(stems: list[str]) -> list[str]:
+    """The stems as given, then the terms of their slang and transliteration they lack."""
+    extra = [term for stem in stems for term in QUERY_SYNONYMS.get(stem, ())]
+    return [*stems, *(term for term in dict.fromkeys(extra) if term not in stems)]

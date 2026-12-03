@@ -8,7 +8,8 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from app.agent.drafting import first_sentence
+from app.agent.drafting import first_sentence, nothing_on
+from app.agent.drafting import where as where
 from app.agent.prompts import WEEKDAYS
 from app.agent.tools import ToolResult
 from app.clock import TZ
@@ -57,6 +58,13 @@ RETELLING_EMPTY_NOTE = "Пересказа по разделам не получ
 DATE_GUARD_DRAFT = (
     "Модель добавила дату, которой нет в ваших сообщениях и материалах ({dates})."
     " Черновик не изменён. Назовите дату явно и повторите запрос."
+)
+DATE_GUARD_DECK = (
+    "Модель добавила дату, которой нет в ваших сообщениях ({dates}). Презентация не создана."
+    " Назовите дату явно и повторите запрос."
+)
+DECK_BAD_FORMAT = (
+    "Модель ответила не в том формате, презентацию собрать не удалось — повторите запрос."
 )
 SUGGESTIONS_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому задание сохранено без предложений."
@@ -128,6 +136,14 @@ SLIDES_POINTS_REJECTED = (
 REVIEW_COMMENT_REJECTED = (
     "Комментарий модели содержал оценку или дату, поэтому отзыв сохранён без него."
 )
+DECK_TOPIC_NEEDED = (
+    "Назовите тему презентации, например: «Сделай презентацию про индексы в PostgreSQL»,"
+    " или занятие, к которому она нужна."
+)
+DECK_POINTS_REJECTED = (
+    "Модель указала в тексте презентации баллы, поэтому такие строки на слайды не попали."
+)
+LESSON_PLAN_DAY_MISSING = "План занятия не создан: назовите день, когда в расписании есть занятие."
 # Labels of a reply that says more than the materials: a chat reply with facts, an answer the
 # sections do not give (R3.4), and wording the assistant made up from them (R4.2).
 GENERAL_KNOWLEDGE = (
@@ -380,6 +396,95 @@ def slides_ready(name: str, count: int) -> str:
         f"Презентация готова: {name}, слайдов: {count}."
         " Скачайте её кнопкой под ответом или в разделе «Файлы»."
     )
+
+
+def deck_suggested(searched: str, about: str) -> str:
+    """The reply to a deck the model wrote: `searched` (`where`) has nothing `about` the topic,
+    which is quoted as the teacher named it («по нормализации»)."""
+    return (
+        f"{nothing_on(searched, about)}, поэтому содержание презентации — предложение"
+        " ассистента, а не материал курса. Проверьте его перед занятием. Чтобы презентация"
+        " опиралась на ваши материалы, добавьте их в разделе «Материалы»."
+    )
+
+
+def deck_needs_model(searched: str, about: str) -> str:
+    return (
+        f"{nothing_on(searched, about)}, а без модели презентацию на такую тему не составить."
+        " Повторите запрос, когда модель будет доступна, или добавьте материал по теме"
+        " в разделе «Материалы»."
+    )
+
+
+def plan_suggested(searched: str, about: str) -> str:
+    """The reply to a lesson plan whose stages the model wrote: the materials have no such topic."""
+    return (
+        f"{nothing_on(searched, about)}, поэтому этапы плана — предложение ассистента,"
+        " а не материал курса. Проверьте план перед занятием. Чтобы план опирался на ваши"
+        " материалы, добавьте их в разделе «Материалы»."
+    )
+
+
+def plan_needs_model(searched: str, about: str) -> str:
+    return (
+        f"{nothing_on(searched, about)}, а без модели этапы плана не составить, поэтому план"
+        " не создан. Повторите запрос, когда модель будет доступна, или добавьте материал"
+        " по теме в разделе «Материалы»."
+    )
+
+
+_WEEKDAYS_ACCUSATIVE = (
+    "в понедельник",
+    "во вторник",
+    "в среду",
+    "в четверг",
+    "в пятницу",
+    "в субботу",
+    "в воскресенье",
+)
+
+
+def schedule_differs(lesson: dict[str, Any], kind: str, about: str) -> str:
+    """The line that says the day's lesson has another topic than the one the teacher asked
+    for: «По расписанию у ИС-21 в среду (02.12.2026) — SQL JOIN; презентация по агрегации, как
+    вы просили.»"""
+    day = datetime.strptime(lesson["date"], "%d.%m.%Y").date()
+    return (
+        f"По расписанию у {lesson['group']} {_WEEKDAYS_ACCUSATIVE[day.weekday()]}"
+        f" ({lesson['date']}) — {lesson['topic']}; {kind} {about}, как вы просили."
+    )
+
+
+def slides_capped(asked: int, count: int, most: int) -> str:
+    return f"Вы просили слайдов: {asked}, но больше {most} я не делаю. В презентации их {count}."
+
+
+def slides_raised(asked: int, count: int) -> str:
+    return (
+        f"Вы просили слайдов: {asked}. В презентации их {count}: меньше не получается —"
+        " титульный слайд, цели, объяснение, задание и заключительный слайд."
+    )
+
+
+def slides_fewer(asked: int, count: int) -> str:
+    return (
+        f"Вы просили слайдов: {asked}. В презентации их {count}:"
+        " модель подготовила меньше слайдов с объяснением."
+    )
+
+
+def day_without_lessons(
+    day: date,
+    nearest: Sequence[dict[str, Any]],
+    *,
+    course_title: str | None = None,
+    group: str | None = None,
+) -> str:
+    """The named day has no lesson: the server names the nearest ones instead of guessing."""
+    head = f"На {_day(day)} занятий в расписании нет{_scope(course_title, group)}."
+    if not nearest:
+        return f"{head} Ближайших занятий в расписании тоже нет."
+    return "\n".join([f"{head} Ближайшие занятия:", *(lesson_line(item) for item in nearest)])
 
 
 def format_conflict(first: SectionHit | Section, second: SectionHit | Section) -> str:
