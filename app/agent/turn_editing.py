@@ -41,6 +41,12 @@ _QUOTE_NAMES = {
     "Критерии и шкала": re.compile(r"(?<!\w)(?:критери|шкал)"),
     "Требования из материалов курса": re.compile(r"(?<!\w)требовани"),
 }
+# A quote named to keep it: «Сделай короче, но критерии оставь как есть».
+_KEEP = re.compile(
+    r"(?<!\w)(?:оставь|оставьте|сохрани|сохраните|не\s+трогай|не\s+трогайте|не\s+меняй"
+    r"|не\s+меняйте|как\s+есть|без\s+изменений)(?!\w)"
+)
+_CLAUSE = re.compile(r"[,.;!?\n]|(?<!\w)но(?!\w)")
 # Kinds shortened as a whole, the quotes from the materials aside. A lesson plan (its minutes)
 # and feedback (its points) are shortened one line at a time.
 _SHORTENED_WHOLE = frozenset({DraftKind.ASSIGNMENT, DraftKind.ANNOUNCEMENT})
@@ -142,11 +148,17 @@ def _asks_to_shorten(request: str) -> bool:
 
 
 def _quotes_named(request: str, headers: list[str]) -> list[str]:
-    """The quotes of the draft a request to shorten names, unless it names its own text too."""
+    """The quotes of the draft a request to shorten names, unless it names its own text too
+    or names them to keep them («условие не трогай»)."""
     text = unquoted(request).lower().replace("ё", "е")
     if "предложени" in text:
         return []
-    return [header for header in headers if _QUOTE_NAMES[header].search(text)]
+    clauses = [clause for clause in _CLAUSE.split(text) if not _KEEP.search(clause)]
+    return [
+        header
+        for header in headers
+        if any(_QUOTE_NAMES[header].search(clause) for clause in clauses)
+    ]
 
 
 def _line_edit_refusal(
@@ -190,6 +202,9 @@ def _shortened(turn: Turn, current: str, sources: set[str]) -> tuple[str, str, s
         request=turn.question,
         texts=["\n".join(lines[s.start : s.stop]) for s in segments],
     )
+    if texts is None:
+        turn.parts.append(render.SHORTEN_BAD_FORMAT)
+        return None
     written = "\n".join(texts)
     if turn.date_guard(written, [current], []):
         return None

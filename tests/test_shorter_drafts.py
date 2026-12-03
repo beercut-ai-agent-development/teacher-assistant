@@ -334,3 +334,55 @@ def test_a_shorten_word_in_quotes_or_a_noun_is_no_request_to_shorten(
     reply = ask(agent, deps, cid, text)
     assert steps(reply) == [("update_draft", "ok")]
     assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.body == line
+
+
+# --- review round 2 ---------------------------------------------------------------------------
+
+
+def two_blocks(deps):
+    hits = sections(deps)
+    body = insert_addition(
+        assignment_body(find_requirements(hits, hits), GIGACHAT_SUGGESTIONS), EXTRA
+    )
+    cid = deps.conversations.create(TEACHER)
+    return cid, current_draft(deps, cid, body=body, sources=[s.ref() for s in hits])
+
+
+def test_marks_in_capitals_or_markdown_are_read(deps):  # N3
+    cid, draft = two_blocks(deps)
+    shortened = (
+        "**[Фрагмент 1]**\nПеред сдачей запустите запросы на базе shop.\n"
+        "## [ФРАГМЕНТ 2]:\n- Подсказка: LEFT JOIN оставляет всех клиентов."
+    )
+    agent, _ = make_agent([plan(edit=True), said(shortened)])
+    reply = ask(agent, deps, cid, "Сделай короче")
+    assert steps(reply) == [("update_draft", "ok")]
+    current = deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current
+    assert current.body.endswith("- Подсказка: LEFT JOIN оставляет всех клиентов.")
+    assert "Фрагмент" not in current.body and "**" not in current.body
+
+
+def test_a_reply_without_the_marks_says_the_format_was_not_followed(deps):  # N3
+    cid, draft = two_blocks(deps)
+    agent, _ = make_agent([plan(edit=True), said("Вот короче: запустите запросы на shop.")])
+    reply = ask(agent, deps, cid, "Сделай короче")
+    assert reply.text == render.SHORTEN_BAD_FORMAT and reply.status == "ok"
+    assert deps.drafts.get(draft_id=draft.id, teacher_id=TEACHER).current.version == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Сделай короче, но критерии оставь как есть",  # N4: a quote named to keep it
+        "Сделай короче, условие не трогай",
+        "Сократи задание, формат сдачи не меняй",
+    ],
+)
+def test_a_quote_named_to_keep_it_is_no_request_to_shorten_it(deps, text):
+    agent, _ = gigachat_agent(plan(edit=True))
+    cid = deps.conversations.create(TEACHER)
+    made = ask(agent, deps, cid, ASSIGNMENT_TEXT)
+    reply = ask(agent, deps, cid, text)
+    new = deps.drafts.get(draft_id=made.draft_id, teacher_id=TEACHER).current
+    assert new.version == 2 and steps(reply) == [("update_draft", "ok")]
+    assert new.body.endswith(SHORT_SUGGESTIONS)
