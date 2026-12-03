@@ -138,6 +138,10 @@ export function MarkdownText({ markdown, courseId, slug, highlight, onHighlightL
                   variant={block.level <= 2 ? 'title' : 'heading'}
                   accessibilityRole="header"
                   style={[
+                    // A heading on paper keeps Literata, the interface's headings are in Golos.
+                    block.level <= 2
+                      ? { fontFamily: theme.fonts.serifSemiBold, letterSpacing: -0.2 }
+                      : { fontFamily: theme.fonts.serifMedium },
                     block.level <= 1 ? null : block.level === 2 ? { fontSize: 21, lineHeight: 27 } : null,
                     isMarked ? { color: theme.colors.onHighlighter } : null,
                   ]}>

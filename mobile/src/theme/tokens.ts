@@ -58,6 +58,46 @@ export interface Palette {
    * at least 3:1 against both paper and surface (WCAG 1.4.11).
    */
   controlBorder: string
+  /** Ground of the tab screens and sign-in; paper sections sit on it (`reload-canvas`). */
+  canvas: string
+  /** A document sheet (`PaperSheet`) (`reload-sheet`). */
+  sheet: string
+  /** The sign-in card: paper, a little see-through (`reload-glass`). */
+  glass: string
+  /** Card shadows (`reload-shadow`). */
+  shadow: string
+  /** The glow around the landing composer (`reload-halo`). */
+  halo: string
+  /** Placeholders and disabled text (`reload-quiet`). */
+  quiet: string
+  /** The soft focus ring of fields and the composer (`reload-focus-soft`). */
+  focusSoft: string
+  /** Text of a pressed citation (on `rail`). */
+  onRail: string
+  /** Field background (`reload-control`). */
+  control: string
+  /** A pressed chip or tab (`reload-control-hover`). */
+  controlHover: string
+  /** Sheets, dialogs, the composer's actions panel (`reload-menu`). */
+  menu: string
+  /** A selected chip, tab or segment, and its text (`reload-menu-option`). */
+  menuOption: string
+  onMenuOption: string
+  /** Shadow of floating panels (`reload-menu-shadow`). */
+  menuShadow: string
+  /** Secondary button and token fill (`color-neutral`). */
+  neutral: string
+  /** The press layer over a button (`color-overlay-pressed`). */
+  overlayPressed: string
+  /** Banner fills and their text, by status. */
+  errorMuted: string
+  onErrorMuted: string
+  successMuted: string
+  onSuccessMuted: string
+  warningMuted: string
+  onWarningMuted: string
+  infoMuted: string
+  onInfoMuted: string
   /** The assistant's orb: its core, three lights, its shadow and its gloss. */
   orbCore: string
   orbTeal: string
@@ -93,6 +133,30 @@ const light: Palette = {
   hairline: '#D4DEDC',
   border: '#B3C4C1',
   controlBorder: '#5F6B6C',
+  canvas: '#F2F5F4',
+  sheet: '#FFFFFF',
+  glass: '#FFFFFFD9',
+  shadow: '#1E3A3614',
+  halo: '#82CFDF38',
+  quiet: '#5F6B6C',
+  focusSoft: '#1E6E602E',
+  onRail: '#161B1C',
+  control: '#FFFFFF',
+  controlHover: '#EAF2F1',
+  menu: '#FCFEFE',
+  menuOption: '#DCEEE9',
+  onMenuOption: '#164F43',
+  menuShadow: '#2537442B',
+  neutral: '#0000000F',
+  overlayPressed: '#0000001A',
+  errorMuted: '#ECCBCB',
+  onErrorMuted: '#75001B',
+  successMuted: '#AEE3C4',
+  onSuccessMuted: '#02482C',
+  warningMuted: '#FFEE99',
+  onWarningMuted: '#463B00',
+  infoMuted: '#CBD4EC',
+  onInfoMuted: '#1B2896',
   orbCore: '#0E3B4F',
   orbTeal: '#2EC4A6',
   orbBlue: '#3D8BE0',
@@ -127,6 +191,30 @@ const dark: Palette = {
   hairline: '#2A3739',
   border: '#3E5053',
   controlBorder: '#8F9B9C',
+  canvas: '#0B0F10',
+  sheet: '#172022',
+  glass: '#151C1EE6',
+  shadow: '#00000066',
+  halo: '#2BBFC22E',
+  quiet: '#8F9B9C',
+  focusSoft: '#7FE3CD33',
+  onRail: '#0B0F10',
+  control: '#191D20',
+  controlHover: '#2A3539',
+  menu: '#1D2326',
+  menuOption: '#244941',
+  onMenuOption: '#D6FFF1',
+  menuShadow: '#00000099',
+  neutral: '#FFFFFF1A',
+  overlayPressed: '#FFFFFF1A',
+  errorMuted: '#FF97993D',
+  onErrorMuted: '#F4B3B3',
+  successMuted: '#8BC9A63D',
+  onSuccessMuted: '#A0D5B6',
+  warningMuted: '#DDC0203D',
+  onWarningMuted: '#EFD12F',
+  infoMuted: '#A0B7F63D',
+  onInfoMuted: '#B8C6EA',
   orbCore: '#0A2A39',
   orbTeal: '#3AD8B8',
   orbBlue: '#4F9EF0',
@@ -150,11 +238,33 @@ export const space = {
   xxxl: 48,
 } as const
 
-/** Corners: controls are slightly rounded, document sheets are square. */
+/** The web's spacing step: step n is n × 4 pt (`step(1.5)` = 6, `step(5)` = 20, `step(10)` = 40). */
+export const step = (n: number) => n * 4
+
+/** Corners by role, as on the web client; document sheets are square. */
 export const radius = {
   none: 0,
-  control: 8,
-  card: 12,
+  /** A citation, a token. */
+  token: 4,
+  button: 6,
+  /** A banner, a role card. */
+  banner: 7,
+  /** An icon tile in a card. */
+  tile: 10,
+  /** A field, a chip, a tab. */
+  control: 12,
+  /** A reply card, the line of the turn, a lesson. */
+  card: 14,
+  /** The composer, a menu, an action card. */
+  panel: 16,
+  /** A paper section on the canvas. */
+  screen: 18,
+  /** The user's bubble, and its tight corner. */
+  bubble: 18,
+  bubbleTail: 6,
+  /** The sign-in card. */
+  hero: 20,
+  frame: 22,
   pill: 999,
 } as const
 
@@ -178,6 +288,7 @@ export const fonts = {
 export type TextVariant =
   | 'display'
   | 'title'
+  | 'subtitle'
   | 'heading'
   | 'body'
   | 'bodyStrong'
@@ -193,16 +304,21 @@ export interface TypeStyle {
   letterSpacing?: number
 }
 
-/** The type scale. Literata for headings and reading text, Golos Text for the interface. */
+/**
+ * The type scale of the web client on a phone (its touch scale). Golos Text is the interface's
+ * voice, headings included; Literata is for paper only (`reading`, document sheets).
+ */
 export const type: Record<TextVariant, TypeStyle> = {
-  display: { fontFamily: fonts.serifSemiBold, fontSize: 32, lineHeight: 38, letterSpacing: -0.4 },
-  title: { fontFamily: fonts.serifSemiBold, fontSize: 24, lineHeight: 30, letterSpacing: -0.2 },
-  heading: { fontFamily: fonts.serifMedium, fontSize: 18, lineHeight: 24 },
-  body: { fontFamily: fonts.ui, fontSize: 16, lineHeight: 22 },
-  bodyStrong: { fontFamily: fonts.uiMedium, fontSize: 16, lineHeight: 22 },
-  reading: { fontFamily: fonts.serif, fontSize: 17, lineHeight: 26 },
-  label: { fontFamily: fonts.uiMedium, fontSize: 15, lineHeight: 20 },
-  caption: { fontFamily: fonts.ui, fontSize: 13, lineHeight: 18 },
+  display: { fontFamily: fonts.uiSemiBold, fontSize: 32, lineHeight: 35, letterSpacing: -1.44 },
+  title: { fontFamily: fonts.uiSemiBold, fontSize: 26, lineHeight: 36, letterSpacing: -0.52 },
+  subtitle: { fontFamily: fonts.uiSemiBold, fontSize: 22, lineHeight: 32, letterSpacing: -0.44 },
+  heading: { fontFamily: fonts.uiSemiBold, fontSize: 19, lineHeight: 28 },
+  body: { fontFamily: fonts.ui, fontSize: 16, lineHeight: 24 },
+  bodyStrong: { fontFamily: fonts.uiMedium, fontSize: 16, lineHeight: 24 },
+  reading: { fontFamily: fonts.serif, fontSize: 16, lineHeight: 24 },
+  label: { fontFamily: fonts.uiMedium, fontSize: 16, lineHeight: 24 },
+  caption: { fontFamily: fonts.ui, fontSize: 14, lineHeight: 20 },
+  // Code stays 14/20, as in the editors: SQL lines wrap less on a phone.
   mono: { fontFamily: fonts.mono, fontSize: 14, lineHeight: 20 },
 }
 

@@ -1,5 +1,5 @@
 // The header of every signed-in screen: one row with «Назад» (on pushed screens), the title in
-// Literata and an optional action on the right, then the quiet status line under it. Passed to
+// Golos Text and an optional action on the right, then the quiet status line under it. Passed to
 // stacks as `header: props => <ScreenHeader … />`, which feed `right` from `headerRight`; «Чат» and
 // «Расписание» draw it themselves (the native tabs have no header).
 import type { ReactNode } from 'react'
