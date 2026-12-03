@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from datetime import datetime
 
@@ -22,6 +23,7 @@ from app.agent.plan import (
 from app.agent.prompts import CurrentDraft
 from app.clock import TZ
 from app.llm.client import LLMError, LLMResponse, ScriptedLLM
+from tests.helpers import PLAN_DEFAULTS
 
 NOW = datetime(2026, 12, 2, 8, 0, tzinfo=TZ)
 COURSES = [("Базы данных", ["ИС-21"]), ("Анализ данных", ["ПИ-22"])]
@@ -114,6 +116,19 @@ def test_rules_name_slides_and_show_an_example_before_the_last_one():
     )
     assert example in PLAN_RULES
     assert TurnPlan.model_validate({"make": ["slides"]}).make == ["slides"]
+
+
+@pytest.mark.parametrize(
+    ("message", "fields"),
+    [
+        ("Напиши стих про SQL", {}),
+        ("Какая погода в Якутске?", {}),
+        ("Придумай 5 вопросов для контрольной по JOIN", {"search": "JOIN"}),
+    ],
+)
+def test_rules_show_creative_asks_that_make_no_draft(message, fields):
+    line = json.dumps({**PLAN_DEFAULTS, **fields}, ensure_ascii=False, separators=(",", ":"))
+    assert f"Сообщение: {message}\n{line}\n" in PLAN_RULES
 
 
 def test_context_describes_the_draft_without_its_title():

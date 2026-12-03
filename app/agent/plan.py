@@ -52,10 +52,10 @@ PLAN_RULES = """Ты планируешь работу ассистента пр
 
 Поля плана:
 - schedule: нужно ли расписание. none, today (сегодня), tomorrow (завтра), week (ближайшие 7 дней), next (ближайшее занятие).
-- search: запрос к материалам курса, 2–5 ключевых слов. Заполняй всегда, когда вопрос или новая задача касаются содержания курса: что сдавать, задание, критерии, срок сдачи, формат, тема. Пустая строка, если материалы не нужны: вопрос о расписании, срок, публикация или правка текущего черновика.
+- search: запрос к материалам курса, 2–5 ключевых слов. Заполняй всегда, когда вопрос или новая задача касаются содержания курса: что сдавать, задание, критерии, срок сдачи, формат, тема. Пустая строка, если материалы не нужны: разговор, погода, вопрос о расписании, срок, публикация или правка текущего черновика.
 - course: название курса, только если оно есть в сообщении преподавателя. Иначе пустая строка, не угадывай.
 - group: группа, только если она есть в сообщении преподавателя. Иначе пустая строка.
-- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление), slides (презентация, слайды). Пустой список, если создавать ничего не нужно или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
+- make: что создать. lesson_plan (план занятия), assignment (домашнее задание), announcement (объявление), slides (презентация, слайды). Пустой список, если черновик не нужен (стих, шутка, рассказ, идеи, вопросы для контрольной — это ответ в чате) или преподаватель говорит о текущем черновике: срок, публикация, правка текста.
 - edit: true, если преподаватель просит изменить текст текущего черновика.
 - deadline: срок сдачи, который назвал преподаватель, в виде ДД.ММ.ГГГГ ЧЧ:ММ. Иначе пустая строка, не придумывай срок.
 - publish: true, только если преподаватель прямо просит опубликовать.
@@ -75,6 +75,12 @@ PLAN_RULES = """Ты планируешь работу ассистента пр
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"10.12.2026 20:00","publish":true}
 Сообщение: Добавь в задание пункт про оформление кода
 {"schedule":"none","search":"","course":"","group":"","make":[],"edit":true,"deadline":"","publish":false}
+Сообщение: Напиши стих про SQL
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Какая погода в Якутске?
+{"schedule":"none","search":"","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
+Сообщение: Придумай 5 вопросов для контрольной по JOIN
+{"schedule":"none","search":"JOIN","course":"","group":"","make":[],"edit":false,"deadline":"","publish":false}
 Сообщение: Сделай слайды по индексам для ЭК-11
 {"schedule":"next","search":"индексы лекция практика","course":"","group":"ЭК-11","make":["slides"],"edit":false,"deadline":"","publish":false}
 Сообщение: Спасибо!
@@ -165,7 +171,7 @@ class PlannerContext:
     previous: Sequence[str]  # earlier teacher messages, oldest first
 
 
-def _courses_line(courses: Sequence[tuple[str, Sequence[str]]]) -> str:
+def courses_line(courses: Sequence[tuple[str, Sequence[str]]]) -> str:
     if not courses:
         return "Курсы преподавателя: нет доступных курсов."
     parts = [
@@ -188,7 +194,7 @@ def _draft_line(draft: CurrentDraft | None) -> str:
 def build_planner_messages(context: PlannerContext, text: str) -> list[ChatMessage]:
     lines = [
         f"Сейчас {context.now:%d.%m.%Y %H:%M}, {WEEKDAYS[context.now.weekday()]}.",
-        _courses_line(context.courses),
+        courses_line(context.courses),
         _draft_line(context.draft),
     ]
     previous = list(context.previous)[-PREVIOUS_LIMIT:]
