@@ -122,6 +122,14 @@ def test_a_skill_states_nothing_the_guards_check(name):
     assert "балл" not in _example(body).lower()
 
 
+def test_a_creative_piece_starts_with_itself_and_has_no_images():
+    """On the stand a joke came after a preamble on how hard jokes are and before a made-up
+    image the client shows as raw markup."""
+    rule = next(line for line in skill("creative").splitlines() if "вступлени" in line)
+    assert rule.startswith("- ") and "сразу" in rule and "без картинок" in rule.lower()
+    assert "Без картинок и ссылок на картинки." in skill("chat")
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_the_frontmatter_names_prompts_that_exist(name):
     front = _file(name).removeprefix("---\n").partition("\n---\n")[0]

@@ -299,6 +299,15 @@ _ABSENCE = re.compile(
 )
 _ABSENCE_WORDS = 15
 _WORD = re.compile(r"\w+")
+# A run of images the model made up, with the spaces around it: «![alt](url)», «![alt](url
+# "title")», «![alt][id]» and HTML «<img …>». The clients show replies as plain text, so the
+# teacher would see the markup and an invented address. «Важно![1][2]» is citations, not an image.
+_IMAGE_ALT = r"\[[^\]\n]*\]"
+_IMAGE = re.compile(
+    rf"(?P<lead>[ \t]*)(?:(?:!{_IMAGE_ALT}\((?:[^()\n]|\([^()\n]*\))*\)"
+    rf"|!(?!{_ANY_CITATION.pattern}){_IMAGE_ALT}\[[^\]\n]*\]|<img\b[^>\n]*>)[ \t]*)+",
+    re.IGNORECASE,
+)
 
 
 def _sections_block(
@@ -337,14 +346,46 @@ def _text(
 
 
 def _prose(llm: LLMClient, messages: list[ChatMessage], temperature: float = 0.0) -> str:
-    """The model's free prose; a reply cut at the token limit keeps its whole paragraphs."""
+    """The model's free prose with no images; a reply cut at the token limit keeps its whole
+    paragraphs."""
     response = llm.complete(messages, max_tokens=_PROSE_TOKENS, temperature=temperature)
     content = (response.content or "").strip()
     if response.truncated:
         content = _whole_paragraphs(content)
+    content = _without_images(content).strip()
     if not content:
         raise LLMError("bad_response")
     return content
+
+
+def _image_gap(match: re.Match[str]) -> str:
+    """What a run of images leaves in its line: itself in inline code; the line's indent at its
+    start; nothing at its end or before a mark that follows a word; one space between words."""
+    line = match.string
+    if _in_code(match.start(), _code_spans(line)):
+        return match[0]
+    if not line[: match.start()].strip():
+        return match["lead"]
+    after = line[match.end() :]
+    return "" if not after.strip() or after[0] in _ATTACHED else " "
+
+
+def _without_images(text: str) -> str:
+    """The text without images outside code: a line they leave empty goes, and so does a run of
+    blank lines; a text with no image is returned as it is."""
+    pieces = _LINE_BREAK.split(text)
+    dropped, changed = set(), False
+    for index, prose in _plain_lines(text):
+        line = pieces[index]
+        kept = _IMAGE.sub(_image_gap, line) if prose else line
+        if kept == line:
+            continue
+        changed = True
+        if kept.strip():
+            pieces[index] = kept
+        else:
+            dropped.add(index)
+    return without_blank_runs(_without_lines(pieces, dropped)) if changed else text
 
 
 def _whole_paragraphs(text: str) -> str:
