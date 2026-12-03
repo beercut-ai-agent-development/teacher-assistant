@@ -14,18 +14,26 @@ from pathlib import Path
 import pytest
 from pptx import Presentation
 
-from app.agent import compose, render
+from app.agent import compose, drafting, render
 from app.agent.compose import LESSON_PLAN_SYSTEM, SLIDES_SYSTEM
 from app.agent.offline import OfflineLLM
 from app.agent.orchestrator import Agent
 from app.agent.tools import build_registry
+from app.agent.turn_creation import named_day, slides_asked
 from app.export import pptx
-from app.llm.client import LLMError
-from tests.helpers import ask, lesson_fields, make_agent, plan, said
+from app.llm.client import LLMError, LLMResponse, ScriptedLLM
+from tests.helpers import ask, lesson_fields, plan, said
 
 TEACHER = "teacher-demo"
 COURSES = [{"id": "da", "title": "Анализ данных"}, {"id": "db", "title": "Базы данных"}]
 FIXTURES = Path(__file__).with_name("fixtures")
+# GigaChat's replies on the stand (fix round 1): [0] the OWASP plan, [1] and [2] the OWASP deck
+# cut off at max_tokens, [3] the plan for «скинь слайды по джоинам», [4] a deck whose goals
+# swallowed the keys.
+RAW = json.loads((FIXTURES / "gigachat-deck-raw.json").read_text(encoding="utf-8"))
+# Where the materials were searched (I7): one course, or every course of the teacher.
+DB = "в материалах курса «Базы данных»"
+ANY_COURSE = "в материалах ваших курсов"
 AGGREGATION_ANCHOR = "db/metodichka#praktika-po-agregacii"
 AGGREGATION_POINTS = [
     "GROUP BY объединяет строки с одинаковым значением столбца.",
@@ -115,8 +123,21 @@ def all_texts(deck):
     ]
 
 
+class RecordingLLM(ScriptedLLM):
+    """The scripted model that also records the token cap of each request."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.max_tokens = []
+
+    def complete(self, messages, *, max_tokens=None, **kw):
+        self.max_tokens.append(max_tokens)
+        return super().complete(messages, max_tokens=max_tokens, **kw)
+
+
 def run(deps, script, text):
-    agent, llm = make_agent(script)
+    llm = RecordingLLM(script)
+    agent = Agent(llm=llm, registry=build_registry())
     reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
     return reply, llm
 
@@ -125,17 +146,23 @@ def offline_agent():
     return Agent(llm=OfflineLLM(), registry=build_registry())
 
 
-def assert_suggested_deck(deps, reply, llm, title, course="Базы данных"):
-    """A deck the model wrote: labelled on its last slide and in the reply, no sources."""
+def subtitle(deck):
+    return [p.text for p in deck.slides[0].placeholders[1].text_frame.paragraphs]
+
+
+def assert_suggested_deck(deps, reply, llm, title, about, where=DB):
+    """A deck the model wrote: labelled on its first and last slide and in the reply, quoting
+    the topic that was searched; no sources."""
     stored, deck = deck_of(deps, reply)
     assert len(llm.calls) == 2 and llm.calls[1][0][0].content == compose.DECK_SYSTEM
     assert titles(deck)[0] == title and titles(deck)[1] == "Цели"
+    assert subtitle(deck)[-1] == drafting.MODEL_DECK_LABEL
     assert titles(deck)[-2:] == ["Практическое задание", pptx.NOTICE_TITLE]
     assert "Источники" not in titles(deck)
     notice = " ".join(slide_texts(deck.slides[-1]))
-    assert f"нет темы «{title}»" in notice and "предложение ассистента" in notice
+    assert render.nothing_on(where, about) in notice and "предложение ассистента" in notice
     assert "Проверьте" in notice
-    assert render.deck_suggested(course, title) in reply.text and "«Материалы»" in reply.text
+    assert render.deck_suggested(where, about) in reply.text and "«Материалы»" in reply.text
     assert reply.sources == [] and "Источники:" not in reply.text
     assert not any("JOIN" in text for text in all_texts(deck))
     assert ("export_presentation", "ok") in steps(reply)
@@ -171,8 +198,11 @@ def test_a_deck_on_owasp_without_its_material_is_written_by_the_model(deps, sear
         [plan(schedule="next", search=search, make=["slides"]), deck_reply("OWASP Top 10")],
         "Сделай презентацию по OWASP Top 10",
     )
-    stored, deck = assert_suggested_deck(deps, reply, llm, "OWASP Top 10")
-    assert stored.name == "OWASP Top 10, ИС-21.pptx"
+    # I7: no course or group was named, so the deck is no course's.
+    stored, deck = assert_suggested_deck(
+        deps, reply, llm, "OWASP Top 10", "по OWASP Top 10", ANY_COURSE
+    )
+    assert stored.name == "OWASP Top 10.pptx" and subtitle(deck) == [drafting.MODEL_DECK_LABEL]
     assert titles(deck) == [
         "OWASP Top 10",
         "Цели",
@@ -185,9 +215,10 @@ def test_a_deck_on_owasp_without_its_material_is_written_by_the_model(deps, sear
     assert slide_texts(deck.slides[1]) == model_deck("OWASP Top 10")["goals"]
     (example,) = [s for s in deck.slides[2].shapes if s.has_text_frame and not s.is_placeholder]
     assert example.text_frame.text == CODE
-    assert reply.text.startswith("Презентация готова: OWASP Top 10, ИС-21.pptx, слайдов: 7.")
+    assert reply.text.startswith("Презентация готова: OWASP Top 10.pptx, слайдов: 7.")
     user = llm.calls[1][0][1].content
     assert "OWASP Top 10" in user and "Практика 4" not in user and "Критерии" not in user
+    assert "Курс:" not in user
 
 
 def test_a_deck_on_machine_learning_is_written_by_the_model(deps):
@@ -199,8 +230,10 @@ def test_a_deck_on_machine_learning_is_written_by_the_model(deps):
         ],
         "Сделай презентацию про машинное обучение",
     )
-    stored, _ = assert_suggested_deck(deps, reply, llm, "Машинное обучение")
-    assert stored.name == "Машинное обучение, ИС-21.pptx"
+    stored, _ = assert_suggested_deck(
+        deps, reply, llm, "Машинное обучение", "про машинное обучение", ANY_COURSE
+    )
+    assert stored.name == "Машинное обучение.pptx"
     assert ("search_course", "empty") in steps(reply)
     assert "ничего не найдено" not in reply.text
 
@@ -214,12 +247,12 @@ def test_a_deck_of_ten_slides_on_indexes_has_ten_slides(deps):
         ],
         "Сделай презентацию на 10 слайдов про индексы в PostgreSQL",
     )
-    stored, deck = assert_suggested_deck(deps, reply, llm, "Индексы в PostgreSQL")
+    stored, deck = assert_suggested_deck(
+        deps, reply, llm, "Индексы в PostgreSQL", "про индексы в PostgreSQL", ANY_COURSE
+    )
     assert len(deck.slides) == 10
     assert "Слайдов с объяснением: ровно 6" in llm.calls[1][0][1].content
-    assert reply.text.startswith(
-        "Презентация готова: Индексы в PostgreSQL, ИС-21.pptx, слайдов: 10."
-    )
+    assert reply.text.startswith("Презентация готова: Индексы в PostgreSQL.pptx, слайдов: 10.")
 
 
 def test_a_deck_on_normalization_for_a_group_names_the_group(deps):
@@ -231,9 +264,11 @@ def test_a_deck_on_normalization_for_a_group_names_the_group(deps):
         ],
         "Сделай презентацию по нормализации для ИС-21",
     )
-    stored, deck = assert_suggested_deck(deps, reply, llm, "Нормализация баз данных")
+    stored, deck = assert_suggested_deck(
+        deps, reply, llm, "Нормализация баз данных", "по нормализации"
+    )
     assert stored.name == "Нормализация баз данных, ИС-21.pptx"
-    assert deck.slides[0].placeholders[1].text == "Базы данных, группа ИС-21"
+    assert subtitle(deck) == ["Базы данных, группа ИС-21", drafting.MODEL_DECK_LABEL]
 
 
 @pytest.mark.parametrize("search", ["", "план занятия пятница"], ids=["no-search", "search"])
@@ -382,7 +417,7 @@ def test_a_lesson_plan_outside_the_materials_is_labelled_as_suggestions(deps, sc
     assert "предложение ассистента" in saved.current.body
     assert "Разбор первой, второй и третьей нормальных форм." in saved.current.body
     assert saved.current.sources == [] and reply.sources == []
-    assert render.plan_suggested("Базы данных", "Нормализация") in reply.text
+    assert render.plan_suggested(DB, "по теме «Нормализация»") in reply.text
     assert "Источники:" not in reply.text
 
 
@@ -464,7 +499,7 @@ def test_bad_json_gets_one_repair_request(deps):
     assert repair[0].content == compose.DECK_SYSTEM and repair[-2].role == "assistant"
 
 
-def test_twice_bad_json_builds_no_deck(deps):
+def test_twice_bad_json_builds_no_deck(deps):  # M5
     reply, _ = run(
         deps,
         [
@@ -476,6 +511,7 @@ def test_twice_bad_json_builds_no_deck(deps):
     )
     assert reply.files == [] and reply.status == "llm_unavailable"
     assert deps.files.list(teacher_id=TEACHER) == []
+    assert reply.text == render.DECK_BAD_FORMAT and "недоступна" not in reply.text
 
 
 def test_a_model_failure_builds_no_deck(deps):
@@ -516,23 +552,20 @@ def test_an_invented_date_on_the_model_deck_builds_no_deck(deps):
         ],
         "Сделай презентацию по OWASP Top 10",
     )
-    assert reply.files == [] and render.DATE_GUARD_DRAFT.format(dates="15.12.2026") in reply.text
+    assert reply.files == [] and render.DATE_GUARD_DECK.format(dates="15.12.2026") in reply.text
+    assert "Черновик" not in reply.text  # M5: a deck is no draft
 
 
 def test_sql_injections_without_their_lecture_are_not_a_join_deck(deps):
-    # «SQL» is in the JOIN material of both courses: the course is asked, and the JOIN
-    # sections of the course named do not ground a deck on SQL injections.
-    agent, llm = make_agent(
-        [
-            plan(schedule="next", search="SQL-инъекции", make=["slides"]),
-            deck_reply("SQL-инъекции"),
-        ]
+    # «SQL» is in the JOIN material of both courses, «инъекц» in none: no course is asked,
+    # and no JOIN section grounds a deck on SQL injections (I7, I8).
+    reply, llm = run(
+        deps,
+        [plan(schedule="next", search="SQL-инъекции", make=["slides"]), deck_reply("SQL-инъекции")],
+        "Сделай презентацию про SQL-инъекции",
     )
-    cid = deps.conversations.create(TEACHER)
-    asked = ask(agent, deps, cid, "Сделай презентацию про SQL-инъекции")
-    assert asked.text == render.clarify_course(COURSES) and asked.files == []
-    reply = ask(agent, deps, cid, "Базы данных")
-    assert_suggested_deck(deps, reply, llm, "SQL-инъекции")
+    assert render.clarify_course(COURSES) not in reply.text
+    assert_suggested_deck(deps, reply, llm, "SQL-инъекции", "про SQL-инъекции", ANY_COURSE)
 
 
 def test_a_deck_without_a_topic_or_a_lesson_asks_for_the_topic(deps):
@@ -597,7 +630,7 @@ def test_offline_a_deck_outside_the_materials_needs_the_model(deps, text):
 def test_offline_the_reply_quotes_the_request_in_the_teachers_words(deps):
     text = "Сделай презентацию по нормализации для ИС-21"
     reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), text)
-    assert render.deck_needs_model("Базы данных", "нормализации") in reply.text
+    assert render.deck_needs_model(DB, "по нормализации") in reply.text
 
 
 def test_offline_a_slang_deck_on_aggregation_is_the_aggregation_deck(deps):
@@ -639,7 +672,7 @@ def test_offline_a_lesson_plan_outside_the_materials_needs_the_model(deps):
         "Подготовь план занятия на завтра для ИС-21",
     )
     assert drafts_of(deps) == [] and reply.status == "llm_unavailable"
-    assert render.plan_needs_model("Базы данных", "Нормализация") in reply.text
+    assert render.plan_needs_model(DB, "по теме «Нормализация»") in reply.text
 
 
 # --- the PPTX of a model's deck -------------------------------------------------------------------
@@ -694,3 +727,628 @@ def test_the_named_day_helper_reads_dates_and_weekdays():
     assert named_day("план на 04.12", today) == date(2026, 12, 4)
     assert named_day("план занятия по агрегации", today) is None
     assert named_day("презентация на 10 слайдов", today) is None
+
+
+# --- fix round 1 ------------------------------------------------------------------------------
+
+OWASP_SLIDES = ["Что такое OWASP Top 10?", "SQL-инъекция", "Слабые пароли", "XSS", "CSRF"]
+
+
+def raw(index, **over):
+    return LLMResponse(**{**RAW[index], **over})
+
+
+@pytest.mark.parametrize("index", [1, 2])
+def test_d1_a_deck_cut_off_at_max_tokens_is_closed_and_needs_no_repair(deps, index):
+    # GigaChat under the strict schema wrote the keys in alphabetical order, looped on
+    # whitespace after «slides» and was cut off: no «title», no closing brace.
+    assert RAW[index]["truncated"] and '"title"' not in RAW[index]["content"].split("slides")[0]
+    reply, llm = run(deps, [raw(0), raw(index)], "Сделай презентацию по OWASP Top 10")
+    assert len(llm.calls) == 2 and reply.status == "ok"
+    stored, deck = deck_of(deps, reply)
+    # The title falls back to the topic the teacher asked for.
+    assert titles(deck) == ["OWASP Top 10", "Цели", *OWASP_SLIDES, "Практическое задание"] + [
+        pptx.NOTICE_TITLE
+    ]
+    assert stored.name == "OWASP Top 10.pptx"
+    # No strict schema for the deck, and a cap that makes a runaway cheap.
+    assert llm.response_formats[1] is None
+    assert llm.max_tokens[1] == compose.DECK_TOKENS + compose.DECK_SLIDE_TOKENS * 5 <= 2000
+
+
+def test_d1_the_deck_prompt_asks_for_the_title_first():
+    keys = ["title", "goals", "slides", "practice"]
+    positions = [compose.DECK_SYSTEM.index(f"- {key}:") for key in keys]
+    assert positions == sorted(positions)
+
+
+def test_i7_the_materials_searched_are_one_course_or_every_course():
+    assert (render.where("Базы данных"), render.where(None)) == (DB, ANY_COURSE)
+
+
+def test_d2_slang_and_transliteration_have_their_terms():
+    from app.sources.text import with_synonyms
+
+    assert with_synonyms(["джоин", "слайд"]) == ["джоин", "слайд", "join"]
+    assert with_synonyms(["селект"]) == ["селект", "select"]
+    assert with_synonyms(["агрегатн", "функц"]) == ["агрегатн", "функц", "агрегац"]
+    assert with_synonyms(["join"]) == ["join"]
+
+
+@pytest.mark.parametrize(
+    ("query", "anchor"),
+    [
+        ("джоины", "db/lekciya-4#inner-join"),
+        ("селект", "db/metodichka#praktika-po-agregacii"),
+        ("агрегатные функции", AGGREGATION_ANCHOR),
+    ],
+)
+def test_d2_the_search_finds_the_terms_of_slang(deps, query, anchor):
+    hits = deps.materials.search(course_ids=["db"], query=query, limit=20)
+    assert anchor in [hit.anchor for hit in hits]
+
+
+def test_d2_slides_on_joins_are_the_join_deck(deps):
+    # The planner gave «джоины слайды презентация» for the course; on main this was the
+    # grounded SQL JOIN deck.
+    reply, llm = run(deps, [raw(3), points_reply()], "скинь слайды по джоинам")
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx" and titles(deck)[0] == "SQL JOIN"
+    assert len(llm.calls) == 2 and llm.calls[1][0][0].content == SLIDES_SYSTEM
+    assert "db/praktika-4#zadanie" in [s.anchor for s in reply.sources]
+
+
+def deck_of_reply(content, slides=None, topic="Нормализация"):
+    llm = ScriptedLLM([said(content)])
+    written = compose.deck(llm, request="", topic=topic, course_title=None, slides=slides)
+    return written, llm
+
+
+def test_d3_goals_that_swallowed_the_keys_are_rejected(deps):
+    with pytest.raises(LLMError):
+        deck_of_reply(RAW[4]["content"])
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search="OWASP Top 10", make=["slides"]),
+            raw(4),
+            deck_reply("OWASP Top 10"),
+        ],
+        "Сделай презентацию по OWASP Top 10",
+    )
+    assert len(llm.calls) == 3 and llm.calls[2][0][-2].role == "assistant"
+    _, deck = deck_of(deps, reply)
+    assert not {"slides", "title", "points"} & set(slide_texts(deck.slides[1]))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"slides": ["Что такое нормализация", "Первая нормальная форма"]},
+        {"slides": [{"points": ["Тезис один.", "Тезис два."]}]},
+        {"practice": [["Задание."]]},
+        {"goals": ["Объяснить тему.", "slides", "title"]},
+        {"goals": ["Объяснить тему.", "Разобрать формы."]},
+        {"goals": 3},
+    ],
+    ids=["slides-strings", "slide-no-title", "practice-nested", "goal-keys", "two-goals", "goals"],
+)
+def test_d3_a_malformed_deck_is_rejected(over):
+    content = json.dumps(model_deck("Нормализация", **over), ensure_ascii=False)
+    with pytest.raises(LLMError) as raised:
+        deck_of_reply(content)
+    assert raised.value.code == "bad_response"
+
+
+def test_m3_harmless_variants_are_coerced():
+    deck = model_deck("**Нормализация**")
+    deck["goals"] = "Объяснить **нормальные формы**.\nРазобрать аномалии.\nПрименить к схеме."
+    deck["practice"] = "Приведите схему к третьей нормальной форме."
+    deck["slides"][0]["example"] = None
+    deck["slides"][1]["example"] = ["CREATE TABLE a (", "    id int", ");"]
+    written, _ = deck_of_reply(json.dumps(deck, ensure_ascii=False))
+    assert written.title == "Нормализация"
+    assert written.goals == [
+        "Объяснить нормальные формы.",
+        "Разобрать аномалии.",
+        "Применить к схеме.",
+    ]
+    assert written.practice == ["Приведите схему к третьей нормальной форме."]
+    assert written.slides[0].example == ""
+    assert written.slides[1].example == "CREATE TABLE a (\n    id int\n);"
+
+
+def test_m3_a_missing_title_falls_back_to_the_topic():
+    deck = model_deck("x")
+    del deck["title"]
+    written, _ = deck_of_reply(json.dumps(deck, ensure_ascii=False), topic="Индексы")
+    assert written.title == "Индексы"
+
+
+@pytest.mark.parametrize(
+    ("script", "text", "name"),
+    [
+        (
+            [plan(schedule="next", make=["slides"])],
+            "Сделай презентацию к сегодняшнему занятию",
+            None,
+        ),
+        (
+            [plan(schedule="today", search="презентация сегодняшнее занятие", make=["slides"])],
+            "Сделай презентацию к сегодняшнему занятию",
+            None,
+        ),
+        (
+            [plan(schedule="next", group="ИС-21", make=["slides"])],
+            "Сделай презентацию к пятничной паре для ИС-21",
+            "Агрегация, ИС-21.pptx",
+        ),
+    ],
+    ids=["today", "today-search", "friday"],
+)
+def test_c1_a_day_adjective_names_the_day_not_the_topic(deps, script, text, name):
+    reply, llm = run(deps, [*script, points_reply()], text)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == (name or "SQL JOIN, ИС-21.pptx")
+    assert llm.calls[1][0][0].content == SLIDES_SYSTEM
+    assert "Сегодняшн" not in titles(deck)[0] and "Пятничн" not in titles(deck)[0]
+
+
+def test_c1_a_day_adjective_names_the_lesson_of_a_lesson_plan(deps):
+    reply, _ = run(
+        deps,
+        [plan(schedule="next", group="ИС-21", make=["lesson_plan"]), lesson_fields()],
+        "Сделай план занятия к сегодняшней паре для ИС-21",
+    )
+    saved = draft(deps, reply.draft_id)
+    assert (
+        saved.current.title == "План занятия: SQL JOIN" and WEDNESDAY_LESSON in saved.current.body
+    )
+
+
+@pytest.mark.parametrize("search", ["", "красивая презентация"], ids=["no-search", "search"])
+def test_c1_a_manner_word_is_no_topic(deps, search):
+    reply, llm = run(
+        deps,
+        [plan(schedule="next", search=search, make=["slides"])],
+        "Сделай мне красивую презентацию",
+    )
+    assert reply.files == [] and len(llm.calls) == 1
+    assert render.DECK_TOPIC_NEEDED in reply.text
+
+
+@pytest.mark.parametrize(
+    ("text", "search"),
+    [
+        ("Сделай презентацию про оптимизацию SQL-запросов для ИС-21", "оптимизация SQL-запросов"),
+        ("Сделай презентацию про триггеры таблиц SQL для ИС-21", "триггеры таблиц SQL"),
+        ("Сделай презентацию про партиционирование для ИС-21", "партиционирование"),
+        ("Сделай презентацию про блокировки строк таблиц для ИС-21", "блокировки строк таблиц"),
+        ("Сделай презентацию по C# для ИС-21", "C#"),
+        ("Сделай презентацию по C++ для ИС-21", ""),
+    ],
+    ids=["optimization", "triggers", "partitioning", "locks", "csharp", "cpp"],
+)
+def test_c2_generic_course_words_do_not_ground_a_deck(deps, text, search):
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search=search, group="ИС-21", make=["slides"]),
+            deck_reply("Тема вне материалов"),
+        ],
+        text,
+    )
+    assert len(llm.calls) == 2 and llm.calls[1][0][0].content == compose.DECK_SYSTEM
+    assert reply.sources == [] and len(reply.files) == 1
+    assert "Практика 4" not in reply.text
+
+
+@pytest.mark.parametrize(
+    ("text", "search"),
+    [
+        ("Сделай презентацию по агрегации, пожалуйста", ""),
+        ("Сделай короткую презентацию по агрегации", "короткая презентация агрегация"),
+        ("Сделай простую презентацию по агрегации", ""),
+        ("Сделай презу про агрегатные функции", "агрегатные функции"),
+        ("Сделай презентацию", "агрегатные функции"),
+    ],
+    ids=["please", "short", "simple", "aggregate-functions", "planner-only"],
+)
+def test_i1_grounded_topics_are_not_sent_to_the_model(deps, text, search):
+    reply, llm = run(
+        deps, [plan(schedule="next", search=search, make=["slides"]), points_reply()], text
+    )
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "Агрегация, ИС-21.pptx" and titles(deck)[0] == "Агрегация"
+    assert llm.calls[1][0][0].content == SLIDES_SYSTEM
+    assert AGGREGATION_ANCHOR in [s.anchor for s in reply.sources]
+
+
+def test_i2_a_plan_on_another_topic_than_the_lesson_is_named_after_the_topic(deps):
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search="агрегация", group="ПИ-22", make=["lesson_plan"]),
+            lesson_fields(**AGGREGATION_FIELDS),
+        ],
+        "Подготовь план занятия по агрегации для ПИ-22",
+    )
+    saved = draft(deps, reply.draft_id)
+    assert saved.current.title == "План занятия по агрегации"
+    assert "Тема: SQL JOIN (по расписанию); план — по агрегации, как вы просили." in (
+        saved.current.body
+    )
+    assert "da/praktikum#tema-5-agregaciya-i-svodnye-tablicy" in [
+        s.anchor for s in saved.current.sources
+    ]
+    assert llm.calls[1][0][0].content == LESSON_PLAN_SYSTEM
+    assert "Тема 5. Агрегация" in llm.calls[1][0][1].content
+    line = "По расписанию у ПИ-22 в среду (02.12.2026) — SQL JOIN; план занятия по агрегации"
+    assert f"{line}, как вы просили." in reply.text
+
+
+def test_i2_a_deck_on_another_topic_than_the_day_s_lesson_keeps_the_topic(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="агрегация", group="ИС-21", make=["slides"]),
+            points_reply(),
+        ],
+        "Сделай презентацию по агрегации на среду для ИС-21",
+    )
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "Практика по агрегации, ИС-21.pptx"
+    assert titles(deck)[0] == "Практика по агрегации"
+    assert AGGREGATION_ANCHOR in [s.anchor for s in reply.sources]
+    assert (
+        "По расписанию у ИС-21 в среду (02.12.2026) — SQL JOIN;"
+        " презентация по агрегации, как вы просили." in reply.text
+    )
+
+
+def test_i2_a_weekday_in_the_announcement_does_not_choose_the_deck_s_day(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="JOIN", group="ИС-21", make=["slides", "announcement"]),
+            points_reply(),
+            said("В пятницу пары не будет."),
+        ],
+        "Сделай презентацию по JOIN и объявление, что в пятницу пары не будет",
+    )
+    stored, _ = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx"
+    assert "По расписанию" not in reply.text
+
+
+def test_i3_an_announcement_is_no_topic_of_the_lesson_plan(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", group="ИС-21", make=["lesson_plan", "announcement"]),
+            lesson_fields(),
+            said("В пятницу пара переносится."),
+        ],
+        "Подготовь план занятия и объявление: в пятницу пара переносится",
+    )
+    (plan_id, _), _ = drafts_of(deps)
+    saved = draft(deps, plan_id)
+    assert (
+        saved.current.title == "План занятия: SQL JOIN" and WEDNESDAY_LESSON in saved.current.body
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "day"),
+    [
+        ("Сделай презентацию по Python 3.12", None),
+        ("Сделай презентацию про TLS 1.2 и Python 3.10", None),
+        ("Сделай план занятия к сроку 15.12", None),
+        ("Сделай план занятия на 04.12", date(2026, 12, 4)),
+        ("Сделай план занятия к 04.12", date(2026, 12, 4)),
+        ("Сделай план занятия, занятие 04.12.2026", date(2026, 12, 4)),
+        ("Сделай план занятия 4 декабря", date(2026, 12, 4)),
+    ],
+)
+def test_i4_a_version_number_is_no_date(text, day):
+    assert named_day(text, date(2026, 12, 2)) == day
+
+
+def test_i4_a_version_number_does_not_stop_a_deck(deps):
+    deck = model_deck("Python 3.12")
+    deck["slides"][1]["points"] = ["В Python 3.12 улучшены сообщения об ошибках.", "TLS 1.2 и 1.3."]
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="Python 3.12", group="ИС-21", make=["slides"]),
+            said(json.dumps(deck, ensure_ascii=False)),
+        ],
+        "Сделай презентацию про Python 3.12 для ИС-21",
+    )
+    assert len(reply.files) == 1 and "дату" not in reply.text
+    assert "занятий в расписании нет" not in reply.text
+
+
+def test_i4_a_month_name_date_on_the_deck_stops_it(deps):
+    deck = model_deck("OWASP Top 10")
+    deck["practice"] = ["Сдайте отчёт до 15 декабря."]
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="OWASP Top 10", make=["slides"]),
+            said(json.dumps(deck, ensure_ascii=False)),
+        ],
+        "Сделай презентацию по OWASP Top 10",
+    )
+    assert reply.files == [] and render.DATE_GUARD_DECK.format(dates="15.12.2026") in reply.text
+
+
+def test_i5_the_notice_quotes_the_searched_topic_not_the_model_s_title(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="нормализация", group="ИС-21", make=["slides"]),
+            deck_reply("Реляционная теория и её применение"),
+        ],
+        "Сделай презентацию по нормализации для ИС-21",
+    )
+    _, deck = deck_of(deps, reply)
+    notice = " ".join(slide_texts(deck.slides[-1]))
+    assert render.nothing_on(DB, "по нормализации") in notice
+    assert "Реляционная теория" not in notice
+    assert render.deck_suggested(DB, "по нормализации") in reply.text
+
+
+def test_i6_titles_and_points_are_cut_and_code_is_never_wrapped():
+    # Longer than the 90 characters at which the code used to be wrapped.
+    long_line = (
+        "SELECT id, login FROM users WHERE login = %s AND password_hash = %s;" + " -- " + "п" * 20
+    )
+    deck = model_deck("Нормализация")
+    deck["slides"][0]["title"] = "Очень длинный заголовок слайда " * 8
+    deck["slides"][0]["points"] = ["Длинный тезис о нормальных формах и аномалиях " * 5]
+    deck["slides"][0]["example"] = f"-- Уязвимо\n{long_line}\n-- Безопасно\n{long_line}"
+    written, _ = deck_of_reply(json.dumps(deck, ensure_ascii=False))
+    first = written.slides[0]
+    assert len(first.title) <= 90 and first.title.endswith("…")
+    assert len(first.points[0]) <= 160 and first.points[0].endswith("…")
+    assert first.example.splitlines() == ["-- Уязвимо", long_line, "-- Безопасно", long_line]
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+def test_i6_a_long_slide_title_is_fitted(template):
+    title = "Очень длинный заголовок слайда о нормальных формах, аномалиях и зависимостях в схеме"
+    plan_ = suggested_plan(
+        slides=[pptx.ExplanationSlide(title=title, points=["Тезис."], example=CODE)]
+    )
+    deck = Presentation(BytesIO(pptx.render_presentation(plan_, [], "", template)))
+    runs = deck.slides[2].shapes.title.text_frame.paragraphs[0].runs
+    assert runs and runs[0].text == title
+    assert runs[0].font.size is not None and runs[0].font.size.pt < 33
+
+
+@pytest.mark.parametrize("template", ["sage", "midnight"])
+def test_i6_a_long_example_keeps_its_first_eight_lines(template):
+    code = "\n".join(f"SELECT {n};" for n in range(1, 13))
+    plan_ = suggested_plan(
+        slides=[pptx.ExplanationSlide(title="Пример", points=["Тезис."], example=code)]
+    )
+    deck = Presentation(BytesIO(pptx.render_presentation(plan_, [], "", template)))
+    (example,) = [s for s in deck.slides[2].shapes if s.has_text_frame and not s.is_placeholder]
+    assert example.text_frame.text.splitlines() == [*code.splitlines()[:8], "…"]
+
+
+def test_i7_a_deck_nobody_attributed_names_no_course(deps):
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search="машинное обучение", make=["slides"]),
+            deck_reply("Машинное обучение"),
+        ],
+        "Сделай презентацию про машинное обучение",
+    )
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "Машинное обучение.pptx"
+    assert subtitle(deck) == [drafting.MODEL_DECK_LABEL]
+    assert not any("Базы данных" in text or "ИС-21" in text for text in all_texts(deck))
+    assert "в материалах ваших курсов" in " ".join(slide_texts(deck.slides[-1])).lower()
+    assert "Курс:" not in llm.calls[1][0][1].content
+
+
+@pytest.mark.parametrize(
+    ("text", "search"),
+    [
+        ("Сделай презентацию по Практике 4", "Практика 4"),
+        ("Сделай презентацию по лекции 4", "лекция 4"),
+        ("Сделай простую презентацию по JOIN", "JOIN"),
+        ("Сделай презентацию по JOIN в PostgreSQL", "JOIN PostgreSQL"),
+    ],
+    ids=["practice-4", "lecture-4", "simple-join", "join-postgresql"],
+)
+def test_i8_a_topic_of_one_course_s_material_asks_no_course(deps, text, search):
+    reply, llm = run(
+        deps, [plan(schedule="next", search=search, make=["slides"]), points_reply()], text
+    )
+    assert render.clarify_course(COURSES) not in reply.text
+    stored, _ = deck_of(deps, reply)
+    assert stored.name.endswith(", ИС-21.pptx")
+    assert llm.calls[1][0][0].content == SLIDES_SYSTEM
+    assert reply.sources and all(s.anchor.startswith("db/") for s in reply.sources)
+
+
+def test_i8_a_named_group_settles_its_course(deps):
+    reply, _ = run(
+        deps,
+        [plan(schedule="next", search="JOIN", make=["slides"]), points_reply()],
+        "Сделай презентацию по JOIN для ПИ-22",
+    )
+    stored, _ = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ПИ-22.pptx"
+    assert all(s.anchor.startswith("da/") for s in reply.sources)
+
+
+@pytest.mark.parametrize("schedule", ["tomorrow", "next"])
+def test_i9_the_planner_s_tomorrow_takes_the_day_path(deps, schedule):
+    reply, llm = run(
+        deps,
+        [plan(schedule=schedule, search="JOIN", make=["lesson_plan"])],
+        "Подготовь план занятия на завтра",
+    )
+    assert render.clarify_course(COURSES) not in reply.text and drafts_of(deps) == []
+    assert "На 03.12.2026 занятий в расписании нет" in reply.text
+    assert render.LESSON_PLAN_DAY_MISSING in reply.text and len(llm.calls) == 1
+
+
+def test_i9_the_planner_s_today_takes_the_day_path(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="today", search="JOIN", group="ИС-21", make=["lesson_plan"]),
+            lesson_fields(),
+        ],
+        "Подготовь план занятия на сегодня для ИС-21",
+    )
+    saved = draft(deps, reply.draft_id)
+    assert (
+        saved.current.title == "План занятия: SQL JOIN" and WEDNESDAY_LESSON in saved.current.body
+    )
+
+
+def test_m1_an_off_material_plan_keeps_the_teacher_s_preposition_phrase(deps):
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search="нормализация", group="ИС-21", make=["lesson_plan"]),
+            lesson_fields(explain="Разбор нормальных форм."),
+        ],
+        "Подготовь план занятия по нормализации для ИС-21",
+    )
+    saved = draft(deps, reply.draft_id)
+    assert saved.current.title == "План занятия по нормализации"
+    assert llm.calls[1][0][0].content == compose.SUGGESTED_PLAN_SYSTEM
+    assert render.plan_suggested(DB, "по нормализации") in reply.text
+
+
+def test_m1_a_grounded_deck_is_named_after_its_material(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="сортировка", group="ПИ-22", make=["slides"]),
+            points_reply(),
+        ],
+        "Сделай презентацию по сортировке для ПИ-22",
+    )
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "Тема 3. Фильтрация и сортировка данных, ПИ-22.pptx"
+    assert titles(deck)[0] == "Тема 3. Фильтрация и сортировка данных"
+
+
+def test_m1_course_words_inside_a_topic_are_kept(deps):
+    reply, llm = run(
+        deps,
+        [plan(schedule="next", group="ПИ-22", make=["slides"]), deck_reply("Временные ряды")],
+        "Сделай презентацию про анализ временных рядов для ПИ-22",
+    )
+    assert len(reply.files) == 1
+    assert "Тема презентации: Анализ временных рядов" in llm.calls[1][0][1].content
+    assert render.deck_suggested(render.where("Анализ данных"), "про анализ временных рядов") in (
+        reply.text
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "day"),
+    [
+        ("Сделай план занятия на следующую среду", date(2026, 12, 9)),
+        ("Сделай план занятия в пятницу следующей недели", date(2026, 12, 11)),
+        ("Сделай план занятия на среду", date(2026, 12, 2)),
+        ("Сделай план занятия к пятнице", date(2026, 12, 4)),
+        ("Сделай презентацию по анализу данных в среде Jupyter", None),
+    ],
+)
+def test_m2_next_week_and_the_jupyter_environment(text, day):
+    assert named_day(text, date(2026, 12, 2)) == day
+
+
+def test_m5_the_deck_date_guard_says_no_draft():
+    assert "Черновик" not in render.DATE_GUARD_DECK
+    assert "презентаци" in render.DATE_GUARD_DECK.lower()
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("Сделай презентацию на двадцать пять слайдов про индексы", 25),
+        ("Сделай презентацию про индексы, слайдов 8", 8),
+        ("Сделай презентацию на 10 слайдов", 10),
+        ("Сделай презентацию на десять слайдов", 10),
+        ("Сделай презентацию про индексы", None),
+    ],
+)
+def test_m6_compound_and_trailing_slide_counts(text, count):
+    assert slides_asked(text) == count
+
+
+def test_m6_twenty_five_slides_are_capped_at_twelve(deps):
+    reply, llm = run(
+        deps,
+        [
+            plan(schedule="next", search="индексы PostgreSQL", make=["slides"]),
+            deck_reply("Индексы в PostgreSQL", slides=9),
+        ],
+        "Сделай презентацию на двадцать пять слайдов про индексы в PostgreSQL",
+    )
+    _, deck = deck_of(deps, reply)
+    assert len(deck.slides) == 12
+    assert "Слайдов с объяснением: ровно 8" in llm.calls[1][0][1].content
+    assert render.slides_capped(25, 12, 12) in reply.text
+
+
+def test_m7_only_points_words_are_scores_on_a_model_deck(deps):
+    deck = model_deck("OWASP Top 10")
+    deck["practice"] = [
+        "Ответьте на 3 из 5 вопросов.",
+        "Сравните TLS 1.2/1.3.",
+        "Найдите уязвимость — 5 баллов.",
+    ]
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="OWASP Top 10", make=["slides"]),
+            said(json.dumps(deck, ensure_ascii=False)),
+        ],
+        "Сделай презентацию по OWASP Top 10",
+    )
+    _, built = deck_of(deps, reply)
+    practice = titles(built).index("Практическое задание")
+    assert slide_texts(built.slides[practice]) == deck["practice"][:2]
+    assert render.DECK_POINTS_REJECTED in reply.text
+
+
+def test_m8_the_title_slide_of_a_model_deck_is_labelled(deps):
+    reply, _ = run(
+        deps,
+        [
+            plan(schedule="next", search="OWASP Top 10", group="ИС-21", make=["slides"]),
+            deck_reply("OWASP Top 10"),
+        ],
+        "Сделай презентацию по OWASP Top 10 для ИС-21",
+    )
+    _, deck = deck_of(deps, reply)
+    assert subtitle(deck) == ["Базы данных, группа ИС-21", drafting.MODEL_DECK_LABEL]
+
+
+def test_m8_a_grounded_deck_has_no_label(deps):
+    reply, _ = run(
+        deps,
+        [plan(schedule="next", search="JOIN", group="ИС-21", make=["slides"]), points_reply()],
+        "Сделай слайды по JOIN для ИС-21",
+    )
+    _, deck = deck_of(deps, reply)
+    assert subtitle(deck) == ["Базы данных, группа ИС-21"]
+
+
+def test_m9_explanation_and_total_slide_limits_read_apart():
+    assert (compose.DECK_EXPLANATION_MIN, compose.DECK_EXPLANATION_MAX) == (3, 5)
+    assert (drafting.DECK_TOTAL_MIN, drafting.DECK_TOTAL_MAX) == (5, 12)
+    assert drafting.DECK_TOTAL_MAX - drafting.DECK_FRAME_SLIDES == 8

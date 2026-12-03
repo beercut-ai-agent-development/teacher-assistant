@@ -632,7 +632,9 @@ def test_lesson_plan_needs_a_long_enough_lesson(deps):
     short = ask(agent, deps, cid, "Подготовь план занятия для ИС-21")
     assert short.text == render.LESSON_TOO_SHORT
     missing = ask(agent, deps, cid, "Подготовь план занятия на завтра для ИС-21")
-    assert missing.text == render.LESSON_NOT_FOUND and drafts_of(deps) == []
+    # The planner's «tomorrow» is the named day: it has no lesson (fix round 1, I9).
+    assert missing.text.startswith("На 03.12.2026 занятий в расписании нет")
+    assert missing.text.endswith(render.LESSON_PLAN_DAY_MISSING) and drafts_of(deps) == []
 
 
 def test_suggestions_with_an_invented_date_are_dropped(deps):  # Review Focus 3
@@ -2075,7 +2077,14 @@ def test_the_planned_period_takes_the_lesson_only_when_the_teacher_names_a_time(
     agent, _ = make_agent([owasp_plan(schedule="next"), points_reply()])
     reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
     _, deck = deck_of(deps, reply)
-    assert deck.slides[0].shapes.title.text == ("SQL JOIN" if lesson else OWASP_TITLE)
+    # The deck is on the topic the teacher named; the lesson of the named time is on another,
+    # and the reply says so (fix round 1, I2).
+    assert deck.slides[0].shapes.title.text == OWASP_TITLE
+    differs = (
+        "По расписанию у ИС-21 в среду (02.12.2026) — SQL JOIN;"
+        " презентация по OWASP Top 10, как вы просили."
+    )
+    assert (differs in reply.text) is lesson
 
 
 # «SQL JOIN» shares «sql» with any request about SQL: the lesson belongs to a deck on its base
