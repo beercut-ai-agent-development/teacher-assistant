@@ -1,9 +1,9 @@
 {
-  "conversation_id": "cnv_8629e22fe346",
-  "request_id": "req_8a42176a122f",
-  "trace_id": "trc_19d8e9df40c4",
+  "conversation_id": "cnv_6a219d0aeca5",
+  "request_id": "req_f7c020d4a735",
+  "trace_id": "trc_d1f210f31819",
   "status": "ok",
-  "draft_id": "drf_cc5631edcb86",
+  "draft_id": "drf_23f9195e4a88",
   "trace": [
     {
       "tool": "get_schedule",
@@ -17,24 +17,24 @@
       "detail_code": null,
       "sources": [
         {
-          "anchor": "db/praktika-4#zadanie",
-          "title": "Практика 4. Соединения таблиц (JOIN) — Задание"
-        },
-        {
-          "anchor": "db/metodichka#ocenivanie",
-          "title": "Методические указания по курсу «Базы данных» — Оценивание"
-        },
-        {
-          "anchor": "db/metodichka#sroki",
-          "title": "Методические указания по курсу «Базы данных» — Сроки"
-        },
-        {
           "anchor": "db/praktika-4#intro",
           "title": "Практика 4. Соединения таблиц (JOIN)"
         },
         {
           "anchor": "db/metodichka#praktiki-po-sql-join",
           "title": "Методические указания по курсу «Базы данных» — Практики по SQL JOIN"
+        },
+        {
+          "anchor": "db/praktika-4#kriterii-i-shkala",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
+        },
+        {
+          "anchor": "db/lekciya-4#inner-join",
+          "title": "Лекция 4. Соединения таблиц — INNER JOIN"
+        },
+        {
+          "anchor": "db/praktika-4#celi",
+          "title": "Практика 4. Соединения таблиц (JOIN) — Цели"
         }
       ]
     },
@@ -68,16 +68,12 @@
           "title": "Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
         },
         {
-          "anchor": "db/metodichka#ocenivanie",
-          "title": "Методические указания по курсу «Базы данных» — Оценивание"
-        },
-        {
-          "anchor": "db/metodichka#sroki",
-          "title": "Методические указания по курсу «Базы данных» — Сроки"
-        },
-        {
           "anchor": "db/metodichka#praktiki-po-sql-join",
           "title": "Методические указания по курсу «Базы данных» — Практики по SQL JOIN"
+        },
+        {
+          "anchor": "db/lekciya-4#inner-join",
+          "title": "Лекция 4. Соединения таблиц — INNER JOIN"
         }
       ]
     },
@@ -127,16 +123,12 @@
       "title": "Практика 4. Соединения таблиц (JOIN) — Критерии и шкала"
     },
     {
-      "anchor": "db/metodichka#ocenivanie",
-      "title": "Методические указания по курсу «Базы данных» — Оценивание"
-    },
-    {
-      "anchor": "db/metodichka#sroki",
-      "title": "Методические указания по курсу «Базы данных» — Сроки"
-    },
-    {
       "anchor": "db/metodichka#praktiki-po-sql-join",
       "title": "Методические указания по курсу «Базы данных» — Практики по SQL JOIN"
+    },
+    {
+      "anchor": "db/lekciya-4#inner-join",
+      "title": "Лекция 4. Соединения таблиц — INNER JOIN"
     }
   ]
 }
