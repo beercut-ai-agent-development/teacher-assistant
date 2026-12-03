@@ -93,6 +93,17 @@ REVIEW_NO_SCALE = (
     "В разделе с критериями не найдена шкала с баллами. Добавьте шкалу в материалы или назовите её."
 )
 REVIEW_NOT_SQL = "Не удалось разобрать работу как SQL. Проверьте файл и отправьте его ещё раз."
+# «Проверь работу» with no work: the web client's own names for the ways to attach one.
+REVIEW_HOW_TO_ATTACH = (
+    "К сообщению не прикреплена работа, поэтому проверять пока нечего. Нажмите «Прикрепить"
+    " работу» (скрепка под полем сообщения): файл .sql или .txt до 64 КБ в кодировке UTF-8"
+    " или текст работы целиком — и отправьте сообщение с заданием, например «Проверь работу"
+    " по практике 4». Загруженную раньше работу можно выбрать там же или открыть в разделе"
+    " «Работы» и нажать «Проверить в чате». Короткую работу (сообщение — до 4000 знаков)"
+    " можно вставить прямо в сообщение после двоеточия: «Проверь по практике 4: SELECT …»."
+    " Одна работа — одно сообщение."
+)
+REVIEW_NO_CRITERIA = "В найденных материалах нет раздела с критериями оценки."
 REVIEW_COMMENT_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому отзыв сохранён без комментария."
 )
@@ -262,6 +273,16 @@ def draft_updated(
     head = [f"Черновик обновлён: {KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
     text = "\n".join(head)
     return f"{text}\n\n{body}" if body is not None else text
+
+
+def review_criteria(criteria: Section) -> str:
+    """The criteria a work will be checked by, quoted verbatim, and their source."""
+    return "\n\n".join(
+        [
+            f"Работу проверю по критериям из «{criteria.document_title}» [1]:\n{criteria.text}",
+            sources_block([(1, criteria.ref())]),
+        ]
+    )
 
 
 def edit_of_a_quote(source: str) -> str:

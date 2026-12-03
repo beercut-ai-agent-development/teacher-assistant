@@ -221,6 +221,8 @@ class Turn:
     # --- 4.1 the plan -------------------------------------------------------------------------
 
     def execute(self, text: str, *, course_id: str | None = None) -> None:
+        if self.submission_id is None:
+            text = self._pasted_work(text)
         state = self.deps.conversations.get_state(self.cid)
         pending = state.get("pending_plan")
         if self.submission_id is not None:
@@ -248,6 +250,10 @@ class Turn:
         if not resumed:
             # After the deadline rule: an echoed deadline it drops does not clear `make`.
             plan = self._only_what_was_asked(plan, text)
+        review_asked = turn_review.asks_review(self.question, work_waiting=review_id is not None)
+        if review_asked and plan.edit and not plan.make:
+            # «Проверь работу» is no edit of the current draft, whatever the planner says.
+            plan = plan.model_copy(update={"edit": False})
         chosen = self._selected_course(plan, course_id, resumed=resumed)
         if chosen is not None:
             plan = plan.model_copy(update={"course": chosen["title"]})
@@ -280,7 +286,9 @@ class Turn:
                 self.course = course
                 self.deps.conversations.update_state(self.cid, pending_plan=None)
             self.release_review()
-        if not plan.make and (plan.edit or plan.deadline or plan.publish):
+        if review_asked and review_id is None and not (plan.make or plan.deadline or plan.publish):
+            turn_review.without_work(self)
+        elif not plan.make and (plan.edit or plan.deadline or plan.publish):
             turn_editing.current_draft_work(self)
         elif plan.make:
             turn_creation.create(self)
@@ -288,6 +296,18 @@ class Turn:
             turn_answer.answer(self)
         else:
             turn_answer.small_talk(self)
+
+    def _pasted_work(self, text: str) -> str:
+        """A work pasted after the request is saved like an attached one; the request is what
+        the planner, the tools and the guards read."""
+        pasted = turn_review.pasted_work(text)
+        if pasted is None:
+            return text
+        request, work = pasted
+        self.submission_id = self.deps.submissions.create(
+            teacher_id=self.teacher_id, name=turn_review.PASTED_WORK_NAME, text=work
+        ).id
+        return request
 
     def release_review(self) -> None:
         """Forget the work waiting for its review and its count of kept continuations."""

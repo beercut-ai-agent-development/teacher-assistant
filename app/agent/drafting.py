@@ -639,3 +639,9 @@ def repeated_lines(text: str, lines: Sequence[str]) -> list[str]:
     return [
         line for line in lines if len(same := _comparable(line)) >= REPEAT_CHARS and same in folded
     ]
+
+
+def work_named(text: str) -> str | None:
+    """The numbered work the text names, as written: «практике 4»."""
+    match = _WORK_REFERENCE.search(text)
+    return None if match is None else match[0]

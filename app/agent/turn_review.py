@@ -5,11 +5,12 @@ Every function takes the turn (`app.agent.turn.Turn`) and adds its parts to the 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from app.agent import compose, render
-from app.agent.drafting import base_document, find_requirements
+from app.agent.drafting import base_document, find_requirements, work_named
 from app.agent.reply import ReviewReply
 from app.agent.review import NotSql, ReviewResult, check_submission
 from app.llm.client import LLMError
@@ -17,6 +18,83 @@ from app.sources.schedule import SourceUnavailable
 
 if TYPE_CHECKING:
     from app.agent.turn import Turn
+
+PASTED_WORK_NAME = "Работа из сообщения"
+_WORD = re.compile(r"\w+")
+_REVIEW_VERBS = frozenset(
+    {
+        "проверь",
+        "проверьте",
+        "проверить",
+        "проверим",
+        "проверишь",
+        "проверка",
+        "проверку",
+        "оцени",
+        "оцените",
+        "оценить",
+    }
+)
+_WORK_NOUNS = frozenset(
+    {"работа", "работы", "работу", "работе", "работой", "работ", "работам", "работами", "работах"}
+)
+_WORK_STEMS = ("решени", "домашк", "лабораторн", "контрольн")
+# A work pasted into the message: SQL that starts a line or follows a colon. SQL inside a
+# sentence («Что вернёт запрос SELECT …?») is a question, not a work.
+_PASTED_SQL = re.compile(
+    r"(?:^|(?<=:))\s*(?P<sql>--|/\*|(?:select|with|insert|update|delete|create|alter|drop)\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def asks_review(text: str, *, work_waiting: bool = False) -> bool:
+    """Whether the teacher asks to check a work: «проверь работу», «оцените решения».
+
+    With a work waiting for its review the verb alone is enough («проверь её»).
+    """
+    words = [word.lower().replace("ё", "е") for word in _WORD.findall(text)]
+    if not any(word in _REVIEW_VERBS for word in words):
+        return False
+    return work_waiting or any(
+        word in _WORK_NOUNS or word.startswith(_WORK_STEMS) for word in words
+    )
+
+
+def pasted_work(text: str) -> tuple[str, str] | None:
+    """The request and the work of a message that asks to check SQL pasted after it.
+
+    «Проверь по практике 4: SELECT …» gives («Проверь по практике 4», «SELECT …»).
+    """
+    for match in _PASTED_SQL.finditer(text):
+        request = text[: match.start("sql")].strip().removesuffix(":").strip()
+        work = text[match.start("sql") :].strip()
+        if asks_review(request, work_waiting=True):
+            return request, work
+    return None
+
+
+def without_work(turn: Turn) -> None:
+    """A request to check a work with none attached: how to attach one, and the criteria the
+    work named in the request will be checked by, quoted from the materials. No draft changes.
+    """
+    turn.parts.append(render.REVIEW_HOW_TO_ATTACH)
+    query = turn.plan.search or work_named(turn.question)
+    if not query:
+        return
+    hits, _ = turn.search(query)
+    if hits is None:
+        return  # the server's text says why: nothing found, which course, an outage
+    try:
+        base = base_document(hits, turn.deps.materials.document_sections)
+    except SourceUnavailable:
+        turn.parts.append(render.MATERIALS_UNAVAILABLE)
+        return
+    criteria = find_requirements(hits, base).criteria
+    if criteria is None:
+        turn.parts.append(render.REVIEW_NO_CRITERIA)
+        return
+    turn.parts.append(render.review_criteria(criteria))
+    turn.reply.sources = [criteria.ref()]
 
 
 def review(turn: Turn, submission_id: str) -> bool:
