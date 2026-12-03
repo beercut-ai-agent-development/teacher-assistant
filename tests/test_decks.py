@@ -1474,3 +1474,178 @@ def test_n3_a_deck_cut_inside_its_slides_keeps_its_practice():
         )
         assert deck.practice == written["practice"] and deck.title == "Нормализация"
         assert [slide.title for slide in deck.slides] == names[: len(deck.slides)]
+
+
+# --- bare string runs and repeated examples ----------------------------------------------------
+
+# Two raw GigaChat replies to «Сделай презентацию про контейнеры Docker для ИС-21»: the first
+# wrote goals and practice as runs of bare strings, which is no JSON, and spent the repair
+# request; the repair reply repeated one example on every slide.
+REAL_REPLY_1 = (
+    '{"title": "Контейнеры Docker: что это и зачем нужны", "goals": "1. Объяснить, '
+    'что такое контейнеры Docker и как они работают.", "2. Показать, '
+    'как контейнеры упрощают развертывание приложений.", '
+    '"3. Дать примеры использования контейнеров в базах данных.", '
+    '"practice": "1. Создать образ Docker для простого приложения.", '
+    '"2. Запустить контейнер и проверить работу приложения.", '
+    '"3. Добавить образ базы данных в контейнер.", '
+    '"slides": [{"title": "Что такое контейнеры Docker", '
+    '"points": ["Контейнеры Docker — изолированные среды для приложений.", '
+    '"Они не зависят от окружения хост-системы.", "Легко переносятся между системами."], '
+    '"example": "docker run -d --name app nginx"}, {"title": "Как работают контейнеры", '
+    '"points": ["Контейнеры используют ядро ОС.", "Они не требуют полной виртуализации.", '
+    '"Легко масштабируются."], "example": "docker run -d --name app nginx"}, '
+    '{"title": "Преимущества контейнеров", "points": ["Изоляция приложений.", '
+    '"Легкость развертывания.", "Переносимость между системами."], '
+    '"example": "docker run -d --name app nginx"}]}'
+)
+
+REAL_REPLY_2 = (
+    '{"title": "Контейнеры Docker для баз данных", "goals": ["Объяснить, '
+    'что такое контейнеры Docker и как они работают.", "Показать, '
+    'как контейнеры упрощают развертывание приложений.", '
+    '"Дать примеры использования контейнеров в базах данных.", "Объяснить, '
+    'как контейнеры помогают в управлении базами данных.", '
+    '"Дать примеры использования контейнеров для баз данных в реальных проектах."] , '
+    '"practice": ["Создать образ Docker для простого приложения.", '
+    '"Запустить контейнер и проверить работу приложения.", '
+    '"Добавить образ базы данных в контейнер.", '
+    '"Настроить взаимодействие между контейнерами.", '
+    '"Протестировать работу приложения с базой данных в контейнере."] , '
+    '"slides": [{"title": "Что такое контейнеры Docker", '
+    '"points": ["Контейнеры Docker — изолированные среды для приложений.", '
+    '"Они не зависят от окружения хост-системы.", "Легко переносятся между системами."], '
+    '"example": "docker run -d --name app nginx"}, {"title": "Как работают контейнеры", '
+    '"points": ["Контейнеры используют ядро ОС.", "Они не требуют полной виртуализации.", '
+    '"Легко масштабируются."], "example": "docker run -d --name app nginx"}, '
+    '{"title": "Преимущества контейнеров", "points": ["Изоляция приложений.", '
+    '"Легкость развертывования.", "Переносимость между системами."], '
+    '"example": "docker run -d --name app nginx"}]}'
+)
+DOCKER_RUN = "docker run -d --name app nginx"
+DOCKER_SLIDES = [
+    "Что такое контейнеры Docker",
+    "Как работают контейнеры",
+    "Преимущества контейнеров",
+]
+
+
+def test_a_deck_whose_lists_are_runs_of_bare_strings_needs_no_repair():
+    written, llm = deck_of_reply(REAL_REPLY_1, topic="Контейнеры Docker")
+    assert len(llm.calls) == 1
+    assert written.title == "Контейнеры Docker: что это и зачем нужны"
+    # The list marks «1. » are dropped.
+    assert written.goals == [
+        "Объяснить, что такое контейнеры Docker и как они работают.",
+        "Показать, как контейнеры упрощают развертывание приложений.",
+        "Дать примеры использования контейнеров в базах данных.",
+    ]
+    assert written.practice == [
+        "Создать образ Docker для простого приложения.",
+        "Запустить контейнер и проверить работу приложения.",
+        "Добавить образ базы данных в контейнер.",
+    ]
+    assert [slide.title for slide in written.slides] == DOCKER_SLIDES
+    assert [slide.example for slide in written.slides] == [DOCKER_RUN, "", ""]
+
+
+def test_an_example_repeated_on_later_slides_stays_on_the_first_only():
+    written, llm = deck_of_reply(REAL_REPLY_2, topic="Контейнеры Docker")
+    assert len(llm.calls) == 1
+    assert [slide.title for slide in written.slides] == DOCKER_SLIDES
+    assert [slide.example for slide in written.slides] == [DOCKER_RUN, "", ""]
+    assert len(written.goals) == compose.DECK_GOALS and len(written.practice) == 5
+
+
+def test_a_repeated_example_is_compared_without_case_and_spacing():
+    deck = model_deck("Индексы", slides=4)
+    deck["slides"][1]["example"] = "  create index orders_customer_idx ON orders (customer_id);\n"
+    deck["slides"][2]["example"] = "SELECT 1;"
+    deck["slides"][3]["example"] = "select  1;"
+    written, _ = deck_of_reply(json.dumps(deck, ensure_ascii=False))
+    assert [slide.example for slide in written.slides] == [CODE, "", "SELECT 1;", ""]
+
+
+BARE_GOALS = [
+    'Объяснить: что такое "аномалия", и зачем.',
+    "Разобрать формы, по порядку.",
+    "Применить: к схеме.",
+]
+BARE_PRACTICE = ["Приведите схему, к 3НФ.", 'Сдайте "схему": одну.']
+BARE_SLIDES = ["Форма 1", "Форма 2", "Форма 3"]
+
+
+def bare_deck():
+    """A deck whose goals, practice and points are runs of bare strings, with escaped quotes,
+    commas and colons inside the strings."""
+    slides = ", ".join(
+        f'{{"title": "Форма {n}", "points": "Тезис: {n}, первый.", "Тезис \\"{n}\\", второй.",'
+        f' "example": "SELECT {n};"}}'
+        for n in (1, 2, 3)
+    )
+    return (
+        '{"title": "Нормализация", "goals": "1. Объяснить: что такое \\"аномалия\\", и зачем.",'
+        ' "2. Разобрать формы, по порядку.", "3. Применить: к схеме.",'
+        ' "practice": "1. Приведите схему, к 3НФ.", "2. Сдайте \\"схему\\": одну.",'
+        f' "slides": [{slides}]}}'
+    )
+
+
+def test_a_bare_run_keeps_quotes_commas_and_colons_inside_its_strings():
+    written, llm = deck_of_reply(bare_deck())
+    assert len(llm.calls) == 1
+    assert written.goals == BARE_GOALS and written.practice == BARE_PRACTICE
+    assert [slide.title for slide in written.slides] == BARE_SLIDES
+    assert written.slides[0].points == ["Тезис: 1, первый.", 'Тезис "1", второй.']
+    assert [slide.example for slide in written.slides] == ["SELECT 1;", "SELECT 2;", "SELECT 3;"]
+
+
+def test_a_bare_run_can_close_its_object():
+    content = (
+        '{"title": "Нормализация", "goals": ["Объяснить формы.", "Разобрать аномалии.",'
+        ' "Применить к схеме."], "slides": [{"title": "Форма 1", "example": "",'
+        ' "points": "Тезис один.", "Тезис: два."}], "practice": "Приведите схему.", "Сдайте её."}'
+    )
+    written, llm = deck_of_reply(content)
+    assert len(llm.calls) == 1
+    assert written.slides[0].points == ["Тезис один.", "Тезис: два."]
+    assert written.practice == ["Приведите схему.", "Сдайте её."]
+
+
+def test_a_single_bare_string_stays_a_string():
+    content = bare_deck().replace(
+        '"practice": "1. Приведите схему, к 3НФ.", "2. Сдайте \\"схему\\": одну."',
+        '"practice": "Приведите схему к 3НФ. Сдайте схему."',
+    )
+    assert content != bare_deck()
+    written, _ = deck_of_reply(content)
+    # Split at its sentences, as a single string always was; a one-item list would be one line.
+    assert written.practice == ["Приведите схему к 3НФ.", "Сдайте схему."]
+
+
+def test_a_deck_cut_off_after_its_bare_runs_is_closed_and_needs_no_repair():
+    content = bare_deck()
+    first = content.index('"title": "Форма 2"')
+    for cut in range(first, len(content)):
+        llm = ScriptedLLM([LLMResponse(content=content[:cut] + "\n" * 40, truncated=True)])
+        deck = compose.deck(
+            llm,
+            request="",
+            topic="по нормализации",
+            title="Нормализация",
+            course_title=None,
+            slides=3,
+        )
+        assert deck.goals == BARE_GOALS and deck.practice == BARE_PRACTICE
+        assert [slide.title for slide in deck.slides] == BARE_SLIDES[: len(deck.slides)]
+        assert deck.slides[0].points == ["Тезис: 1, первый.", 'Тезис "1", второй.']
+
+
+def test_the_deck_prompt_shows_the_shape_of_the_object():
+    shape = json.loads(compose.DECK_SHAPE)
+    assert list(shape) == ["title", "goals", "practice", "slides"]
+    assert len(shape["goals"]) == compose.DECK_GOALS and isinstance(shape["practice"], list)
+    assert list(shape["slides"][0]) == ["title", "points", "example"]
+    rules = compose.DECK_RULES
+    assert rules.index(compose.DECK_SHAPE) < rules.index("Закрой объект сразу после поля slides")
+    assert compose.DECK_SHAPE in compose.DECK_REPAIR_PROMPT
