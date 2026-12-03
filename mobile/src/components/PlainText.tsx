@@ -15,6 +15,8 @@ export interface PlainTextProps {
   tone?: TextTone
   /** Renders a piece of plain text (outside code spans), e.g. to turn `[n]` into a citation. */
   renderText?: (text: string) => ReactNode
+  /** Leading other than the variant's: a reply reads at 26 pt, as on the web. */
+  lineHeight?: number
   testID?: string
 }
 
@@ -39,14 +41,14 @@ function Line({ line, renderText }: { line: string; renderText?: (text: string) 
   )
 }
 
-export function PlainText({ text, variant = 'reading', tone = 'ink', renderText, testID }: PlainTextProps) {
+export function PlainText({ text, variant = 'reading', tone = 'ink', renderText, lineHeight, testID }: PlainTextProps) {
   // Paragraphs are separated by one empty line however many the server sent; lines keep their breaks.
   const paragraphs = text
     .replace(/\r\n?/g, '\n')
     .split(/\n[ \t]*\n/)
     .map(paragraph => paragraph.replace(/^\n+|\n+$/g, ''))
   return (
-    <AppText testID={testID} variant={variant} tone={tone} selectable>
+    <AppText testID={testID} variant={variant} tone={tone} selectable style={lineHeight ? { lineHeight } : undefined}>
       {paragraphs.map((paragraph, p) => (
         <Fragment key={p}>
           {p > 0 ? '\n\n' : null}

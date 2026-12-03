@@ -365,8 +365,10 @@ function Speaker() {
   const theme = useTheme()
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.sm }}>
-      <AssistantOrb size={18} />
-      <AppText variant="label" tone="blue">Помощник</AppText>
+      <AssistantOrb size={20} />
+      <AppText variant="caption" tone="graphite" style={{ fontFamily: theme.fonts.uiSemiBold, letterSpacing: 0.14 }}>
+        Помощник
+      </AppText>
     </View>
   )
 }
@@ -392,18 +394,20 @@ function StoredReply({ message, courses, isBusy, isLatest, onSend }: {
 function Question({ text, attachmentName = null }: { text: string; attachmentName?: string | null }) {
   const theme = useTheme()
   return (
-    <View style={{ alignSelf: 'flex-end', maxWidth: '88%', gap: theme.space.xs, alignItems: 'flex-end' }}>
+    <View style={{ alignSelf: 'flex-end', maxWidth: '80%', gap: theme.space.xs, alignItems: 'flex-end' }}>
       {attachmentName ? (
         <View accessible accessibilityLabel={`Прикреплённая работа: ${attachmentName}`}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: theme.space.sm, paddingVertical: theme.space.xxs,
-            borderRadius: theme.radius.pill, borderWidth: 1, borderColor: theme.colors.hairline }}>
-          <Ionicons name="attach-outline" size={14} color={theme.colors.graphite} />
-          <AppText variant="caption" tone="graphite">{attachmentName}</AppText>
+          style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: theme.space.sm, minHeight: 20,
+            borderRadius: theme.radius.token, backgroundColor: theme.colors.neutral }}>
+          <Ionicons name="attach-outline" size={16} color={theme.colors.ink} />
+          <AppText variant="caption" style={{ fontFamily: theme.fonts.uiMedium, flexShrink: 1 }}>{attachmentName}</AppText>
         </View>
       ) : null}
       <View style={{
         backgroundColor: theme.colors.surface,
-        borderRadius: theme.space.lg, paddingVertical: theme.space.sm, paddingHorizontal: theme.space.lg,
+        borderWidth: 1, borderColor: theme.colors.hairline,
+        borderRadius: theme.radius.bubble, borderBottomRightRadius: theme.radius.bubbleTail,
+        paddingVertical: theme.space.md, paddingHorizontal: theme.space.lg,
       }}>
         <AppText selectable>{text}</AppText>
       </View>

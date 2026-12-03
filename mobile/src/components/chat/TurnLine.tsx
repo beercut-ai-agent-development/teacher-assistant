@@ -7,13 +7,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useEffect, useState } from 'react'
 import { Pressable, View } from 'react-native'
-import Animated, { FadeIn, FadeInDown, useReducedMotion } from 'react-native-reanimated'
+import Animated, { FadeIn, FadeInUp, useReducedMotion } from 'react-native-reanimated'
 
 import type { TraceStep } from '@/api/types'
 import { plural } from '@/lib/format'
 import { toolLabel } from '@/lib/labels'
 import { stepLook, type StepTone } from '@/lib/replyParts'
-import { useTheme, type Palette } from '@/theme'
+import { step as gridStep, useTheme, type Palette } from '@/theme'
 import { AppText } from '@/ui'
 
 /** Replies whose line has already appeared; a line that mounts again shows at once. */
@@ -40,7 +40,7 @@ export interface TurnLineProps {
   onOpenStep: (step: TraceStep) => void
 }
 
-function Node({ step, isLast, entering, onOpen }: { step: TraceStep; isLast: boolean; entering: FadeIn | FadeInDown | undefined; onOpen: () => void }) {
+function Node({ step, isLast, entering, onOpen }: { step: TraceStep; isLast: boolean; entering: FadeIn | FadeInUp | undefined; onOpen: () => void }) {
   const theme = useTheme()
   const look = stepLook(step.tool, step.status, step.detail_code)
   const name = toolLabel(step.tool)
@@ -49,7 +49,7 @@ function Node({ step, isLast, entering, onOpen }: { step: TraceStep; isLast: boo
   const opens = count > 0 || Boolean(step.detail_code)
   const words = (
     <View style={{ flex: 1, paddingBottom: theme.space.sm }}>
-      <AppText variant="label" tone={opens ? 'blue' : 'ink'} style={opens ? { textDecorationLine: 'underline' } : undefined}>
+      <AppText variant="label" tone={opens ? 'focus' : 'ink'}>
         {name}
       </AppText>
       <AppText variant="caption" tone="graphite">
@@ -58,7 +58,7 @@ function Node({ step, isLast, entering, onOpen }: { step: TraceStep; isLast: boo
     </View>
   )
   const mark = (
-    <View style={{ width: 22, alignItems: 'center' }}>
+    <View style={{ width: 20, alignItems: 'center' }}>
       <Ionicons name={look.icon} size={20} color={theme.colors[TONE_COLOURS[look.tone]]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
       {isLast ? null : <View style={{ flex: 1, width: 2, minHeight: theme.space.sm, backgroundColor: theme.colors.rail, marginTop: 2, borderRadius: 1 }} />}
     </View>
@@ -73,7 +73,7 @@ function Node({ step, isLast, entering, onOpen }: { step: TraceStep; isLast: boo
         accessibilityHint={opens ? (count ? 'Открывает источники шага' : 'Показывает код шага') : undefined}
         style={({ pressed }) => ({
           flexDirection: 'row',
-          gap: theme.space.sm,
+          gap: gridStep(1.5),
           minHeight: theme.touchTarget,
           borderRadius: theme.radius.control,
           backgroundColor: pressed ? theme.colors.surfacePressed : undefined,
@@ -106,7 +106,9 @@ export function TurnLine({ trace, replyKey, isFresh, onOpenStep }: TurnLineProps
               ? undefined
               : isReduced
                 ? FadeIn.duration(NODE_DURATION_MS)
-                : FadeInDown.delay(index * NODE_DELAY_MS).duration(NODE_DURATION_MS)
+                : FadeInUp.delay(index * NODE_DELAY_MS)
+                    .duration(NODE_DURATION_MS)
+                    .withInitialValues({ opacity: 0, transform: [{ translateY: 4 }] })
           }
           onOpen={() => onOpenStep(step)}
         />

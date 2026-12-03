@@ -8,7 +8,7 @@ import type { AgentReply, CourseInfo } from '@/api/types'
 import { quickReplies, type ReplyForQuickReplies } from '@/lib/quickReplies'
 import { replyDrafts, withoutPreviewBody, withoutSourcesBlock } from '@/lib/replyParts'
 import { toolLabel } from '@/lib/labels'
-import { useTheme } from '@/theme'
+import { step as gridStep, useTheme } from '@/theme'
 import { AppText, Button, Notice } from '@/ui'
 import { DraftCard, FilesCard, PublicationCard, ReviewCard } from './chat/cards'
 import type { ChatSheetItem } from './chat/ChatSheet'
@@ -48,7 +48,7 @@ export function QuickReplies({ reply, courses, isBusy, onSend }: QuickRepliesPro
   )
 }
 
-/** The chip that marks a turn answered without the model; the server's text says it in words. */
+/** The chip that marks a turn answered without the model (the web's small token); the server's text says it in words. */
 function OfflineChip() {
   const theme = useTheme()
   return (
@@ -59,14 +59,13 @@ function OfflineChip() {
       testID="offline-chip"
       style={{
         alignSelf: 'flex-start',
+        minHeight: 20,
+        justifyContent: 'center',
         paddingHorizontal: theme.space.sm,
-        paddingVertical: theme.space.xxs,
-        borderRadius: theme.radius.pill,
-        backgroundColor: theme.colors.surface,
-        borderWidth: 1,
-        borderColor: theme.colors.hairline,
+        borderRadius: theme.radius.token,
+        backgroundColor: theme.colors.neutral,
       }}>
-      <AppText variant="caption" tone="graphite">
+      <AppText variant="caption" style={{ fontFamily: theme.fonts.uiMedium }}>
         Без модели
       </AppText>
     </View>
@@ -100,7 +99,7 @@ export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy,
     onOpen({ kind: 'sources', title: 'Источники ответа', sources: reply.sources, selected: reply.sources[index].anchor })
 
   return (
-    <View style={{ gap: theme.space.md }}>
+    <View style={{ gap: theme.space.lg }}>
       <ReplyText text={text} sources={reply.sources} onOpenSource={openSources} />
       {reply.sources.length ? (
         <View style={{ gap: theme.space.xxs }}>
@@ -124,7 +123,14 @@ export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy,
                   borderRadius: theme.radius.control,
                   backgroundColor: pressed ? theme.colors.surfacePressed : undefined,
                 })}>
-                <AppText variant="label" tone="blue">{`[${index + 1}] ${source.title}`}</AppText>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: theme.space.sm }}>
+                  <View style={{ minHeight: 20, marginTop: 2, justifyContent: 'center', paddingHorizontal: gridStep(1.5), borderRadius: theme.radius.token, backgroundColor: theme.colors.marker }}>
+                    <AppText variant="caption" tabular style={{ color: theme.colors.onMarker, fontFamily: theme.fonts.uiMedium }}>
+                      {index + 1}
+                    </AppText>
+                  </View>
+                  <AppText style={{ flex: 1 }}>{source.title}</AppText>
+                </View>
               </Pressable>
             ))}
           </View>
@@ -132,7 +138,18 @@ export function ChatReply({ reply, replyKey, isFresh, isLatest, courses, isBusy,
       ) : null}
       {notice ? <Notice tone="pending" title={notice.title} description={notice.description} testID="status-notice" /> : null}
       {reply.offline || reply.trace.length ? (
-        <View style={{ gap: theme.space.sm }}>
+        // The web's frame of the turn: an edge, a mint light from the left over the paper.
+        <View
+          style={{
+            gap: theme.space.sm,
+            paddingVertical: theme.space.sm,
+            paddingHorizontal: theme.space.md,
+            borderWidth: 1,
+            borderColor: theme.colors.hairline,
+            borderRadius: theme.radius.card,
+            backgroundColor: theme.colors.paper,
+            backgroundImage: `linear-gradient(90deg, ${theme.colors.mint}, transparent 32%)`,
+          }}>
           {reply.offline ? <OfflineChip /> : null}
           <TurnLine
             trace={reply.trace}
