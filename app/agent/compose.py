@@ -575,7 +575,8 @@ def _closed(text: str) -> dict[str, Any] | None:
 def _bare_lists(text: str, start: int) -> str:
     """The text from the object at `start` with each value written as a run of two or more
     strings made a list: «"goals": "a", "b", "practice": …» is «"goals": ["a", "b"],
-    "practice": …». GigaChat writes a list so at times; a single string stays a string."""
+    "practice": …». GigaChat writes a list so at times; a single string stays a string. A key
+    at the very end of a reply cut off before its colon is not the run's."""
     pieces: list[str] = []
     stack: list[str] = []
     copied, index, value_next = 0, start, False  # value_next: a colon of an object was read
@@ -586,10 +587,16 @@ def _bare_lists(text: str, start: int) -> str:
             found = run or _STRING.match(text, index)
             if found is None:  # a string cut off: nothing after it is complete
                 break
+            end = found.end()
             if run:
-                pieces += [text[copied:index], "[", run[0], "]"]
-                copied = run.end()
-            index, value_next = found.end(), False
+                strings = list(_STRING.finditer(text, index, end))
+                if not text[end:].strip() and strings[-1][0][1:-1] in _DECK_KEYS:
+                    strings.pop()
+                end = strings[-1].end()
+                if len(strings) > 1:
+                    pieces += [text[copied:index], "[", text[index:end], "]"]
+                    copied = end
+            index, value_next = end, False
             continue
         if char in "{[":
             stack.append(char)
@@ -625,10 +632,11 @@ def _deck_object(content: str) -> tuple[dict[str, Any] | None, bool]:
 
 
 def _clean(text: str, limit: int) -> str:
-    """One line: list mark and **bold** marks removed, cut at a word to `limit` characters."""
+    """One line: list mark and **bold** marks removed, cut at a word to `limit` characters;
+    empty without a word character (a placeholder «…» copied from `DECK_SHAPE`)."""
     line = _BOLD.sub(r"\1", " ".join(text.split()))
     line = _LIST_MARK.sub("", line).strip().replace("**", "")
-    return shorten(line, limit)
+    return shorten(line, limit) if _WORD.search(line) else ""
 
 
 def _deck_lines(value: Any) -> list[str]:
@@ -646,7 +654,8 @@ def _deck_lines(value: Any) -> list[str]:
 
 def _deck_example(value: Any) -> str:
     """The example verbatim, without a Markdown fence; lines given as a list are joined. Code
-    is never wrapped: the slide cuts a long line and a long example itself."""
+    is never wrapped: the slide cuts a long line and a long example itself. An example without
+    a word character (a placeholder «…») is empty."""
     if value is None:
         return ""
     if isinstance(value, list) and all(isinstance(line, str) for line in value):
@@ -658,7 +667,8 @@ def _deck_example(value: Any) -> str:
         lines = lines[1:]
     if lines and lines[-1].strip().startswith(_FENCE):
         lines = lines[:-1]
-    return "\n".join(lines).strip("\n")
+    example = "\n".join(lines).strip("\n")
+    return example if _WORD.search(example) else ""
 
 
 def _deck_slide(value: Any) -> DeckSlide:

@@ -1623,22 +1623,63 @@ def test_a_single_bare_string_stays_a_string():
     assert written.practice == ["Приведите схему к 3НФ.", "Сдайте схему."]
 
 
+def deck_of_cut(content):
+    """The deck of a reply cut off at max_tokens; a reply that is no deck gets one repair."""
+    cut_off = LLMResponse(content=content, truncated=True)
+    llm = ScriptedLLM([cut_off, cut_off])
+    written = compose.deck(
+        llm, request="", topic="по нормализации", title="Нормализация", course_title=None, slides=3
+    )
+    return written, llm
+
+
 def test_a_deck_cut_off_after_its_bare_runs_is_closed_and_needs_no_repair():
     content = bare_deck()
-    first = content.index('"title": "Форма 2"')
-    for cut in range(first, len(content)):
-        llm = ScriptedLLM([LLMResponse(content=content[:cut] + "\n" * 40, truncated=True)])
-        deck = compose.deck(
-            llm,
-            request="",
-            topic="по нормализации",
-            title="Нормализация",
-            course_title=None,
-            slides=3,
-        )
+    points = ["Тезис: 1, первый.", 'Тезис "1", второй.']
+    # Cut before the first point of the first slide is complete, there is no slide yet.
+    usable = content.index('"Тезис: 1, первый."') + len('"Тезис: 1, первый."')
+    for cut in range(content.index('"slides"'), len(content)):
+        if cut < usable:
+            with pytest.raises(LLMError):
+                deck_of_cut(content[:cut] + "\n" * 40)
+            continue
+        deck, llm = deck_of_cut(content[:cut] + "\n" * 40)
+        assert len(llm.calls) == 1
         assert deck.goals == BARE_GOALS and deck.practice == BARE_PRACTICE
         assert [slide.title for slide in deck.slides] == BARE_SLIDES[: len(deck.slides)]
-        assert deck.slides[0].points == ["Тезис: 1, первый.", 'Тезис "1", второй.']
+        assert deck.slides[0].points == points[: len(deck.slides[0].points)]
+
+
+def test_a_key_cut_before_its_colon_ends_a_bare_run():
+    content = (
+        '{"title": "T", "goals": ["a.", "b.", "c."], "practice": ["d.", "e."],'
+        ' "slides": [{"title": "S1", "points": "p1.", "p2.", "example"' + "\n" * 20
+    )
+    deck, llm = deck_of_cut(content)
+    assert len(llm.calls) == 1
+    assert [(slide.title, slide.points) for slide in deck.slides] == [("S1", ["p1.", "p2."])]
+
+
+@pytest.mark.parametrize("dots", ["…", "..."])
+def test_placeholders_copied_from_the_shape_are_no_content(dots):
+    deck = model_deck(dots)
+    deck["slides"][0]["points"].insert(1, dots)
+    deck["slides"][1]["example"] = "…"
+    deck["slides"][2]["example"] = "..."
+    written, llm = deck_of_reply(json.dumps(deck, ensure_ascii=False), topic="Индексы")
+    assert len(llm.calls) == 1
+    # The title falls back to the topic; a placeholder point or example is dropped.
+    assert written.title == "Индексы"
+    assert written.slides[0].points == ["Первый тезис части 1.", "Второй тезис части 1."]
+    assert [slide.example for slide in written.slides] == [CODE, "", ""]
+
+
+def test_a_slide_titled_with_a_placeholder_is_malformed():
+    deck = model_deck("Индексы")
+    deck["slides"][1]["title"] = "…"
+    with pytest.raises(LLMError) as raised:
+        deck_of_reply(json.dumps(deck, ensure_ascii=False))
+    assert raised.value.code == "bad_response"
 
 
 def test_the_deck_prompt_shows_the_shape_of_the_object():
