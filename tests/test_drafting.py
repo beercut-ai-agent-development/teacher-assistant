@@ -425,6 +425,27 @@ def test_slides_plan_returns_the_quoted_sections_in_order(deps):
     ]
 
 
+def test_points_context_leaves_out_the_goals_the_goals_slide_quotes(deps):
+    hits = deps.materials.search(course_ids=["db"], query="JOIN", limit=5)
+    base = drafting.base_document(hits, deps.materials.document_sections)
+    context = drafting.context_sections(hits, base)
+    assert "db/praktika-4#celi" in [s.anchor for s in context]
+    kept = drafting.points_context(base, context)
+    assert kept == [s for s in context if s.anchor != "db/praktika-4#celi"]
+
+
+def test_points_context_keeps_the_goals_when_they_are_the_only_section(deps):
+    goals = deps.materials.get_section("db/praktika-4#celi")
+    assert drafting.points_context([goals], [goals]) == [goals]
+
+
+def test_points_context_keeps_the_intro_the_goals_slide_takes_a_sentence_of(deps):
+    # Empty goals: the goals slide shows the intro's first sentence, not the section.
+    sections = deps.materials.document_sections("db", "praktika-4")
+    base = [s for s in sections if s.section_title != "Цели"]
+    assert drafting.points_context(base, base) == base
+
+
 AGGREGATION = "db/metodichka#praktika-po-agregacii"
 LECTURE = "db/lekciya-4#inner-join"
 GOALS = "db/praktika-4#celi"

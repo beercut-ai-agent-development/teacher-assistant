@@ -74,14 +74,14 @@ _BARE_OBJECT = re.compile(
 )
 _POLITE_TAIL = re.compile(r"[\s,;:]*(?<!\w)пожалуйста[\s.!?]*$", re.IGNORECASE)
 
-_SCHEDULE_CUES = (
+SCHEDULE_CUES = (
     ("сегодня", "today"),
     ("завтра", "tomorrow"),
     ("недел", "week"),
     ("ближайш", "next"),
     ("следующ", "next"),
 )
-_LESSON_PLAN_OBJECTS = ("заняти", "пар", "урок")  # «план занятия», «план пары», «план урока»
+LESSON_PLAN_OBJECTS = ("заняти", "пар", "урок")  # «план занятия», «план пары», «план урока»
 _ASSIGNMENT_CUES = ("задани", "домашк", "домашн")
 _SLIDES_CUES = ("слайд", "презентаци")
 _EDIT_CUES = ("измени", "поправ", "исправ", "замени", "добав", "допиш", "убери", "удали")
@@ -132,7 +132,7 @@ def _deadline(text: str, today: date | None) -> str:
 def _make(words: list[str]) -> list[str]:
     make = []
     if any(
-        word == "план" and following.startswith(_LESSON_PLAN_OBJECTS)
+        word == "план" and following.startswith(LESSON_PLAN_OBJECTS)
         for word, following in zip(words, [*words[1:], ""], strict=True)
     ):
         make.append("lesson_plan")
@@ -168,7 +168,7 @@ def offline_plan(text: str, context: str) -> TurnPlan:
     context lines (the courses and groups, the stand time)."""
     words = _WORD.findall(text.lower().replace("ё", "е"))
     schedule = next(
-        (period for cue, period in _SCHEDULE_CUES if any(w.startswith(cue) for w in words)),
+        (period for cue, period in SCHEDULE_CUES if any(w.startswith(cue) for w in words)),
         "none",
     )
     publish = has_publish_intent(text)
