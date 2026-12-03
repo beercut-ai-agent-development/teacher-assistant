@@ -57,8 +57,8 @@ _OPENING = re.compile(
 )
 # A question that asks to write or edit opens nothing: «Можешь написать объявление? Проверьте…».
 _WRITING = re.compile(
-    r"(?<!\w)(?:напиш|напис|укаж|указ|сформулир|сдела|добав|впиш|допиш|замен|исправ|перепиш"
-    r"|встав)\w*",
+    r"(?<!\w)(?:(?:напиш|напис|укаж|указ|сформулир|добав|впиш|допиш|замен|исправ|перепиш"
+    r"|встав)\w*|сделай|сделайте)(?!\w)",
     re.IGNORECASE,
 )
 _REVIEW_VERBS = frozenset(
@@ -122,8 +122,15 @@ _WORK_NOUNS = frozenset(
 _WORK_STEMS = ("решени", "домашк", "лабораторн", "контрольн", "сдач")
 # «Проверь запрос: SELECT …» asks about the teacher's own SQL, not a student's work.
 _NOT_PASTED = ("запрос", "пример", "задани")
-# A student named after the verb, in the genitive: «Проверь Иванова: SELECT …».
-_SURNAME = re.compile(r"[А-ЯЁ][а-яё]{2,}(?:ова|ева|ёва|ина|ына|ского|цкого|ой|ого)|[A-Z][a-z]{2,}")
+# A student named after the verb: «Проверь Иванова: SELECT …», «Проверь Иванову: …».
+_SURNAME = re.compile(
+    r"[А-ЯЁ][а-яё]{2,}(?:ова|ева|ёва|ина|ына|ову|еву|ёву|ину|ыну|ского|цкого|ой|ого)"
+    r"|[A-Z][a-z]{2,}"
+)
+# The teacher's own query or example: «Проверь Иванова, мой запрос: …».
+_OWN_QUERY = re.compile(
+    r"(?<!\w)(?:мо[йияеё]|наш[иае]?|сво[йияеё])\s+(?:запрос|пример|задани)", re.IGNORECASE
+)
 # A work pasted into the message: SQL that starts a line or follows a colon. SQL inside a
 # sentence («Что вернёт запрос SELECT …?») is a question, not a work.
 _PASTED_SQL = re.compile(
@@ -202,7 +209,7 @@ def pasted_work(text: str) -> tuple[str, str] | None:
         student = (
             bool(words)
             and _SURNAME.fullmatch(words[0]) is not None
-            and not any(_lower(word).startswith(_NOT_PASTED) for word in words[1:])
+            and _OWN_QUERY.search(request) is None
         )
         if not words or _names_work(words) or work_named(request) or student:
             return request, text[match.start("sql") :].strip()

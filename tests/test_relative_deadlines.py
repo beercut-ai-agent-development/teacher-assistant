@@ -538,3 +538,11 @@ def test_an_assignment_clause_keeps_the_planner_s_deadline(deps):  # R2
     reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
     assert saved_deadline(deps, reply) == at("04.12.2026 23:59")
     assert render.DEADLINE_NOTICES["deadline_ignored"] not in reply.text
+
+
+# --- review round 4 ---------------------------------------------------------------------------
+
+
+def test_a_noun_in_ть_does_not_go_on_with_the_assignment():  # M2
+    text = "Сделай задание по JOIN для ИС-21, часть занятий отменена до пятницы"
+    assert named_deadline(text, TODAY) is None

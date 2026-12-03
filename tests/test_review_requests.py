@@ -374,7 +374,7 @@ def test_a_review_request_with_a_draft_open_says_the_text_is_unchanged(deps):  #
         "Проверь Мой запрос:\nSELECT 1",  # R4: no surname
         "Проверь Вот это:\nselect 1",
         "Проверь Синтаксис:\nSELECT 1",
-        "Проверь Иванова запрос:\nSELECT 1",  # the teacher's own query, a surname or not
+        "Проверь Иванова, мой запрос:\nSELECT 1",  # the teacher's own query, a surname or not
     ],
 )
 def test_a_capitalised_word_is_no_student(text):
@@ -384,3 +384,31 @@ def test_a_capitalised_word_is_no_student(text):
 @pytest.mark.parametrize("name", ["Иванова", "Петровой", "Smith"])
 def test_a_surname_before_a_pasted_work(name):  # R4
     assert pasted_work(f"Проверь {name}:\nSELECT 1") == (f"Проверь {name}", "SELECT 1")
+
+
+# --- review round 4 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Проверь Иванову:\nSELECT 1",  # I1: a female student, in the accusative
+        "Проверь Петрову из ИС-21:\nSELECT 1",
+        "Проверь Петрова из ИС-21, его запрос:\nSELECT 1",  # M5: only «мой запрос» is mine
+    ],
+)
+def test_a_student_named_before_a_pasted_work(text):
+    asked, work = pasted_work(text)
+    assert work == "SELECT 1" and asked == text.split(":")[0]
+
+
+def test_a_pasted_work_of_a_female_student_is_reviewed(deps):  # I1
+    agent, _ = make_agent([s10_plan(), said(COMMENT)])
+    cid = deps.conversations.create(TEACHER)
+    reply = ask(agent, deps, cid, f"Проверь Иванову из ИС-21:\n{PARTIAL_SQL}")
+    assert steps(reply) == [("search_course", "ok"), ("review_submission", "ok")]
+    assert not any("customer_id" in text for text in deps.conversations.user_texts(cid))
+
+
+def test_a_question_about_who_did_the_work_may_open_a_review_request():  # M3
+    assert asks_review("Сделал ли кто-нибудь практику 4? Проверь работы ИС-21")

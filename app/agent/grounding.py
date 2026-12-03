@@ -222,7 +222,11 @@ _SENTENCE_BREAK = re.compile(r"[.!?;…](?=\s)|\n")
 _CLAUSE_BREAK = re.compile(r",")
 # A clause that goes on with the assignment of its sentence: «…, выполнить до пятницы»,
 # «…, решения принимаются до пятницы».
-_INFINITIVE = re.compile(r"[\s—–-]*[а-яё]+(?:ть|ти|чь)(?:ся)?(?!\w)", re.IGNORECASE)
+_ASSIGNMENT_VERB = re.compile(
+    r"[\s—–-]*(?:сдать|прислать|выполнить|загрузить|отправить|решить|сделать|оформить"
+    r"|подготовить|принести)(?!\w)",
+    re.IGNORECASE,
+)
 _ASSIGNMENT_GOES_ON = re.compile(
     r"(?<!\w)(?:работы|решения|ответы|сдача|сдать|прислать|выполнить|принимаются)(?!\w)",
     re.IGNORECASE,
@@ -423,7 +427,7 @@ def _clause(text: str, start: int, end: int, begin: int, finish: int) -> tuple[i
     after = _CLAUSE_BREAK.search(text, end, finish)
     left, right = (breaks[-1] if breaks else begin), (finish if after is None else after.start())
     alone = not text[left:start].strip(" \t\n—–-(") and not text[end:right].strip(" \t\n.!;…)")
-    goes_on = _INFINITIVE.match(text, left) or _ASSIGNMENT_GOES_ON.search(text, left, right)
+    goes_on = _ASSIGNMENT_VERB.match(text, left) or _ASSIGNMENT_GOES_ON.search(text, left, right)
     return (begin, finish) if alone or goes_on else (left, right)
 
 
