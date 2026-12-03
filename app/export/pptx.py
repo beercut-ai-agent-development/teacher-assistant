@@ -16,7 +16,7 @@ from pptx.dml.color import RGBColor
 from pptx.oxml.ns import qn
 from pptx.slide import SlideLayout
 from pptx.util import Emu, Pt
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 TemplateName = Literal["sage", "midnight"]
 TEMPLATES_DIR = Path(__file__).with_name("templates")
@@ -31,6 +31,10 @@ Bullet = Annotated[
 
 TITLE_LAYOUT = "Title Slide"
 BODY_LAYOUT = "Title and Body"
+EXPLANATION_TITLE = "Объяснение с примером"
+PRACTICE_TITLE = "Практическое задание"
+# The last slide of a deck the model wrote: its content is not from the course materials.
+NOTICE_TITLE = "Не из материалов курса"
 CODE_FONT = "Courier New"
 EXAMPLE_LINES = 8  # a longer example is cut and the line «…» added
 EXAMPLE_LINE_CHARS = 100  # a longer example line is cut and «…» added
@@ -60,13 +64,35 @@ _UNSAFE_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _ITEM_MARK = "- "
 
 
+class ExplanationSlide(BaseModel):
+    """One explanation slide of a deck the model wrote: its own title, points and example."""
+
+    title: Bullet
+    points: list[Bullet] = Field(min_length=1)
+    example: str | None = None  # a code block, shown verbatim in a monospace font
+
+
 class PresentationPlan(BaseModel):
+    """A deck from the materials has one explanation slide (`explanation`, `example`); a deck
+    the model wrote has its own explanation slides (`slides`) and a last slide (`notice`) that
+    says its content is not from the course."""
+
     title: Bullet
     subtitle: Bullet
+    # A second line under the subtitle: a deck the model wrote says so on its first slide too.
+    label: Bullet | None = None
     goals: list[Bullet] = Field(min_length=1)
-    explanation: list[Bullet] = Field(min_length=1)
+    explanation: list[Bullet] = Field(default_factory=list)
     example: str | None = None  # a code block, shown verbatim in a monospace font
     practice: list[Bullet] = Field(min_length=1)
+    slides: list[ExplanationSlide] = Field(default_factory=list)
+    notice: list[Bullet] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _explained(self) -> "PresentationPlan":
+        if not self.explanation and not self.slides:
+            raise ValueError("a deck needs an explanation or explanation slides")
+        return self
 
 
 def file_name(topic: str, group: str | None) -> str:
@@ -173,6 +199,41 @@ def _levels(bullets: Sequence[str]) -> list[tuple[str, int]]:
     return lines
 
 
+def _fitted_size(layout: SlideLayout, shape, texts: Sequence[str]) -> int | None:
+    """The largest size below the layout's own at which the paragraphs fit the placeholder as
+    the layout draws it; None when the template's own size fits (or the layout sets none)."""
+    rprs = layout.placeholders.get(idx=shape.placeholder_format.idx)._element.xpath(
+        "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr[@sz]"
+    )
+    if not rprs or not shape.width or not shape.height:
+        return None
+    own = int(rprs[0].get("sz")) // 100
+    sizes = [own, *(size for size in _TITLE_SIZES if size < own)]
+    size = _font_size(
+        texts,
+        Emu(shape.height).pt,
+        Emu(shape.width).pt,
+        sizes,
+        0,
+        _TITLE_EM,
+        _TITLE_LINE,
+        by_words=True,
+    )
+    return None if size == own else size
+
+
+def _content_slide(deck, title: str):
+    """A body slide with its title, fitted to the title placeholder: the model may write a
+    title of two lines."""
+    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(BODY_LAYOUT))
+    run = slide.shapes.title.text_frame.paragraphs[0].add_run()
+    run.text = title
+    size = _fitted_size(slide.slide_layout, slide.shapes.title, [title])
+    if size is not None:
+        run.font.size = Pt(size)
+    return slide
+
+
 def _body_slide(
     deck,
     title: str,
@@ -182,8 +243,7 @@ def _body_slide(
     link_color: str = "",
     nested: bool = False,
 ) -> None:
-    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(BODY_LAYOUT))
-    slide.shapes.title.text = title
+    slide = _content_slide(deck, title)
     frame = slide.placeholders[1].text_frame
     size = Pt(_font_size(bullets))
     lines = _levels(bullets) if nested else [(text, 0) for text in bullets]
@@ -201,8 +261,7 @@ def _body_slide(
 def _example_slide(deck, title: str, bullets: Sequence[str], code: list[str], fill: str) -> None:
     """The points above, the example below: one text box in the monospace font with tight
     lines on a tinted background, the width of the body placeholder."""
-    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(BODY_LAYOUT))
-    slide.shapes.title.text = title
+    slide = _content_slide(deck, title)
     body = slide.placeholders[1]
     left, top, width, height = body.left, body.top, body.width, body.height
     code_size = _code_size(code)
@@ -238,42 +297,28 @@ def _example_slide(deck, title: str, bullets: Sequence[str], code: list[str], fi
             run.font.color.rgb = RGBColor.from_string(color)
 
 
-def _title_slide(deck, title: str, subtitle: str) -> None:
-    """The title and subtitle in the colours and fonts of the content slides' title and body:
-    the template's own title layout leaves them to the theme (black Aptos)."""
+def _title_slide(deck, title: str, subtitle: str, label: str | None = None) -> None:
+    """The title and subtitle (and the label under it) in the colours and fonts of the content
+    slides' title and body: the template's own title layout leaves them to the theme (black
+    Aptos)."""
     layout = deck.slide_layouts.get_by_name(TITLE_LAYOUT)
     slide = deck.slides.add_slide(layout)
     content = deck.slide_layouts.get_by_name(BODY_LAYOUT)
-    for idx, text in ((0, title), (1, subtitle)):
+    for idx, texts in ((0, [title]), (1, [subtitle, *([label] if label else [])])):
         color, font = _style(content, idx)
-        frame = slide.placeholders[idx].text_frame
-        run = frame.paragraphs[0].add_run()
-        run.text = text
-        run.font.name = font
-        if color:
-            run.font.color.rgb = RGBColor.from_string(color)
+        shape = slide.placeholders[idx]
         # The placeholders keep the template's size when the text fits it, else the largest
         # smaller size that fits the placeholder as the layout draws it.
-        rprs = layout.placeholders.get(idx=idx)._element.xpath(
-            "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr[@sz]"
-        )
-        shape = slide.placeholders[idx]
-        if not rprs or not shape.width or not shape.height:
-            continue
-        own = int(rprs[0].get("sz")) // 100
-        sizes = [own, *(size for size in _TITLE_SIZES if size < own)]
-        size = _font_size(
-            [text],
-            Emu(shape.height).pt,
-            Emu(shape.width).pt,
-            sizes,
-            0,
-            _TITLE_EM,
-            _TITLE_LINE,
-            by_words=True,
-        )
-        if size != own:
-            run.font.size = Pt(size)
+        size = _fitted_size(layout, shape, texts)
+        for index, text in enumerate(texts):
+            paragraph = shape.text_frame.paragraphs[0] if index == 0 else None
+            run = (paragraph or shape.text_frame.add_paragraph()).add_run()
+            run.text = text
+            run.font.name = font
+            if color:
+                run.font.color.rgb = RGBColor.from_string(color)
+            if size is not None:
+                run.font.size = Pt(size)
 
 
 def slide_count(content: bytes) -> int:
@@ -289,18 +334,24 @@ def render_presentation(
 ) -> bytes:
     """The deck as PPTX bytes; `sources` are (anchor, title) pairs linked under `origin`.
 
-    Without sources the deck has no sources slide.
+    Without sources the deck has no sources slide. A plan with explanation slides shows them
+    in place of the one explanation slide, and its notice as the last content slide.
     """
     deck = Presentation(str(TEMPLATES_DIR / f"{template}.pptx"))
     deck.core_properties.title = plan.title
-    _title_slide(deck, plan.title, plan.subtitle)
+    _title_slide(deck, plan.title, plan.subtitle, plan.label)
     _body_slide(deck, "Цели", plan.goals)
-    if plan.example:
-        code = _example_lines(plan.example)
-        _example_slide(deck, "Объяснение с примером", plan.explanation, code, CODE_FILLS[template])
-    else:
-        _body_slide(deck, "Объяснение с примером", plan.explanation)
-    _body_slide(deck, "Практическое задание", plan.practice, nested=True)
+    explained = [(slide.title, slide.points, slide.example) for slide in plan.slides]
+    for title, points, example in explained or [
+        (EXPLANATION_TITLE, plan.explanation, plan.example)
+    ]:
+        if example:
+            _example_slide(deck, title, points, _example_lines(example), CODE_FILLS[template])
+        else:
+            _body_slide(deck, title, points)
+    _body_slide(deck, PRACTICE_TITLE, plan.practice, nested=True)
+    if plan.notice:
+        _body_slide(deck, NOTICE_TITLE, plan.notice)
     if sources:
         base = origin.rstrip("/")
         _body_slide(
