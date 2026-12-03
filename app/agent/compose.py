@@ -154,15 +154,17 @@ _CURRENT_CHARS = 2000  # the teacher's current message
 CHAT_TEMPERATURE = 0.7
 _PROSE_TOKENS = 900  # a full explanation with an example; the prompts ask for 250 words
 # The mark the model puts before what it says from general knowledge, not from the sections, in
-# any case: «[ОБЩИЕ ЗНАНИЯ]» anywhere in brackets, parentheses or quotes («(…)», ««…»», «"…"»,
-# bold, with «_»), or «ОБЩИЕ ЗНАНИЯ» opening a line before a colon, dash, dot or the line's end.
-# The spaces around it and the punctuation after it («[ОБЩИЕ ЗНАНИЯ]. », «… — ») go with it.
+# any case: «[ОБЩИЕ ЗНАНИЯ]» anywhere (bold, with «_»); in parentheses or quotes («(…)»,
+# ««…»», «"…"») only opening a line, since inside prose they are just words («так называемые
+# «общие знания»»); a bare «ОБЩИЕ ЗНАНИЯ» opening a line before a colon, dash, dot or the line's
+# end. The spaces around it and the punctuation after it («[ОБЩИЕ ЗНАНИЯ]. », «… — ») go with it.
 _GENERAL_WORDS = r"общие[\s_]+знания"
-_MARK_OPEN = r"[\[(«\"“„]"
-_MARK_CLOSE = r"[\])»\"”“]"
+_MARK_OPEN = r"[(«\"“„]"
+_MARK_CLOSE = r"[)»\"”“]"
 _MARK_AFTER = r"(?:[ \t]*[:.,;—–-])*"
 _GENERAL_MARK = re.compile(
-    rf"[ \t]*(?:[*_]*{_MARK_OPEN}\s*{_GENERAL_WORDS}\s*{_MARK_CLOSE}[*_]*{_MARK_AFTER}[*_]*"
+    rf"[ \t]*(?:[*_]*\[\s*{_GENERAL_WORDS}\s*\][*_]*{_MARK_AFTER}[*_]*"
+    rf"|^[*_#]*[ \t]*{_MARK_OPEN}\s*{_GENERAL_WORDS}\s*{_MARK_CLOSE}[*_]*{_MARK_AFTER}[*_]*"
     rf"|[*_]*\[\s*{_GENERAL_WORDS}\s*:[*_]*"
     rf"|^[*_#]*[ \t]*{_GENERAL_WORDS}[*_]*(?:[ \t]*[:.—–-]{_MARK_AFTER}|[ \t]*$)[*_]*)[ \t]*",
     re.IGNORECASE | re.MULTILINE,

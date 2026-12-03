@@ -385,10 +385,23 @@ _COMPOSITION = (
 _ODE = frozenset("ода оду оды оде одой".split())
 # Words before the piece itself in «А можно стих про JOIN?», «Стих, пожалуйста».
 _ASK_FILLERS = frozenset("а ну и еще пожалуйста давай давайте можно мне нам теперь".split())
-_LIVE_DATA = ("погод", "новост", "котировк", "пробк", "биткоин", "крипт", "бирж", "температур")
-_STOCKS = frozenset("акция акции акций акциям акциями акциях".split())
-_FORECAST_TIMES = ("завтра", "сегодня", "выходн", "недел")
-_CURRENCIES = ("валют", "доллар", "евро", "рубл", "юан", "биткоин", "крипт")
+# Live data. These nouns mean nothing else: weather, quotes, traffic, the exchange, crypto.
+_LIVE_ONLY = re.compile(r"погод|котировк|пробк|бирж|биткоин|криптовалют|крипт(?:[аеуы]|ой|ою)$")
+# These also name a course topic («средняя температура», «прогноз продаж», «новости по
+# практике»): live only with a current-value ask.
+_LIVE_TOPICS = re.compile(r"температур|прогноз|новост|акци[яийюе]")
+_CURRENT_WORDS = frozenset("сейчас сегодня завтра нового свежие свежих последние".split())
+_CURRENT_PHRASE = re.compile(
+    r"(?i:на\s+выходных|на\s+этой\s+неделе|сколько\s+стоит)"
+    r"|(?i:как(?:ая|ой|ие|ое))\b.*\bв\s+[А-ЯЁ]"  # «какая температура в Якутске?»
+)
+_CURRENCIES = ("валют", "доллар", "евро", "рубл", "юан", "биткоин")
+# A word of a calculation or of the course makes the message a course question.
+_COURSE_WORK = re.compile(
+    r"посчита|вычисл|построи|найти|средн|сумм|sql|запрос|таблиц|данн|практик|задани|лекци|join"
+)
+# «Шутки шутками, а …» is an idiom, not a request for a joke.
+_JOKING_ASIDE = re.compile(r"шутк[аи]\s+шутк(?:ой|ами)")
 _CAPABILITIES = re.compile(
     r"(?:(?:привет|здравствуй(?:те)?|добрый день|а|и|так|скажи(?:те)?|подскажи(?:те)?"
     r"|расскажи(?:те)?|напомни(?:те)?)\s+)*"
@@ -419,7 +432,7 @@ def _composition(word: str) -> bool:
 def asks_for_composition(text: str) -> bool:
     """«Напиши стих», «можешь сочинить загадку?», «стих про JOIN, пожалуйста», «расскажи
     историю»: writing for the chat to do."""
-    words = _words(text)
+    words = _words(_JOKING_ASIDE.sub(" ", text.lower().replace("ё", "е")))
     helped = not _REQUEST_HELPERS.isdisjoint(words)
     composing = any(
         _COMPOSING_VERB.fullmatch(word) or (helped and _COMPOSING_INFINITIVE.fullmatch(word))
@@ -436,21 +449,22 @@ def asks_for_composition(text: str) -> bool:
 
 
 def asks_live_data(text: str) -> bool:
-    """Weather, news, quotes, crypto, traffic, an exchange rate or the world today: data no one
-    has without internet. A forecast is live only for a day or a week ahead («прогноз продаж»
-    is a topic)."""
+    """Weather, quotes, traffic, the exchange, crypto, or the temperature, a forecast, news,
+    stocks or an exchange rate asked for now («какая температура в Якутске?», «курс доллара»),
+    or the world today: data no one has without internet. A word of a calculation or of the
+    course («средняя температура», «новости по практике 4») makes it a course question."""
     words = _words(text)
-    if any(word.startswith(_LIVE_DATA) for word in words) or not _STOCKS.isdisjoint(words):
+    currency = any(word.startswith(_CURRENCIES) for word in words)
+    rate = currency and any(word.startswith("курс") for word in words)
+    course = any(word.startswith("курс") for word in words) and not currency
+    if course or any(_COURSE_WORK.match(word) for word in words):
+        return False
+    if rate or any(_LIVE_ONLY.match(word) for word in words):
         return True
-    if any(word.startswith("прогноз") for word in words) and any(
-        word.startswith(_FORECAST_TIMES) for word in words
-    ):
+    current = not _CURRENT_WORDS.isdisjoint(words) or _CURRENT_PHRASE.search(text) is not None
+    if current and any(_LIVE_TOPICS.match(word) for word in words):
         return True
-    if "мире" in words and not {"сегодня", "нового", "происходит"}.isdisjoint(words):
-        return True
-    return any(word.startswith("курс") for word in words) and any(
-        word.startswith(_CURRENCIES) for word in words
-    )
+    return "мире" in words and not {"сегодня", "нового", "происходит"}.isdisjoint(words)
 
 
 def asks_capabilities(text: str) -> bool:

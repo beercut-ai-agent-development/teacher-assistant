@@ -827,3 +827,50 @@ def test_a_failed_turn_keeps_the_course(deps):  # round 2, item 8
     assert failed.status == "llm_unavailable"
     reply = ask(agent, deps, cid, "Что сдавать по JOIN?")
     assert reply.text.startswith(render.course_kept("Базы данных"))
+
+
+# --- round 3 ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "search"),
+    [
+        ("Как посчитать среднюю температуру по городам?", "средняя температура по городам"),
+        ("Как построить прогноз продаж на неделю?", "прогноз продаж неделя"),
+        ("Что такое криптография?", "криптография"),
+        ("Какие новости по практике 4?", "новости практика 4"),
+        ("Шутки шутками, а что сдавать по JOIN?", "что сдавать JOIN"),
+    ],
+)
+def test_a_course_question_with_a_chat_word_is_searched(deps, text, search):  # round 3, item 1
+    agent, _ = make_agent([plan(search=search), said("Ответ.")])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert [s.tool for s in reply.trace][:1] == ["search_course"]
+
+
+@pytest.mark.parametrize(
+    ("text", "turn_plan", "answer"),
+    [
+        (
+            "Привет! Расскажи анекдот про SQL",
+            {},
+            "Привет! Почему SQL-запрос грустит? Потому что у него нет JOIN-а с друзьями.",
+        ),
+        (
+            "Напиши хайку про JOIN",
+            {"search": "JOIN"},
+            "Две таблицы ждут —\nлевая не теряет\nни строки своей.",
+        ),
+    ],
+)
+def test_written_text_is_always_labelled(deps, text, turn_plan, answer):  # round 3, item 2
+    agent, _ = make_agent([plan(**turn_plan), said(answer)])
+    reply = ask(agent, deps, new_conversation(deps), text)
+    assert reply.text == f"{answer}\n\n{render.GENERAL_KNOWLEDGE}"
+
+
+def test_quoted_words_in_a_chat_reply_stay(deps):  # round 3, item 3
+    answer = "Это так называемые «общие знания». Они нужны всем, кто работает с данными."
+    agent, _ = make_agent([plan(), said(answer)])
+    reply = ask(agent, deps, new_conversation(deps), "Что такое общие знания?")
+    assert reply.text == f"{answer}\n\n{render.GENERAL_KNOWLEDGE}"

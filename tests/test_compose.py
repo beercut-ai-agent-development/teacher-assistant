@@ -472,6 +472,22 @@ def test_the_prompts_ask_for_the_mark_of_general_knowledge():
         pytest.param('"Общие знания": Индекс.', ("", "Индекс."), id="in-quotes"),
         pytest.param("[Общие знания] — Индекс.", ("", "Индекс."), id="mixed-case-and-a-dash"),
         pytest.param("[ОБЩИЕ ЗНАНИЯ]. Индекс.", ("", "Индекс."), id="a-dot-after-the-bracket"),
+        # Round 3: quoted words inside prose are not the mark.
+        pytest.param(
+            "Это так называемые «общие знания». Они нужны всем.",
+            ("Это так называемые «общие знания». Они нужны всем.", None),
+            id="quoted-in-prose",
+        ),
+        pytest.param(
+            'В тексте "общие знания" и (общие знания) — просто слова.',
+            ('В тексте "общие знания" и (общие знания) — просто слова.', None),
+            id="quotes-and-parentheses-in-prose",
+        ),
+        pytest.param(
+            "Ответ [1].\n  «ОБЩИЕ ЗНАНИЯ»: Индекс.",
+            ("Ответ [1].", "Индекс."),
+            id="quoted-at-a-line-start",
+        ),
         pytest.param(
             "Ответ [1].\n[общие знания]: — Индекс.",
             ("Ответ [1].", "Индекс."),

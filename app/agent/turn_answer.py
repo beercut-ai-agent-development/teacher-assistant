@@ -282,8 +282,13 @@ def small_talk(turn: Turn) -> None:
         turn.parts.append(render.DATE_GUARD_CHAT)
         return
     turn.parts.append(shown)
+    # Written text (a poem, a joke) is always labelled, however short, and a request for it is
+    # no greeting: «Привет! Расскажи анекдот про SQL» (R4.2).
+    if after is not None or asks_for_composition(turn.question):
+        turn.parts.append(render.GENERAL_KNOWLEDGE)
+        return
     words = len(re.findall(r"\w+", shown))
     greeting = opens_with_greeting(turn.question) and words <= _GREETING_REPLY_WORDS
     social = is_greeting_or_thanks(turn.question) or greeting or shown == render.CAPABILITIES
-    if after is not None or not (social or words < _SHORT_REPLY_WORDS):
+    if not (social or words < _SHORT_REPLY_WORDS):
         turn.parts.append(render.GENERAL_KNOWLEDGE)
