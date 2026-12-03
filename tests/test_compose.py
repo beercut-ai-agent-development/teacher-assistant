@@ -1282,3 +1282,35 @@ def test_list_marks_the_model_wrote_are_stripped_from_slides_points():  # final 
 )
 def test_states_points(text, scored):
     assert states_points(text) is scored
+
+
+# The same sample line copied with another list mark, in quotes or in emphasis is still its copy.
+HINT = "Подсказка: подумайте, что произойдёт, если второй UPDATE упадёт с ошибкой."
+
+
+def _suggested(text):
+    return suggestions(scripted(text), title="Практика 4", sections=[SECTION])
+
+
+@pytest.mark.parametrize(
+    "copy",
+    [
+        pytest.param(f"* {HINT}", id="star"),
+        pytest.param(f"1. {HINT}", id="number-and-dot"),
+        pytest.param(f"12) {HINT}", id="number-and-bracket"),
+        pytest.param(f"• {HINT}", id="bullet"),
+        pytest.param(f"**{HINT}**", id="bold"),
+        pytest.param(f"- «{HINT}»", id="quoted"),
+    ],
+)
+def test_a_sample_line_with_another_mark_is_dropped(copy):
+    assert _suggested(f"- Своя строка про транзакции.\n{copy}") == "- Своя строка про транзакции."
+
+
+def test_a_quoted_sample_poem_line_is_dropped():
+    assert _creative(f"Начало.\n«Есть у строки свой номер — ключ,»\nКонец.") == "Начало.\nКонец."
+
+
+def test_a_line_that_only_shares_a_prefix_with_the_sample_stays():
+    own = "- Подсказка: подумайте о блокировках."
+    assert _suggested(f"{own}\n- {HINT}") == own

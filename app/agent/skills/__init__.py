@@ -6,6 +6,7 @@ demo materials do not have, so the model cannot pass one off as course material.
 copies `app/` whole, these files with it.
 """
 
+import re
 from functools import cache
 from importlib.resources import files
 
@@ -13,6 +14,9 @@ _SAMPLE_HEADER = "Образец"
 _SAMPLE_NOTE = "Это только"  # the deck's rule after its one slide, not part of the sample
 # A shorter line («```sql», «Ответы:») is a common phrase, not the sample's own.
 _SAMPLE_CHARS = 12
+_LIST_MARK = re.compile(r"^(?:[-*•–—+]|\d+[.)]) ")
+_WRAPPING = "«»\"“”„'*_ "
+_STOPS = ".,;:!?… "
 
 
 @cache
@@ -24,9 +28,12 @@ def skill(name: str) -> str:
 
 
 def normalized(line: str) -> str:
-    """A line as it is compared with a sample: spaces collapsed, case folded, no stops at its
-    end."""
-    return " ".join(line.split()).casefold().rstrip(".,;:!?… ")
+    """A line as it is compared with a sample: spaces collapsed, one list mark, wrapping quotes
+    and emphasis marks and the stops at its end dropped, case folded."""
+    text = _LIST_MARK.sub("", " ".join(line.split()), count=1)
+    for _ in range(2):
+        text = text.strip(_WRAPPING).casefold().rstrip(_STOPS)
+    return text
 
 
 @cache
