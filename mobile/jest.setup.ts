@@ -71,6 +71,7 @@ jest.mock('expo-file-system', () => require('./src/test/file-system').fileSystem
 
 jest.mock('expo-haptics', () => ({
   notificationAsync: jest.fn(async () => undefined),
+  selectionAsync: jest.fn(async () => undefined),
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
 }))
 

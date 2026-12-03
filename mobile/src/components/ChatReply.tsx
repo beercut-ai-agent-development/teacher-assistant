@@ -42,7 +42,7 @@ export function QuickReplies({ reply, courses, isBusy, onSend }: QuickRepliesPro
   return (
     <View accessibilityLabel="Быстрый ответ" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
       {options.map(option => (
-        <Button key={option.text} label={option.text} variant="secondary" disabled={isBusy} onPress={() => onSend(option.text)} />
+        <Button key={option.text} label={option.text} variant="secondary" size="sm" disabled={isBusy} onPress={() => onSend(option.text)} />
       ))}
     </View>
   )

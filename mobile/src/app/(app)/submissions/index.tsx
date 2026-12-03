@@ -108,7 +108,7 @@ export default function SubmissionsScreen() {
             subtitle={`${formatBytes(item.size)}, ${formatDayTime(item.created_at)}`}
             accessibilityHint="Открывает текст работы"
             onPress={() => router.push({ pathname: '/submissions/[id]', params: { id: item.id } })}
-            trailing={<Button label="Проверить" variant="secondary" accessibilityHint={`Открывает чат с работой ${item.name}`} onPress={() => openChatWithWork(item.id)} />}
+            trailing={<Button label="Проверить" variant="secondary" size="sm" accessibilityHint={`Открывает чат с работой ${item.name}`} onPress={() => openChatWithWork(item.id)} />}
           />
         </SectionItem>
       )}

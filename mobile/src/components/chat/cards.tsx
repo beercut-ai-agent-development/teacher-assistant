@@ -74,7 +74,7 @@ function DraftCardFrame({ title, kindLine, draftId }: { title: string; kindLine:
         </AppText>
         <AppText variant="bodyStrong">{title}</AppText>
       </CardRow>
-      <Button label="Открыть" variant="secondary" accessibilityHint={`Открывает черновик «${title}»`} onPress={() => openDraft(draftId)} />
+      <Button label="Открыть" variant="secondary" size="sm" accessibilityHint={`Открывает черновик «${title}»`} onPress={() => openDraft(draftId)} />
     </Card>
   )
 }
@@ -161,7 +161,7 @@ export function FilesCard({ files }: { files: readonly ReplyFile[] }) {
       {files.map(file => (
         <FileRow key={file.id} file={file} isBlocked={busy > 0} onBusy={isBusy => setBusy(count => count + (isBusy ? 1 : -1))} />
       ))}
-      <Button label="Файл также есть в разделе «Файлы»" variant="ghost" icon="folder-outline" onPress={() => router.navigate('/more/files')} />
+      <Button label="Файл также есть в разделе «Файлы»" variant="ghost" size="sm" icon="folder-outline" onPress={() => router.navigate('/more/files')} />
     </Card>
   )
 }
@@ -198,7 +198,7 @@ export function ReviewCard({ review }: { review: ReviewReply }) {
       <AppText variant="bodyStrong" tabular>
         {`Предложено баллов: ${review.points} из ${review.maximum}`}
       </AppText>
-      <Button label="Открыть отзыв" variant="secondary" onPress={() => openDraft(review.draft_id)} />
+      <Button label="Открыть отзыв" variant="secondary" size="sm" onPress={() => openDraft(review.draft_id)} />
       <AppText variant="caption" tone="graphite">
         Отзыв остаётся черновиком: студенту он не публикуется.
       </AppText>
@@ -222,7 +222,7 @@ export function PublicationCard({ publication, isFresh }: { publication: Publica
     <View style={{ gap: theme.space.md }} testID="publication-card">
       <Stamp isFresh={pressIn} detail={formatDayTime(publication.published_at)} testID="stamp" />
       <Notice tone="success" title="Опубликовано" description={`${publication.title}, группа ${publication.group_id}${deadline}\nЗапись в журнале: ${publication.id}`}>
-        <Button label="Открыть журнал публикаций" variant="ghost" onPress={() => router.navigate('/more/publications')} />
+        <Button label="Открыть журнал публикаций" variant="ghost" size="sm" onPress={() => router.navigate('/more/publications')} />
       </Notice>
     </View>
   )
