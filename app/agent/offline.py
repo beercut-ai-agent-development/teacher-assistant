@@ -11,7 +11,7 @@ from datetime import date, datetime
 from typing import Any
 
 from app.agent import compose
-from app.agent.grounding import END_OF_DAY, stated_dates, stated_times
+from app.agent.grounding import END_OF_DAY, named_deadline, stated_dates, stated_times
 from app.agent.intents import has_publish_intent
 from app.agent.plan import PLAN_RULES, TurnPlan, asks_to_create
 from app.clock import TZ
@@ -119,9 +119,13 @@ def _today(context: str) -> date | None:
 
 
 def _deadline(text: str, today: date | None) -> str:
-    """The earliest date the text states, at its earliest stated time or 23:59."""
+    """The deadline the text names in words («до пятницы»), otherwise the earliest date it
+    states, at its earliest stated time or 23:59."""
     if today is None:
         return ""
+    named = named_deadline(text, today)
+    if named is not None:
+        return f"{named.at:%d.%m.%Y %H:%M}"
     dates = stated_dates(text, today)
     if not dates:
         return ""
@@ -298,6 +302,7 @@ _ANSWERS = {
     compose.ANNOUNCEMENT_SYSTEM: _announcement,
     compose.ADDITION_SYSTEM: _addition,
     compose.REVISION_SYSTEM: _revision,
+    compose.SHORTEN_SYSTEM: _revision,  # what to drop is the model's judgement too
     compose.SMALL_TALK_SYSTEM: lambda user: SMALL_TALK,
     compose.SLIDES_SYSTEM: lambda user: json.dumps(SLIDES_REPLY, ensure_ascii=False),
     compose.REVIEW_ADVICE_SYSTEM: lambda user: REVIEW_COMMENT,
