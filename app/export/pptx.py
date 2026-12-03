@@ -41,6 +41,9 @@ NAME_CHARS = 80  # the file name before `.pptx`
 _BODY_WIDTH = 834.0
 _BODY_HEIGHT = 300.0
 _FONT_SIZES = (28, 24, 22, 20, 18, 16, 14, 12)
+# The title slide: wider average character (em) for bold or large text, taller lines.
+_TITLE_EM, _TITLE_LINE = 0.66, 1.2
+_TITLE_SIZES = (44, 40, 36, 32, *_FONT_SIZES)  # below the title slide's own size, largest first
 _PARAGRAPH_GAP = 10.0  # the masters' space before a paragraph
 _TEXT_EM, _CODE_EM = 0.6, 0.62
 # The example block: its font sizes, largest first, its line height in em, the text inset and
@@ -84,17 +87,46 @@ def _example_lines(example: str) -> list[str]:
     return lines if len(lines) <= EXAMPLE_LINES else [*lines[:EXAMPLE_LINES], "…"]
 
 
-def _font_size(texts: Sequence[str], height: float = _BODY_HEIGHT) -> int:
-    """The largest size at which the paragraphs fit `height` points of the body placeholder."""
-    for size in _FONT_SIZES:
-        line_height = size * 1.1
+def _font_size(
+    texts: Sequence[str],
+    height: float = _BODY_HEIGHT,
+    width: float = _BODY_WIDTH,
+    sizes: Sequence[int] = _FONT_SIZES,
+    gap: float = _PARAGRAPH_GAP,
+    em: float = _TEXT_EM,
+    line_spacing: float = 1.1,
+    by_words: bool = False,
+) -> int:
+    """The largest of `sizes` at which the paragraphs fit `height` points of a placeholder
+    `width` points wide (the body placeholder by default). `by_words` counts lines by a greedy
+    wrap at word boundaries instead of by characters."""
+    for size in sizes:
+        line_height = size * line_spacing
         lines = 0
         for text in texts:
-            per_line = max(1, int(_BODY_WIDTH / (size * _TEXT_EM)))
-            lines += max(1, -(-len(text) // per_line))
-        if lines * line_height + _PARAGRAPH_GAP * len(texts) <= height:
+            per_line = max(1, int(width / (size * em)))
+            if by_words:
+                lines += _word_lines(text, per_line)
+            else:
+                lines += max(1, -(-len(text) // per_line))
+        if lines * line_height + gap * len(texts) <= height:
             return size
-    return _FONT_SIZES[-1]
+    return sizes[-1]
+
+
+def _word_lines(text: str, per_line: int) -> int:
+    """Lines of a greedy wrap at word boundaries; a word longer than a line takes several."""
+    lines, used = 1, 0
+    for word in text.split():
+        length = len(word)
+        if used and used + 1 + length <= per_line:
+            used += 1 + length
+            continue
+        if used:
+            lines += 1
+        lines += -(-length // per_line) - 1
+        used = length % per_line or per_line
+    return lines
 
 
 def _code_size(lines: Sequence[str]) -> int:
@@ -209,7 +241,8 @@ def _example_slide(deck, title: str, bullets: Sequence[str], code: list[str], fi
 def _title_slide(deck, title: str, subtitle: str) -> None:
     """The title and subtitle in the colours and fonts of the content slides' title and body:
     the template's own title layout leaves them to the theme (black Aptos)."""
-    slide = deck.slides.add_slide(deck.slide_layouts.get_by_name(TITLE_LAYOUT))
+    layout = deck.slide_layouts.get_by_name(TITLE_LAYOUT)
+    slide = deck.slides.add_slide(layout)
     content = deck.slide_layouts.get_by_name(BODY_LAYOUT)
     for idx, text in ((0, title), (1, subtitle)):
         color, font = _style(content, idx)
@@ -219,6 +252,28 @@ def _title_slide(deck, title: str, subtitle: str) -> None:
         run.font.name = font
         if color:
             run.font.color.rgb = RGBColor.from_string(color)
+        # The placeholders keep the template's size when the text fits it, else the largest
+        # smaller size that fits the placeholder as the layout draws it.
+        rprs = layout.placeholders.get(idx=idx)._element.xpath(
+            "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr[@sz]"
+        )
+        shape = slide.placeholders[idx]
+        if not rprs or not shape.width or not shape.height:
+            continue
+        own = int(rprs[0].get("sz")) // 100
+        sizes = [own, *(size for size in _TITLE_SIZES if size < own)]
+        size = _font_size(
+            [text],
+            Emu(shape.height).pt,
+            Emu(shape.width).pt,
+            sizes,
+            0,
+            _TITLE_EM,
+            _TITLE_LINE,
+            by_words=True,
+        )
+        if size != own:
+            run.font.size = Pt(size)
 
 
 def slide_count(content: bytes) -> int:
