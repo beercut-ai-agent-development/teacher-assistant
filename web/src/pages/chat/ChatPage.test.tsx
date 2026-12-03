@@ -93,6 +93,20 @@ describe('ChatPage', () => {
     expect(screen.getAllByText(offlineNote)).toHaveLength(1)
   })
 
+  it('draws no empty band under a model reply with no steps (small talk)', async () => {
+    const { container } = await chatWith(
+      agentReply({ text: 'Привет! Чем займёмся?', trace: [], sources: [], offline: false }),
+    )
+    expect(await screen.findByText('Привет! Чем займёмся?')).toBeInTheDocument()
+    expect(container.querySelector('.reload-turn')).toBeNull()
+  })
+
+  it('keeps the band for an offline reply with no steps: the chip marks the turn', async () => {
+    const { container } = await chatWith(agentReply({ trace: [], offline: true }))
+    expect(screen.getByText('Без модели')).toBeInTheDocument()
+    expect(container.querySelector('.reload-turn')).not.toBeNull()
+  })
+
   it('shows the banner for llm_unavailable and keeps the cards', async () => {
     await chatWith(
       agentReply({

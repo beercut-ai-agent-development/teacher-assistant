@@ -5,7 +5,7 @@ Pure functions: no database access and no model calls (`base_document` gets a lo
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -550,3 +550,121 @@ def replace_line(body: str, number: int, text: str) -> str | None:
     index = positions[number - 1]
     lines[index : index + 1] = [text] if text else []
     return _tidy("\n".join(lines))
+
+
+# --- what an edit must leave as it is: quotes from the materials and the server's own lines ----
+
+# The headers of `assignment_body`.
+_QUOTE_HEADERS = frozenset(
+    {"Условие", "Формат сдачи", "Критерии и шкала", "Требования из материалов курса"}
+)
+_SERVER_LINES = _QUOTE_HEADERS | {_NO_FORMAT, _NO_CRITERIA, _SUGGESTIONS_HEADER}
+_SOURCE_PREFIX = "Источник: "
+_LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+REPEAT_CHARS = 20  # shorter lines («Этапы», «Условие») may well recur in a new text
+
+
+@dataclass(frozen=True)
+class Quote:
+    """A block `assignment_body` quoted from the materials: header, section text, source."""
+
+    header: str
+    source: str  # the quoted section's title
+    lines: range  # indexes in `body.splitlines()`, from the header to «Источник: …»
+
+
+def quotes(body: str, source_titles: Collection[str]) -> list[Quote]:
+    """The quoted blocks of a body whose «Источник: …» names one of the draft's sources."""
+    lines = body.splitlines()
+    found: list[Quote] = []
+    top = 0
+    for index, line in enumerate(lines):
+        source = line.removeprefix(_SOURCE_PREFIX).strip()
+        if not line.startswith(_SOURCE_PREFIX) or source not in source_titles:
+            continue
+        header = _header_above(lines, top, index)
+        if header is not None:
+            found.append(Quote(lines[header].strip(), source, range(header, index + 1)))
+        top = index + 1
+    return found
+
+
+def _header_above(lines: Sequence[str], top: int, source: int) -> int | None:
+    """The nearest quote header above the «Источник: …» line at `source`, not above `top`.
+
+    None when a line the server wrote that is no header comes first: the placeholder of a
+    missing format or the suggestions' header belongs to no quote.
+    """
+    for index in range(source - 1, top - 1, -1):
+        line = lines[index].strip()
+        if line in _QUOTE_HEADERS:
+            return index
+        if line in _SERVER_LINES:
+            return None
+    return None
+
+
+def quote_at(body: str, number: int, source_titles: Collection[str]) -> Quote | None:
+    """The quoted block line `number` of `numbered_lines` belongs to, if any."""
+    positions = [index for index, line in enumerate(body.splitlines()) if line.strip()]
+    if not 1 <= number <= len(positions):
+        return None
+    return next((q for q in quotes(body, source_titles) if positions[number - 1] in q.lines), None)
+
+
+def kept_lines(body: str, source_titles: Collection[str]) -> set[int]:
+    """Indexes of the lines a shortening leaves verbatim: quotes and the server's own lines."""
+    kept = {index for quote in quotes(body, source_titles) for index in quote.lines}
+    lines = body.splitlines()
+    return kept | {index for index, line in enumerate(lines) if line.strip() in _SERVER_LINES}
+
+
+def own_segments(body: str, source_titles: Collection[str]) -> list[range]:
+    """The runs of lines between the kept ones that have text: what a shortening may rewrite."""
+    lines = body.splitlines()
+    kept = kept_lines(body, source_titles)
+    segments: list[range] = []
+    start = 0
+    while start < len(lines):
+        end = start
+        while end < len(lines) and end not in kept:
+            end += 1
+        filled = [index for index in range(start, end) if lines[index].strip()]
+        if filled:
+            segments.append(range(filled[0], filled[-1] + 1))
+        start = end + 1
+    return segments
+
+
+def replace_segments(body: str, segments: Sequence[range], texts: Sequence[str]) -> str:
+    """The body with each segment of `own_segments` replaced by its new text."""
+    lines = body.splitlines()
+    for segment, text in sorted(zip(segments, texts, strict=True), key=lambda p: -p[0].start):
+        lines[segment.start : segment.stop] = text.splitlines()
+    return _tidy("\n".join(lines))
+
+
+def _comparable(line: str) -> str:
+    return " ".join(_LIST_MARK.sub("", line).split()).casefold().rstrip(".,;:")
+
+
+def repeated_lines(text: str, lines: Sequence[str]) -> list[str]:
+    """The lines of at least REPEAT_CHARS characters that `text` repeats, list marks aside."""
+    folded = " ".join(text.split()).casefold()
+    return [
+        line for line in lines if len(same := _comparable(line)) >= REPEAT_CHARS and same in folded
+    ]
+
+
+_QUOTED = re.compile(r"«[^»]*»|\"[^\"]*\"|“[^”]*”|„[^“”]*[“”]")
+
+
+def unquoted(text: str) -> str:
+    """The request without what it quotes: «Замени «проверьте работу» на …» asks no review."""
+    return _QUOTED.sub(" ", text)
+
+
+def work_named(text: str) -> str | None:
+    """The numbered work the text names, as written: «практике 4»."""
+    match = _WORK_REFERENCE.search(text)
+    return None if match is None else match[0]

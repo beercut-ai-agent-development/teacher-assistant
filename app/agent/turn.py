@@ -23,7 +23,7 @@ from app.agent import (
     turn_review,
 )
 from app.agent.deps import AgentDeps
-from app.agent.grounding import stated_dates
+from app.agent.grounding import NamedDeadline, deadline_dates, named_deadline, stated_dates
 from app.agent.plan import (
     PREVIOUS_LIMIT,
     PlannerContext,
@@ -164,6 +164,7 @@ class TurnRunner:
         try:
             turn.execute(text, course_id=course_id)
             turn.remember_course()
+            turn.echo_deadline()
         except _TimeLimit:
             reply.status = "time_limit"
             reply.sources = []
@@ -221,6 +222,8 @@ class Turn:
         self.group: str | None = None
         self.draft_sources: list[SourceRef] = []
         self.saved_kinds: set[str] = set()
+        self.deadline_in_words: NamedDeadline | None = None  # «до пятницы», resolved
+        self.edit_set_aside = False  # the planner's edit of the current draft, for a review
 
     # --- 4.1 the plan -------------------------------------------------------------------------
 
@@ -253,6 +256,7 @@ class Turn:
             # After the deadline rule: an echoed deadline it drops does not clear `make`.
             plan = self._only_what_was_asked(plan, text)
             plan = turn_answer.for_chat(plan, text)
+        plan, work_missing = self._review_request(plan, review_id)
         chosen = self._selected_course(plan, course_id, resumed=resumed)
         if chosen is not None:
             plan = plan.model_copy(update={"course": chosen["title"]})
@@ -268,6 +272,8 @@ class Turn:
         )
         if not self._resolve_scope():
             return
+        if work_missing:
+            return turn_review.without_work(self)
         if review_id is not None:
             # A message without a work continues the review unless it asks for something else;
             # an answer to the review's own question resumes its plan, as the attach turn ran it.
@@ -293,6 +299,22 @@ class Turn:
             turn_answer.answer(self)
         else:
             turn_answer.small_talk(self)
+
+    def _review_request(self, plan: TurnPlan, review_id: str | None) -> tuple[TurnPlan, bool]:
+        """«Проверь работу» (`turn_review.asks_review`) is no edit of the current draft.
+
+        The plan to go on with, and whether the turn only tells how to attach a work and its
+        criteria: none is attached or waiting, and nothing else is asked.
+        """
+        waiting = review_id is not None
+        if plan.make or plan.schedule != "none":
+            return plan, False
+        if not turn_review.asks_review(self.question, work_waiting=waiting):
+            return plan, False
+        # Without a work the reply says the draft's text was not changed: never silently.
+        self.edit_set_aside = plan.edit and not waiting and self.current_draft() is not None
+        plan = plan.model_copy(update={"edit": False})
+        return plan, not (waiting or plan.deadline or plan.publish)
 
     def release_review(self) -> None:
         """Forget the work waiting for its review and its count of kept continuations."""
@@ -431,6 +453,11 @@ class Turn:
             stated = parse_local_datetime(plan.deadline)
         except ValueError:
             return plan  # the tool reports a deadline it cannot read
+        # Words in an announcement («занятия отменены до пятницы») are never its deadline.
+        announcement = "announcement" in plan.make and "assignment" not in plan.make
+        named = None if announcement else named_deadline(self.question, self.today)
+        if named is not None:
+            return self._named_deadline(plan, stated, named)
         if stated.astimezone(TZ).date() in stated_dates(self.question, self.today):
             return plan
         plan = plan.model_copy(update={"deadline": ""})
@@ -440,13 +467,53 @@ class Turn:
         # `Agent.handle` has already stored the current message: it is the last one.
         earlier = self.deps.conversations.user_texts(self.cid)[:-1]
         named_before = any(
-            stated.astimezone(TZ).date() in stated_dates(t, self.today) for t in earlier
+            stated.astimezone(TZ).date() in deadline_dates(t, self.today) for t in earlier
         )
         self.parts.append(
             render.DEADLINE_EARLIER if named_before else render.DEADLINE_NOTICES["deadline_ignored"]
         )
+        return plan if self._has_action(plan) else None
+
+    def _named_deadline(
+        self, plan: TurnPlan, stated: datetime, named: NamedDeadline
+    ) -> TurnPlan | None:
+        """The deadline the teacher named in words wins over the planner's date.
+
+        The planner's time is kept on the named date when the words name no time: the tool then
+        sets 23:59 with its notice. A deadline in the past is not saved.
+        """
+        if named.at <= self.deps.clock.now():
+            self.parts.append(render.deadline_in_past(named.at))
+            plan = plan.model_copy(update={"deadline": ""})
+            return plan if self._has_action(plan) else None
+        local = stated.astimezone(TZ)
+        if local.date() != named.at.date() or (named.time_stated and local != named.at):
+            plan = plan.model_copy(update={"deadline": f"{named.at:%d.%m.%Y %H:%M}"})
+        self.deadline_in_words = named
+        return plan
+
+    def echo_deadline(self) -> None:
+        """How the server read a deadline named relative to today, or a date without a year
+        that falls in a later year; told after the tools, from the deadline a draft of this
+        turn was saved with."""
+        named = self.deadline_in_words
+        if named is None or not (named.relative or named.next_year):
+            return
+        for item in self.reply.drafts:
+            draft = self.deps.drafts.get(draft_id=item.id, teacher_id=self.teacher_id)
+            saved = draft.current.deadline
+            if saved is not None and saved.astimezone(TZ).date() == named.at.date():
+                self.parts.append(
+                    render.deadline_named(saved, named.phrase, same_weekday=named.same_weekday)
+                    if named.relative
+                    else render.deadline_year(saved, named.phrase)
+                )
+                return
+
+    @staticmethod
+    def _has_action(plan: TurnPlan) -> bool:
         has_action = plan.make or plan.edit or plan.publish or plan.schedule != "none"
-        return plan if has_action or plan.search else None
+        return bool(has_action or plan.search)
 
     def current_draft(self) -> Draft | None:
         draft_id = self.deps.conversations.get_state(self.cid).get("last_draft_id")

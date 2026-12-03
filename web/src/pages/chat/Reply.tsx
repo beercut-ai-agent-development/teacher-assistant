@@ -77,23 +77,29 @@ export function Reply({ reply, replyKey, isFresh, isLatest, courses, isBusy, onO
         }
       />
       {banner && <Banner status="warning" title={banner.title} description={banner.description} />}
-      <VStack gap={2} hAlign="start" className="reload-turn">
-        {reply.offline && (
-          // The server's text already says it in a sentence; the chip marks the turn.
-          <Token label="Без модели" size="sm" description="Ответ собран без языковой модели" data-offline="" />
-        )}
-        <VStack width="100%">
-          <TurnLine
-            trace={reply.trace}
-            replyKey={replyKey}
-            isFresh={isFresh}
-            onOpenSources={(step, label) => {
-              if (step.sources.length)
-                onOpen({ kind: 'sources', title: `${label}: источники шага`, sources: step.sources, selected: step.sources[0].anchor })
-            }}
-          />
+      {/* A turn with no steps and the model at work (small talk) has nothing to show here:
+          the framed band would stand empty under the reply. */}
+      {(reply.offline || reply.trace.length > 0) && (
+        <VStack gap={2} hAlign="start" className="reload-turn">
+          {reply.offline && (
+            // The server's text already says it in a sentence; the chip marks the turn.
+            <Token label="Без модели" size="sm" description="Ответ собран без языковой модели" data-offline="" />
+          )}
+          {reply.trace.length > 0 && (
+            <VStack width="100%">
+              <TurnLine
+                trace={reply.trace}
+                replyKey={replyKey}
+                isFresh={isFresh}
+                onOpenSources={(step, label) => {
+                  if (step.sources.length)
+                    onOpen({ kind: 'sources', title: `${label}: источники шага`, sources: step.sources, selected: step.sources[0].anchor })
+                }}
+              />
+            </VStack>
+          )}
         </VStack>
-      </VStack>
+      )}
       {drafts.map(entry => (
         <DraftCard key={entry.id} draft={entry} onOpen={() => onOpen({ kind: 'draft', draftId: entry.id })} />
       ))}

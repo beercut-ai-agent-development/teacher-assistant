@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.agent.drafting import first_sentence
+from app.agent.prompts import WEEKDAYS
 from app.agent.tools import ToolResult
 from app.clock import TZ
 from app.drafts import DraftKind
@@ -73,6 +74,27 @@ EDIT_NOT_FOUND = (
     "Не удалось найти в черновике место для правки"
     ". Назовите строку точнее или измените черновик вручную."
 )
+EDIT_REPEATS = (
+    "Правка повторила бы в черновике другие его строки: модель меняет одну строку за раз."
+    " Черновик не изменён. Напишите «Замени … на …» с готовым текстом или измените черновик"
+    " вручную."
+)
+SHORTEN_REPEATS = (
+    "Модель повторила в сокращённом тексте цитату из материалов курса, черновик не изменён."
+    " Повторите просьбу или измените черновик вручную."
+)
+REVIEW_EDIT_SET_ASIDE = (
+    "Текст черновика я не менял: сообщение похоже на просьбу проверить работу студента."
+    " Если нужно изменить черновик, напишите отдельным сообщением, что в нём поменять."
+)
+SHORTEN_BAD_FORMAT = (
+    "Модель ответила не в том формате, поэтому черновик не изменён. Повторите просьбу или"
+    " измените черновик вручную."
+)
+SHORTEN_FAILED = (
+    "Модель не сделала текст короче, черновик не изменён. Назовите, что убрать,"
+    " например «Удали второе предложение», или измените черновик вручную."
+)
 NOT_PUBLISHABLE = "Этот вид черновика не публикуется. Публикуются задания и объявления."
 SUGGESTIONS_SKIPPED_DATES = (
     "Модель добавила в предложения дату, которой нет в материалах,"
@@ -86,6 +108,17 @@ REVIEW_NO_SCALE = (
     "В разделе с критериями не найдена шкала с баллами. Добавьте шкалу в материалы или назовите её."
 )
 REVIEW_NOT_SQL = "Не удалось разобрать работу как SQL. Проверьте файл и отправьте его ещё раз."
+# «Проверь работу» with no work: the web client's own names for the ways to attach one.
+REVIEW_HOW_TO_ATTACH = (
+    "К сообщению не прикреплена работа, поэтому проверять пока нечего. Нажмите «Прикрепить"
+    " работу» (скрепка под полем сообщения): файл .sql или .txt до 64 КБ в кодировке UTF-8"
+    " или текст работы целиком — и отправьте сообщение с заданием, например «Проверь работу"
+    " по практике 4». Загруженную раньше работу можно выбрать там же или открыть в разделе"
+    " «Работы» и нажать «Проверить в чате». Короткую работу (сообщение — до 4000 знаков)"
+    " можно вставить прямо в сообщение после двоеточия: «Проверь по практике 4: SELECT …»."
+    " Одна работа — одно сообщение."
+)
+REVIEW_NO_CRITERIA = "В найденных материалах нет раздела с критериями оценки."
 REVIEW_COMMENT_SKIPPED = (
     "Модель сейчас недоступна ({code}), поэтому отзыв сохранён без комментария."
 )
@@ -273,12 +306,73 @@ def draft_saved(
     return "\n".join(head) + f"\n\n{body}"
 
 
+def deadline_named(at: datetime, phrase: str, *, same_weekday: bool) -> str:
+    """How the server read a deadline the teacher named in words: «до пятницы»."""
+    weekday = WEEKDAYS[at.astimezone(TZ).weekday()]
+    text = f"Срок: {_deadline(at)} ({weekday}) — так я понял «{phrase}»."
+    if same_weekday:
+        text += (
+            f" Сегодня тоже {weekday}, поэтому срок через неделю. Если имели в виду сегодня,"
+            " напишите «срок сегодня 23:59»."
+        )
+    return text
+
+
+def deadline_year(at: datetime, phrase: str) -> str:
+    """How the server read a date written without a year that falls in a later year."""
+    return (
+        f"Срок: {_deadline(at)} — в «{phrase}» нет года, поэтому это {at.astimezone(TZ).year} год."
+    )
+
+
+def deadline_in_past(at: datetime) -> str:
+    return f"Срок {_deadline(at)} уже прошёл, поэтому не сохранён. Назовите новый срок."
+
+
 def draft_updated(
     *, kind: DraftKind, version: int, body: str | None, deadline: datetime | None
 ) -> str:
     head = [f"Черновик обновлён: {KIND_NAMES[kind]}, версия {version}.", *_deadline_line(deadline)]
     text = "\n".join(head)
     return f"{text}\n\n{body}" if body is not None else text
+
+
+def review_criteria(criteria: Section) -> str:
+    """The criteria a work will be checked by, quoted verbatim, and their source."""
+    return "\n\n".join(
+        [
+            f"Работу проверю по критериям из «{criteria.document_title}» [1]:\n{criteria.text}",
+            sources_block([(1, criteria.ref())]),
+        ]
+    )
+
+
+def edit_of_a_quote(source: str) -> str:
+    return (
+        f"Эта строка — цитата из материалов курса («{source}»): её я не переписываю, чтобы"
+        " задание совпадало с источником. Черновик не изменён. Чтобы изменить её своими словами,"
+        " напишите «Замени … на …» или измените черновик вручную."
+    )
+
+
+def shorten_only_quotes(headers: Sequence[str], *, whole_draft: bool = True) -> str:
+    """Nothing to shorten: the draft is only quotes, or the request names only quotes."""
+    what = (
+        "В черновике только цитаты из материалов курса"
+        if whole_draft
+        else "Вы просите сократить цитаты из материалов курса"
+    )
+    return (
+        f"{what} ({_quoted(headers)}), а их я не сокращаю, чтобы задание совпадало с источником."
+        " Черновик не изменён. Если часть цитаты не нужна, измените черновик вручную."
+    )
+
+
+def quotes_kept(headers: Sequence[str]) -> str:
+    return (
+        f"Сокращён только мой текст; цитаты из материалов курса ({_quoted(headers)})"
+        " оставлены дословно."
+    )
 
 
 def slides_ready(name: str, count: int) -> str:
