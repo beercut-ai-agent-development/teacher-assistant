@@ -22,7 +22,7 @@ from app.agent.plan import courses_line, first_json_object
 from app.agent.prompts import WEEKDAYS
 from app.agent.render import lesson_line
 from app.agent.reply import ReviewCriterion
-from app.agent.skills import skill
+from app.agent.skills import NAMES, normalized, sample_lines, skill
 from app.agent.tools import wrap_untrusted
 from app.llm.client import ChatMessage, LLMClient, LLMError
 from app.sources.materials import Section, SectionHit
@@ -340,25 +340,49 @@ def _request(system: str, user: str) -> list[ChatMessage]:
     return [ChatMessage(role="system", content=system), ChatMessage(role="user", content=user)]
 
 
+def _samples(messages: Sequence[ChatMessage]) -> frozenset[str]:
+    """The sample lines of each skill the request's system message carries."""
+    system = messages[0].content if messages and messages[0].role == "system" else ""
+    carried = (sample_lines(name) for name in NAMES if skill(name) in system)
+    return frozenset[str]().union(*carried)
+
+
+def _without_samples(text: str, samples: Collection[str]) -> str:
+    """The text without its lines that copy a skill's sample (`samples`, normalized), outside
+    fenced code, and without a run of blank lines they leave; a text with no such line is
+    returned as it is. On the stand GigaChat wrote the creative sample poem before its joke. Code
+    stays: a teacher asking about the sample's topic may get the same «COMMIT;»."""
+    pieces = _LINE_BREAK.split(text)
+    dropped = {
+        index
+        for index, prose in _plain_lines(text)
+        if prose and normalized(pieces[index]) in samples
+    }
+    return without_blank_runs(_without_lines(pieces, dropped)) if dropped else text
+
+
 def _text(
     llm: LLMClient, messages: list[ChatMessage], max_tokens: int, temperature: float = 0.0
 ) -> str:
-    """The model's text; an empty or cut-off reply is never saved or shown."""
+    """The model's text without the lines of its skill's sample; an empty or cut-off reply is
+    never saved or shown."""
     response = llm.complete(messages, max_tokens=max_tokens, temperature=temperature)
-    content = (response.content or "").strip()
-    if not content or response.truncated:
+    if response.truncated:
+        raise LLMError("bad_response")
+    content = _without_samples((response.content or "").strip(), _samples(messages)).strip()
+    if not content:
         raise LLMError("bad_response")
     return content
 
 
 def _prose(llm: LLMClient, messages: list[ChatMessage], temperature: float = 0.0) -> str:
-    """The model's free prose with no images; a reply cut at the token limit keeps its whole
-    paragraphs."""
+    """The model's free prose with no images and no lines of its skill's sample; a reply cut at
+    the token limit keeps its whole paragraphs."""
     response = llm.complete(messages, max_tokens=_PROSE_TOKENS, temperature=temperature)
     content = (response.content or "").strip()
     if response.truncated:
         content = _whole_paragraphs(content)
-    content = _without_images(content).strip()
+    content = _without_samples(_without_images(content), _samples(messages)).strip()
     if not content:
         raise LLMError("bad_response")
     return content

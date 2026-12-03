@@ -29,6 +29,7 @@ from app.agent.compose import (
     general_answer,
     lesson_plan_fields,
     renumber_citations,
+    review_comment,
     revision,
     slides_points,
     small_talk,
@@ -997,6 +998,132 @@ def test_replies_without_images_keep_their_citations_and_code():
     general = "Индекс — структура.\n\n~~~python\nrows[1]\n\n\nx = 1\n~~~\nПример ниже."
     history = [ChatMessage(role="user", content="Что такое индекс?")]
     assert general_answer(scripted(general), history=history) == general
+
+
+# The stand, real GigaChat, «Расскажи анекдот про базы данных»: the creative skill's sample poem
+# came word for word before the joke.
+SAMPLE_POEM = (
+    "Есть у строки свой номер — ключ,\n"
+    "Он не пустой и не двойной.\n"
+    "И, как сквозь тучи солнца луч,\n"
+    "Найдёт её запрос любой."
+)
+SQL_JOKE = (
+    "Один программист спрашивает другого: «Почему ты всегда отвечаешь «SELECT * FROM Users WHERE"
+    " username = 'John' AND password = 'secret'»?». Второй отвечает: «Просто так проще, чем"
+    " каждый раз вспоминать запрос»."
+)
+EXPLAIN_SAMPLE = "Первичный ключ — столбец, значение которого однозначно определяет строку таблицы."
+ASK = [ChatMessage(role="user", content="?")]
+
+
+def _sample(name):
+    """The sample of skill `name` as the model would copy it: the lines after its header."""
+    return skill(name).partition("\nОбразец")[2].partition("\n")[2]
+
+
+def test_the_sample_poem_leaves_the_joke():
+    assert SAMPLE_POEM in skill("creative")
+    history = [ChatMessage(role="user", content="Расскажи анекдот про базы данных")]
+    llm = scripted(f"{SAMPLE_POEM}\n\n{SQL_JOKE}")
+    assert small_talk(llm, history=history, context=CONTEXT, creative=True) == SQL_JOKE
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        pytest.param(f"Начало.\n{EXPLAIN_SAMPLE}\nКонец.", "Начало.\nКонец.", id="a-copied-line"),
+        pytest.param(
+            "Начало.\n  ПЕРВИЧНЫЙ КЛЮЧ —  столбец, значение которого однозначно определяет"
+            " строку таблицы!\nКонец.",
+            "Начало.\nКонец.",
+            id="case-spaces-and-the-stop",
+        ),
+        pytest.param(
+            f"Начало.\n\n{EXPLAIN_SAMPLE}\n\n\nКонец.",
+            "Начало.\n\nКонец.",
+            id="no-blank-run-where-it-stood",
+        ),
+        pytest.param(f"{EXPLAIN_SAMPLE}\n\nКонец.", "Конец.", id="no-leading-blank-line"),
+        pytest.param(
+            f"Пример:\n```\n{EXPLAIN_SAMPLE}\n```\nКонец.",
+            f"Пример:\n```\n{EXPLAIN_SAMPLE}\n```\nКонец.",
+            id="fenced-code-stays",
+        ),
+        pytest.param(
+            f"Определение: {EXPLAIN_SAMPLE}", f"Определение: {EXPLAIN_SAMPLE}", id="a-part-stays"
+        ),
+    ],
+)
+def test_a_general_answer_loses_the_explain_sample(text, shown):
+    assert general_answer(scripted(text), history=ASK) == shown
+
+
+def test_the_sample_code_stays():
+    """A teacher asking about the sample's topic may get the same code: only prose goes."""
+    reply = general_answer(scripted(_sample("explain")), history=ASK)
+    assert reply == "```sql\nCREATE TABLE students (id INT PRIMARY KEY, name TEXT);\n```"
+
+
+def test_only_the_samples_of_the_prompt_go():
+    """The quiz prompt carries no explanation: a line of the explain sample is the model's."""
+    text = f"1. Вопрос?\n{EXPLAIN_SAMPLE}"
+    assert general_answer(scripted(text), history=ASK, quiz=True) == text
+
+
+# Each prose reply over a prompt with a sample, and the skill that prompt carries.
+SAMPLED_CALLS = [
+    pytest.param(
+        lambda llm: small_talk(llm, history=ASK, context=CONTEXT, creative=True),
+        "creative",
+        id="small_talk",
+    ),
+    pytest.param(lambda llm: general_answer(llm, history=ASK), "explain", id="general_answer"),
+    pytest.param(
+        lambda llm: general_answer(llm, history=ASK, quiz=True), "quiz", id="general_quiz"
+    ),
+    pytest.param(
+        lambda llm: answer(llm, question="Что сдавать?", sections=[SECTION]), "explain", id="answer"
+    ),
+    pytest.param(
+        lambda llm: answer(llm, question="Придумай вопросы", sections=[SECTION], quiz=True),
+        "quiz",
+        id="answer_quiz",
+    ),
+    pytest.param(
+        lambda llm: announcement(llm, request="Напиши", course_title="Базы данных", group=None),
+        "announcement",
+        id="announcement",
+    ),
+    pytest.param(
+        lambda llm: suggestions(llm, title="Практика 4", sections=[SECTION]),
+        "assignment",
+        id="suggestions",
+    ),
+    pytest.param(
+        lambda llm: review_comment(llm, work="SELECT 1;", criteria=[]), "review", id="review"
+    ),
+]
+
+
+@pytest.mark.parametrize(("call", "name"), SAMPLED_CALLS)
+def test_a_reply_loses_the_sample_of_its_prompt(call, name):
+    sample = EXPLAIN_SAMPLE if name == "explain" else _sample(name)
+    assert call(scripted(f"Своя строка.\n\n{sample}")) == "Своя строка."
+
+
+@pytest.mark.parametrize(("call", "name"), SAMPLED_CALLS)
+def test_a_reply_of_the_sample_alone_is_bad_response(call, name):
+    sample = EXPLAIN_SAMPLE if name == "explain" else _sample(name)
+    with pytest.raises(LLMError) as error:
+        call(scripted(sample))
+    assert error.value.code == "bad_response"
+
+
+@pytest.mark.parametrize(("call", "name"), SAMPLED_CALLS)
+def test_a_reply_without_the_sample_is_kept_as_it_is(call, name):
+    reply = "Первичный ключ задаёт строку.\n\n\n\n```sql\nCOMMIT;\n```\n\n\n- Конец!"
+    assert call(scripted(reply)) == reply
 
 
 def test_renumber_citations():
