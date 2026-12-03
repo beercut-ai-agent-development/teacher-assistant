@@ -111,25 +111,26 @@ def create(turn: Turn) -> None:
         turn.parts.append(render.sources_block(list(enumerate(turn.draft_sources, start=1))))
 
 
-def _pointed_at(turn: Turn, lesson: dict[str, Any]) -> bool:
-    """Whether the teacher pointed at the lesson: by time or by its topic (a stem shared with
+def _pointed_at(turn: Turn, lesson: dict[str, Any], base: Sequence[Section]) -> bool:
+    """Whether the deck is the lesson's: the question names a time or the lesson, or the
+    lesson's topic shares a stem with the base document's title (without a base document: with
     the question or the plan's search).
 
-    The planner marks every deck request with the next period, so the period counts only when
-    the question names a time or the lesson too: a period cue of the offline planner at the start
-    of a word («следующему»), a lesson noun or a weekday as a whole stem («паре», not
-    «параметры»), or a date.
+    The question names a time with a period cue of the offline planner at the start of a word
+    («следующему»), a lesson noun or a weekday as a whole stem («паре», not «параметры»), or a
+    date. The plan's period is no sign: the planner marks every deck request with the next one.
+    Nor is a stem the request shares with the topic when there is a base document: «SQL JOIN»
+    shares «sql» with any request about SQL, and the deck is about the base document.
     """
     words = _WORD.findall(turn.question.lower().replace("ё", "е"))
-    names_a_time = (
+    if (
         any(word.startswith(cue) for word in words for cue, _ in SCHEDULE_CUES)
         or not _LESSON_OR_DAY_STEMS.isdisjoint(stem_tokens(turn.question))
-        or bool(stated_dates(turn.question, turn.today))
-    )
-    if turn.plan.schedule != "none" and names_a_time:
+        or stated_dates(turn.question, turn.today)
+    ):
         return True
-    asked = set(stem_tokens(f"{turn.question} {turn.plan.search}"))
-    return not asked.isdisjoint(stem_tokens(lesson["topic"]))
+    about = base[0].document_title if base else f"{turn.question} {turn.plan.search}"
+    return not set(stem_tokens(about)).isdisjoint(stem_tokens(lesson["topic"]))
 
 
 def _draft_group(turn: Turn, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
@@ -194,7 +195,7 @@ def _slides(
     settled: formats.Settled,
 ) -> bool:
     """Build the deck; False if the model failed and the other kinds must wait."""
-    if lesson is not None and not _pointed_at(turn, lesson):
+    if lesson is not None and not _pointed_at(turn, lesson, base):
         lesson = None  # a deck on another topic: its own material names it
     try:
         points = compose.slides_points(

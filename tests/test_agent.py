@@ -2078,6 +2078,32 @@ def test_the_planned_period_takes_the_lesson_only_when_the_teacher_names_a_time(
     assert deck.slides[0].shapes.title.text == ("SQL JOIN" if lesson else OWASP_TITLE)
 
 
+# «SQL JOIN» shares «sql» with any request about SQL: the lesson belongs to a deck on its base
+# document only if the document is on the lesson's topic. A named time counts on its own.
+@pytest.mark.parametrize(
+    ("text", "schedule", "search", "title"),
+    [
+        (
+            "Сделай презентацию по SQL-инъекциям из лекции OWASP",
+            "next",
+            "SQL-инъекции лекция OWASP",
+            OWASP_TITLE,
+        ),
+        (OWASP_TEXT, "next", "OWASP Top 10 SQL-инъекции", OWASP_TITLE),
+        (S9_TEXT, "none", "JOIN лекции практика", "SQL JOIN"),
+        (NEXT_LESSON_TEXT, "none", "презентация базы данных занятие", "SQL JOIN"),
+    ],
+    ids=["sql-injection", "owasp-sql-search", "s9-without-period", "next-lesson-without-period"],
+)
+def test_the_lesson_belongs_to_a_deck_on_its_topic_or_its_time(deps, text, schedule, search, title):
+    add_owasp_lecture(deps)
+    planned = plan(schedule=schedule, search=search, course="Базы данных", make=["slides"])
+    agent, _ = make_agent([planned, points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    _, deck = deck_of(deps, reply)
+    assert deck.slides[0].shapes.title.text == title
+
+
 # --- review of a submission -------------------------------------------------------------------
 
 S10_TEXT = "Проверь работу по практике 4 для ИС-21"
