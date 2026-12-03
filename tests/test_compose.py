@@ -1308,7 +1308,7 @@ def test_a_sample_line_with_another_mark_is_dropped(copy):
 
 
 def test_a_quoted_sample_poem_line_is_dropped():
-    assert _creative(f"Начало.\n«Есть у строки свой номер — ключ,»\nКонец.") == "Начало.\nКонец."
+    assert _creative("Начало.\n«Есть у строки свой номер — ключ,»\nКонец.") == "Начало.\nКонец."
 
 
 def test_a_line_that_only_shares_a_prefix_with_the_sample_stays():
