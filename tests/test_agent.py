@@ -1925,6 +1925,185 @@ def test_slides_with_a_draft_and_a_publish_request_keep_publishing(deps):
     assert render.NOT_PUBLISHABLE not in (reply.text)
 
 
+# A lecture the teacher added on the stand, trimmed: the same headings, one code block.
+OWASP_TITLE = "Лекция 5. Безопасность веб-приложений: OWASP Top 10:2025"
+OWASP_GOALS = (
+    "- Знать десять категорий рисков OWASP Top 10:2025 и приводить пример каждой.\n"
+    "- Находить SQL-инъекцию в коде и исправлять её параметризованным запросом.\n"
+    "- Проверять права доступа к записям на сервере и в запросе к базе данных."
+)
+OWASP_OVERVIEW = (
+    "OWASP — открытое сообщество, которое публикует рейтинг самых критичных рисков"
+    " безопасности веб-приложений. A05 — внедрение (Injection), в том числе SQL-инъекции."
+)
+OWASP_MD = (
+    f"# {OWASP_TITLE}\n\n## Цели занятия\n\n{OWASP_GOALS}\n\n"
+    f"## Что такое OWASP Top 10\n\n{OWASP_OVERVIEW}\n\n"
+    "## A05. SQL-инъекция: пример\n\n"
+    "Уязвимый код склеивает текст запроса со строкой, которую ввёл пользователь."
+    " Защита — параметризованный запрос.\n\n"
+    "```python\n"
+    'sql = "SELECT id, role FROM users WHERE login = \'" + login + "\'"\n'
+    'cursor.execute("SELECT id, role FROM users WHERE login = %s", (login,))\n'
+    "```\n\n"
+    "## Задание\n\n"
+    "- Найдите запрос, собранный склейкой строк, и перепишите его параметризованным.\n"
+    "- Добавьте в запрос выборки заказа проверку владельца записи.\n"
+)
+OWASP_GOALS_ANCHOR = "db/owasp-top-10#celi-zanyatiya"
+OWASP_TEXT = "Сделай презентацию по OWASP Top 10 с примерами по курсу «Базы данных»"
+# «:» is not allowed in a file name; the course has one group, so the deck names it.
+OWASP_FILE = "Лекция 5. Безопасность веб-приложений OWASP Top 10 2025, ИС-21.pptx"
+
+
+def add_owasp_lecture(deps):
+    """The lecture as `PUT /api/materials/db/owasp-top-10` stores it."""
+    deps.materials.put_document(
+        course_id="db", slug="owasp-top-10", title=OWASP_TITLE, kind="note", markdown=OWASP_MD
+    )
+
+
+def owasp_plan(**over):
+    fields = {"search": "OWASP Top 10 примеры", "course": "Базы данных", "make": ["slides"]}
+    return plan(**{**fields, **over})
+
+
+def test_a_deck_on_another_topic_than_the_next_lesson_is_named_after_its_material(deps):
+    add_owasp_lecture(deps)
+    agent, _ = make_agent([owasp_plan(), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), OWASP_TEXT)
+    assert reply.status == "ok"
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == OWASP_FILE
+    assert reply.text.startswith(f"Презентация готова: {OWASP_FILE}, слайдов: 5.")
+    title = deck.slides[0]
+    # No lesson: the group is the course's only one, as for any deck without a lesson.
+    assert title.shapes.title.text == OWASP_TITLE
+    assert title.placeholders[1].text == "Базы данных, группа ИС-21"
+    assert slide_texts(deck.slides[1]) == [
+        line.removeprefix("- ") for line in OWASP_GOALS.splitlines()
+    ]
+
+
+def test_slide_points_are_asked_without_the_goals_the_goals_slide_quotes(deps):
+    add_owasp_lecture(deps)
+    agent, llm = make_agent([owasp_plan(), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), OWASP_TEXT)
+    system, user = llm.calls[1][0]
+    assert system.content == SLIDES_SYSTEM
+    assert OWASP_OVERVIEW in user.content
+    assert not any(line.removeprefix("- ") in user.content for line in OWASP_GOALS.splitlines())
+    # The goals slide still quotes the section, and the sources still name it.
+    assert reply.sources[0].anchor == OWASP_GOALS_ANCHOR
+
+
+def test_s9_slide_points_are_asked_without_the_practice_goals(deps):
+    agent, llm = make_agent([s9_plan(), points_reply()])
+    ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    user = llm.calls[1][0][1].content
+    goals = deps.materials.get_section("db/praktika-4#celi").text
+    assert all(line.removeprefix("- ") not in user for line in goals.splitlines())
+    assert deps.materials.get_section("db/praktika-4#zadanie").text in user
+
+
+def test_a_deck_on_the_lesson_topic_takes_the_lesson_without_a_schedule(deps):
+    agent, _ = make_agent([s9_plan(schedule="none"), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), S9_TEXT)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx" and deck.slides[0].shapes.title.text == "SQL JOIN"
+
+
+def test_a_deck_for_the_next_lesson_takes_its_topic(deps):
+    add_owasp_lecture(deps)
+    agent, _ = make_agent(
+        [plan(schedule="next", course="Базы данных", make=["slides"]), points_reply()]
+    )
+    text = "Сделай презентацию к следующему занятию по базам данных"
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == "SQL JOIN, ИС-21.pptx" and deck.slides[0].shapes.title.text == "SQL JOIN"
+    assert deck.slides[0].placeholders[1].text == "Базы данных, группа ИС-21"
+
+
+def test_an_offline_deck_on_another_topic_is_named_after_its_material(deps):
+    add_owasp_lecture(deps)
+    reply = ask(offline_agent(), deps, deps.conversations.create(TEACHER), OWASP_TEXT)
+    assert reply.status == "ok" and reply.offline is True
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == OWASP_FILE and deck.slides[0].shapes.title.text == OWASP_TITLE
+
+
+NEXT_LESSON_TEXT = "Сделай презентацию к следующему занятию по базам данных"
+
+
+# The plans GigaChat gave for these requests on the stand clock: every deck is schedule="next".
+@pytest.mark.parametrize(
+    ("text", "search", "name", "title"),
+    [
+        (OWASP_TEXT, "OWASP Top 10 примеры базы данных", OWASP_FILE, OWASP_TITLE),
+        (S9_TEXT, "JOIN лекции практика", "SQL JOIN, ИС-21.pptx", "SQL JOIN"),
+        (NEXT_LESSON_TEXT, "презентация базы данных занятие", "SQL JOIN, ИС-21.pptx", "SQL JOIN"),
+    ],
+    ids=["owasp", "s9", "next-lesson"],
+)
+def test_decks_from_the_planner_s_real_plans(deps, text, search, name, title):
+    add_owasp_lecture(deps)
+    gigachat = plan(schedule="next", search=search, course="Базы данных", make=["slides"])
+    agent, _ = make_agent([gigachat, points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    stored, deck = deck_of(deps, reply)
+    assert stored.name == name and deck.slides[0].shapes.title.text == title
+    assert deck.slides[0].placeholders[1].text == "Базы данных, группа ИС-21"
+
+
+@pytest.mark.parametrize(
+    ("text", "lesson"),
+    [
+        ("Сделай презентацию по OWASP Top 10 к следующему занятию", True),
+        ("Сделай презентацию по OWASP Top 10 к ближайшей паре", True),
+        ("Сделай презентацию по OWASP Top 10 к уроку", True),
+        ("Сделай презентацию по OWASP Top 10 на среду", True),
+        ("Сделай презентацию по OWASP Top 10 на 02.12", True),
+        # «параметры», «пароли», «партиции» are no «пара»; a group is no time.
+        ("Сделай презентацию по OWASP Top 10: параметры запросов, пароли, партиции", False),
+        ("Сделай презентацию по OWASP Top 10 для ИС-21", False),
+    ],
+    ids=["next", "nearest-pair", "lesson", "weekday", "date", "parametr-parol-partition", "group"],
+)
+def test_the_planned_period_takes_the_lesson_only_when_the_teacher_names_a_time(deps, text, lesson):
+    add_owasp_lecture(deps)
+    agent, _ = make_agent([owasp_plan(schedule="next"), points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    _, deck = deck_of(deps, reply)
+    assert deck.slides[0].shapes.title.text == ("SQL JOIN" if lesson else OWASP_TITLE)
+
+
+# «SQL JOIN» shares «sql» with any request about SQL: the lesson belongs to a deck on its base
+# document only if the document is on the lesson's topic. A named time counts on its own.
+@pytest.mark.parametrize(
+    ("text", "schedule", "search", "title"),
+    [
+        (
+            "Сделай презентацию по SQL-инъекциям из лекции OWASP",
+            "next",
+            "SQL-инъекции лекция OWASP",
+            OWASP_TITLE,
+        ),
+        (OWASP_TEXT, "next", "OWASP Top 10 SQL-инъекции", OWASP_TITLE),
+        (S9_TEXT, "none", "JOIN лекции практика", "SQL JOIN"),
+        (NEXT_LESSON_TEXT, "none", "презентация базы данных занятие", "SQL JOIN"),
+    ],
+    ids=["sql-injection", "owasp-sql-search", "s9-without-period", "next-lesson-without-period"],
+)
+def test_the_lesson_belongs_to_a_deck_on_its_topic_or_its_time(deps, text, schedule, search, title):
+    add_owasp_lecture(deps)
+    planned = plan(schedule=schedule, search=search, course="Базы данных", make=["slides"])
+    agent, _ = make_agent([planned, points_reply()])
+    reply = ask(agent, deps, deps.conversations.create(TEACHER), text)
+    _, deck = deck_of(deps, reply)
+    assert deck.slides[0].shapes.title.text == title
+
+
 # --- review of a submission -------------------------------------------------------------------
 
 S10_TEXT = "Проверь работу по практике 4 для ИС-21"

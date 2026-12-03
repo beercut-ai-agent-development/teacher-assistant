@@ -5,6 +5,7 @@ Every function takes the turn (`app.agent.turn.Turn`) and adds its parts to the 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -16,15 +17,20 @@ from app.agent.drafting import (
     context_sections,
     find_requirements,
     lesson_plan_body,
+    points_context,
     slides_plan,
     stage_durations,
 )
+from app.agent.grounding import stated_dates
+from app.agent.offline import LESSON_PLAN_OBJECTS, SCHEDULE_CUES
+from app.agent.prompts import WEEKDAYS
 from app.agent.reply import ReplyFile, TraceStep, append_step
 from app.agent.tools import ToolResult
 from app.drafts import DraftKind
 from app.llm.client import LLMError
 from app.sources.materials import Section, SectionHit, SourceRef
 from app.sources.schedule import SourceUnavailable
+from app.sources.text import stem_tokens
 
 if TYPE_CHECKING:
     from app.agent.turn import Turn
@@ -32,6 +38,9 @@ if TYPE_CHECKING:
 # The assignment is saved last and becomes current; slides are a file, not a draft.
 _CREATION_ORDER = ("lesson_plan", "slides", "announcement", "assignment")
 EXAMPLE_LOOKUP_LIMIT = 20  # the sections the slides' example lookup reads: a demo course whole
+_WORD = re.compile(r"\w+")
+# «занятие», «пара», «урок» and the weekdays as stems: «пару» is a lesson, «параметр» is not.
+_LESSON_OR_DAY_STEMS = frozenset(stem_tokens(" ".join([*LESSON_PLAN_OBJECTS, *WEEKDAYS])))
 
 
 def create(turn: Turn) -> None:
@@ -102,6 +111,28 @@ def create(turn: Turn) -> None:
         turn.parts.append(render.sources_block(list(enumerate(turn.draft_sources, start=1))))
 
 
+def _pointed_at(turn: Turn, lesson: dict[str, Any], base: Sequence[Section]) -> bool:
+    """Whether the deck is the lesson's: the question names a time or the lesson, or the
+    lesson's topic shares a stem with the base document's title (without a base document: with
+    the question or the plan's search).
+
+    The question names a time with a period cue of the offline planner at the start of a word
+    («следующему»), a lesson noun or a weekday as a whole stem («паре», not «параметры»), or a
+    date. The plan's period is no sign: the planner marks every deck request with the next one.
+    Nor is a stem the request shares with the topic when there is a base document: «SQL JOIN»
+    shares «sql» with any request about SQL, and the deck is about the base document.
+    """
+    words = _WORD.findall(turn.question.lower().replace("ё", "е"))
+    if (
+        any(word.startswith(cue) for word in words for cue, _ in SCHEDULE_CUES)
+        or not _LESSON_OR_DAY_STEMS.isdisjoint(stem_tokens(turn.question))
+        or stated_dates(turn.question, turn.today)
+    ):
+        return True
+    about = base[0].document_title if base else f"{turn.question} {turn.plan.search}"
+    return not set(stem_tokens(about)).isdisjoint(stem_tokens(lesson["topic"]))
+
+
 def _draft_group(turn: Turn, course: dict[str, str], lesson: dict[str, Any] | None) -> str | None:
     if lesson is not None:
         return lesson["group"]
@@ -164,8 +195,12 @@ def _slides(
     settled: formats.Settled,
 ) -> bool:
     """Build the deck; False if the model failed and the other kinds must wait."""
+    if lesson is not None and not _pointed_at(turn, lesson, base):
+        lesson = None  # a deck on another topic: its own material names it
     try:
-        points = compose.slides_points(turn.llm, sections=context, constrained=turn.constrained)
+        points = compose.slides_points(
+            turn.llm, sections=points_context(base, context), constrained=turn.constrained
+        )
     except LLMError as exc:
         turn.unavailable(exc)
         return False
